@@ -8,8 +8,8 @@ struct PlaybackStateTests {
 
   @Test func startBuildsTheContinuationAfterTheChosenEntry() {
     var state = PlaybackState()
-    let step1 = state.start(.show("s"), entries: entries, startingAt: "e2")
-    #expect(step1)
+    let started = state.start(.show("s"), entries: entries, startingAt: "e2")
+    #expect(started)
     #expect(state.current?.current?.episodeID == "e2")
     #expect(state.current?.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
   }
@@ -17,18 +17,18 @@ struct PlaybackStateTests {
   @Test func queuedEpisodesPlayBeforeTheContinuation() {
     var state = PlaybackState()
     _ = state.start(.show("s"), entries: entries, startingAt: "e1")
-    let step2 = state.enqueue(Fixtures.episode("x"), first: false)
-    #expect(step2)
-    let step3 = state.enqueue(Fixtures.episode("y"), first: true)
-    #expect(step3)
-    let step4 = state.advance(completed: true)
-    #expect(step4)
+    let queuedLast = state.enqueue(Fixtures.episode("x"), first: false)
+    #expect(queuedLast)
+    let queuedFirst = state.enqueue(Fixtures.episode("y"), first: true)
+    #expect(queuedFirst)
+    let finishedFirst = state.advance(completed: true)
+    #expect(finishedFirst)
     #expect(state.current?.current?.episodeID == "y")
-    let step5 = state.advance()
-    #expect(step5)
+    let advancedToSecond = state.advance()
+    #expect(advancedToSecond)
     #expect(state.current?.current?.episodeID == "x")
-    let step6 = state.advance()
-    #expect(step6)
+    let advancedToContinuation = state.advance()
+    #expect(advancedToContinuation)
     #expect(state.current?.current?.episodeID == "e2")
     #expect(state.history["e1"]?.isPlayed == true)
   }
@@ -40,8 +40,8 @@ struct PlaybackStateTests {
     _ = state.start(.playlist(UUID()), entries: entries, startingAt: "e3")
     _ = state.checkpoint(495)
     #expect(state.contexts[.show("s")]?.position == 1_422)
-    let step7 = state.resume(.show("s"))
-    #expect(step7)
+    let resumed = state.resume(.show("s"))
+    #expect(resumed)
     #expect(state.current?.position == 1_422)
   }
 
@@ -49,8 +49,8 @@ struct PlaybackStateTests {
     var state = PlaybackState()
     _ = state.start(.show("s"), entries: entries, startingAt: "e3")
     _ = state.checkpoint(60)
-    let step8 = state.updateContinuation(for: .show("s"), entries: entries.reversed())
-    #expect(step8)
+    let reordered = state.updateContinuation(for: .show("s"), entries: entries.reversed())
+    #expect(reordered)
     #expect(state.current?.current?.episodeID == "e3")
     #expect(state.current?.position == 60)
     #expect(state.current?.upcoming.map(\.episodeID) == ["e2", "e1"])
@@ -59,8 +59,8 @@ struct PlaybackStateTests {
   @Test func removedUpcomingItemsStayRemovedAfterRefresh() {
     var state = PlaybackState()
     _ = state.start(.show("s"), entries: entries, startingAt: "e1")
-    let step9 = state.removeQueueItem("e2")
-    #expect(step9)
+    let removed = state.removeQueueItem("e2")
+    #expect(removed)
     _ = state.updateContinuation(for: .show("s"), entries: entries)
     #expect(state.current?.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
   }
