@@ -13,6 +13,7 @@ struct PodvelinTabs: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var selection = PodvelinTab.home
   @State private var showsPlayer = false
+  @Namespace private var playerTransition
 
   var body: some View {
     @Bindable var model = model
@@ -39,11 +40,14 @@ struct PodvelinTabs: View {
     )
     .tabViewBottomAccessory(isEnabled: hasPlayer) {
       MiniPlayer { showsPlayer = true }
+        .matchedTransitionSource(id: NowPlayingScreen.transitionID, in: playerTransition)
     }
-    .background {
-      NowPlayingPresentation(isPresented: $showsPlayer, model: model)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
+    .fullScreenCover(isPresented: $showsPlayer) {
+      NowPlayingScreen { showsPlayer = false }
+        .navigationTransition(.zoom(sourceID: NowPlayingScreen.transitionID, in: playerTransition))
+    }
+    .onChange(of: hasPlayer) { _, hasPlayer in
+      if !hasPlayer { showsPlayer = false }
     }
     .sheet(item: $model.sheet) { sheet in
       switch sheet {

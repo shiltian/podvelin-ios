@@ -60,13 +60,14 @@ struct MiniPlayer: View {
 }
 
 struct NowPlayingScreen: View {
+  static let transitionID = "now-playing"
+
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var panel: Panel?
   @State private var artworkTint = PlayerBackdrop.fallbackTint
   @State private var showsPlaybackIssue = false
   let closePlayer: () -> Void
-  let dismissalPan: PlayerDismissPan
 
   private enum Panel: String, Identifiable {
     case queue, gain, transcript, video, playlists
@@ -94,6 +95,7 @@ struct NowPlayingScreen: View {
     }
     .foregroundStyle(.white)
     .tint(PodvelinStyle.mint)
+    .preferredColorScheme(.dark)
     .accessibilityAction(.escape, closePlayer)
     .alert("Playback Issue", isPresented: $showsPlaybackIssue) {
       Button("Try Again") { model.playback.retry() }
@@ -133,8 +135,6 @@ struct NowPlayingScreen: View {
     .buttonStyle(.plain)
     .accessibilityLabel("Close Player")
     .frame(maxWidth: .infinity)
-    .contentShape(.rect)
-    .gesture(dismissalPan)
   }
 
   @ViewBuilder
@@ -181,8 +181,6 @@ struct NowPlayingScreen: View {
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .contentShape(.rect)
-      .gesture(dismissalPan)
     }
   }
 
