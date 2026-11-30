@@ -157,19 +157,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B1000000000000000000000B /* Podvelin.xcconfig */;
 			buildSettings = {
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
-				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = F9M3UZ669L;
-				INFOPLIST_KEY_CFBundleDisplayName = Podvelin;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
-				PRODUCT_BUNDLE_IDENTIFIER = me.tianshilei.Podvelin;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Podvelin iOS";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -177,19 +164,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B1000000000000000000000B /* Podvelin.xcconfig */;
 			buildSettings = {
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
-				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = F9M3UZ669L;
-				INFOPLIST_KEY_CFBundleDisplayName = Podvelin;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
-				PRODUCT_BUNDLE_IDENTIFIER = me.tianshilei.Podvelin;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Podvelin iOS";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
