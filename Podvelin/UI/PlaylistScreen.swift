@@ -57,13 +57,11 @@ struct PlaylistScreen: View {
 
         Section("Episodes") {
           ForEach(entries) { entry in
-            let current = model.playback.isCurrent(context: context, entryID: entry.id.uuidString)
-            EpisodeRow(episode: entry.episode, isCurrent: current) {
-              if current {
-                model.playback.togglePlayback()
-              } else {
-                model.play(entry, in: playlist)
-              }
+            EpisodeRow(
+              episode: entry.episode,
+              occurrence: PlaybackOccurrence(context: context, entryID: entry.id.uuidString)
+            ) {
+              model.playOrPause(entry, in: playlist)
             }
           }
           .onDelete { offsets in
@@ -119,7 +117,8 @@ struct PlaylistScreen: View {
   }
 
   private func resumeRow(_ playlist: PodcastPlaylist, point: PlaybackResumePoint?) -> some View {
-    let current = point.map(model.playback.isCurrent) ?? false
+    let current =
+      point.map { model.playback.isCurrent($0.entry.episode.id, as: $0.occurrence) } ?? false
     let state = current ? model.playback.controlState : .play
     return VStack(alignment: .leading, spacing: 10) {
       if let point {

@@ -131,10 +131,10 @@ private struct EpisodePlaybackControl: View {
 
   var body: some View {
     let playback = model.playback
-    let current =
-      continuation.map { playback.isCurrent($0) }
-      ?? playbackContext.map { playback.isCurrent(context: $0, entryID: episode.id) }
-      ?? (playback.currentEpisode?.id == episode.id)
+    let occurrence =
+      continuation?.occurrence
+      ?? playbackContext.map { PlaybackOccurrence(context: $0, entryID: episode.id) }
+    let current = playback.isCurrent(episode.id, as: occurrence)
     let state = current ? playback.controlState : .play
     let saved = current ? nil : playback.savedProgress(for: episode, in: playbackContext)
     let position = current ? playback.position : continuation?.position ?? saved?.position ?? 0

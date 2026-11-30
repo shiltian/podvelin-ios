@@ -56,7 +56,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       continuing = playback.continuations.prefix(resumeLimit).map { point in
         ResumeItem(
           point: point, detail: model.contextName(point.context) ?? point.episode.showTitle,
-          isPlaying: playback.isPlaying && playback.isCurrent(point))
+          isPlaying: playback.isPlaying
+            && playback.isCurrent(point.episode.id, as: point.occurrence))
       }
       let resumed = Set(continuing.map(\.point.episode.id))
       newEpisodes = Array(
@@ -185,7 +186,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func updateHome(_ template: CPListTemplate, with home: Home) {
     let resume = home.continuing.map { entry in
       let item = playbackRow(
-        entry.point.episode.title, detail: entry.detail, matching: { $0.isCurrent(entry.point) },
+        entry.point.episode.title, detail: entry.detail,
+        matching: { $0.isCurrent(entry.point.episode.id, as: entry.point.occurrence) },
         select: { await $0.model.playOrPause(entry.point) })
       item.isPlaying = entry.isPlaying
       return item
@@ -249,8 +251,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     {
       episode in
       playbackRow(
-        episode.title, matching: { $0.isCurrent(context: context, entryID: episode.id) },
-        select: { $0.model.play(episode, in: feed) })
+        episode.title,
+        matching: {
+          $0.isCurrent(episode.id, as: PlaybackOccurrence(context: context, entryID: episode.id))
+        },
+        select: { $0.model.playOrPause(episode, in: feed) })
     }
     template.showsSpinnerWhileEmpty = false
     template.emptyViewTitleVariants = [String(localized: "No Episodes")]
@@ -264,10 +269,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       .map { entry in
         playbackRow(
           entry.episode.title, detail: entry.episode.showTitle,
-          matching: { $0.isCurrent(context: context, entryID: entry.id.uuidString) },
+          matching: {
+            $0.isCurrent(
+              entry.episode.id,
+              as: PlaybackOccurrence(context: context, entryID: entry.id.uuidString))
+          },
           select: { scene in
             guard let currentPlaylist = scene.model.library.playlist(id: id) else { return }
-            scene.model.play(entry, in: currentPlaylist)
+            scene.model.playOrPause(entry, in: currentPlaylist)
           })
       }
     show(list(playlist.name, empty: String(localized: "No Episodes"), rows: rows))
@@ -275,7 +284,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func episodeRow(_ episode: PodcastEpisode) -> CPListItem {
     playbackRow(
-      episode.title, detail: episode.showTitle, matching: { $0.currentEpisode?.id == episode.id },
+      episode.title, detail: episode.showTitle, matching: { $0.isCurrent(episode.id) },
       select: { $0.model.playOrPause(episode, resumingLatestProgress: true) })
   }
 

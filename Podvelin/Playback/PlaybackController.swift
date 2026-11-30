@@ -155,19 +155,13 @@ final class PlaybackController {
     return state.contexts.values.contains { $0.current?.episodeID == id && $0.position > 0 }
   }
 
-  func isCurrent(_ point: PlaybackResumePoint) -> Bool {
-    isCurrent(context: point.context, entryID: point.entry.id)
-  }
-
-  func isCurrent(_ continuation: PlaybackContinuation) -> Bool {
-    if let source = continuation.context {
-      return isCurrent(context: source, entryID: continuation.entry.id)
-    }
-    return currentEpisode?.id == continuation.episode.id
-  }
-
-  func isCurrent(context: PlaybackContextID, entryID: String) -> Bool {
-    self.context == context && currentEntryID == entryID
+  /// Whether an episode is the one loaded in the player. Playback state belongs to the
+  /// episode wherever it appears. An occurrence only narrows the match inside the active
+  /// context, where a playlist can list the same episode more than once.
+  func isCurrent(_ episodeID: PodcastEpisode.ID, as occurrence: PlaybackOccurrence? = nil) -> Bool {
+    guard currentEpisode?.id == episodeID else { return false }
+    guard let occurrence, occurrence.context == context else { return true }
+    return occurrence.entryID == currentEntryID
   }
 
   private func makeQueue() -> [PlaybackQueueItem] {

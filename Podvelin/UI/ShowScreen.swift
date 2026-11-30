@@ -379,24 +379,12 @@ private struct ShowPlaybackButton: View {
   let feed: PodcastFeed?
 
   var body: some View {
-    let context = PlaybackContextID.show(show.id)
-    let current = model.playback.context == context
-    let point = current ? nil : model.playback.resumePoint(for: context)
+    let current = model.isShowPlaying(show, feed: feed)
+    let point = current ? nil : model.playback.resumePoint(for: .show(show.id))
     let state = current ? model.playback.controlState : .play
     if current || point != nil || feed?.episodes.isEmpty == false {
       Button {
-        if model.playback.context == context {
-          model.playback.togglePlayback()
-        } else if let feed {
-          let entries = model.playbackEntries(for: feed)
-          if point != nil {
-            model.playback.resume(context: context, entries: entries)
-          } else if let first = entries.first {
-            model.playback.play(context: context, entries: entries, startingAt: first.id)
-          }
-        } else if point != nil {
-          Task { await model.resume(context) }
-        }
+        Task { await model.playOrPause(show, feed: feed) }
       } label: {
         PlaybackActionLabel(
           state: state,

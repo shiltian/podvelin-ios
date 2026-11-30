@@ -67,7 +67,7 @@ struct ShowEpisodeSection: View {
           artwork: episode.artworkURL != nil && episode.artworkURL != feed.show.artworkURL,
           playbackContext: .show(feed.show.id)
         ) {
-          model.play(episode, in: feed)
+          model.playOrPause(episode, in: feed)
         }
         .listRowInsets(.bottom, 0)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

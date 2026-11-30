@@ -6,7 +6,7 @@ struct EpisodeScreen: View {
   let episode: PodcastEpisode
 
   var body: some View {
-    let current = model.playback.currentEpisode?.id == episode.id
+    let current = model.playback.isCurrent(episode.id)
     let state = current ? model.playback.controlState : .play
     let saved = model.library.isSaved(episode)
     ScrollView {

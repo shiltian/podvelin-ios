@@ -20,6 +20,13 @@ struct PlaybackEntry: Identifiable, Hashable, Sendable {
   }
 }
 
+/// One appearance of an episode in a show, playlist, or standalone context. A playlist can
+/// contain the same episode more than once, so the entry identifier tells them apart.
+struct PlaybackOccurrence: Hashable, Sendable {
+  let context: PlaybackContextID
+  let entryID: String
+}
+
 struct PlaybackResumePoint: Identifiable, Hashable, Sendable {
   let context: PlaybackContextID
   let entry: PlaybackEntry
@@ -27,6 +34,7 @@ struct PlaybackResumePoint: Identifiable, Hashable, Sendable {
   let updatedAt: Date
 
   var id: PlaybackContextID { context }
+  var occurrence: PlaybackOccurrence { PlaybackOccurrence(context: context, entryID: entry.id) }
 }
 
 struct PlaybackContinuation: Identifiable, Equatable, Sendable {
@@ -41,6 +49,9 @@ struct PlaybackContinuation: Identifiable, Equatable, Sendable {
   let context: PlaybackContextID?
 
   var episode: PodcastEpisode { entry.episode }
+  var occurrence: PlaybackOccurrence? {
+    context.map { PlaybackOccurrence(context: $0, entryID: entry.id) }
+  }
   var id: ID {
     if let context, context != .episode(episode.id) { return .context(context) }
     return .episode(episode.id)

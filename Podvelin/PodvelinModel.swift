@@ -280,52 +280,83 @@ final class PodvelinModel {
     Task { await perform(action) }
   }
 
-  func playOrPause(_ episode: PodcastEpisode, resumingLatestProgress: Bool = false) {
+  /// Pauses or resumes the player when the episode is already loaded. Every play control
+  /// uses this so a playing episode shows and behaves the same on every screen.
+  private func togglePlaybackIfCurrent(
+    _ episode: PodcastEpisode, as occurrence: PlaybackOccurrence? = nil
+  ) -> Bool {
     resumeRequest = UUID()
-    if playback.currentEpisode?.id == episode.id {
-      playback.togglePlayback()
-    } else {
-      let progress = resumingLatestProgress ? playback.savedProgress(for: episode) : nil
-      playback.play(episode, resumingAt: progress?.position)
-    }
+    guard playback.isCurrent(episode.id, as: occurrence) else { return false }
+    playback.togglePlayback()
+    return true
+  }
+
+  func playOrPause(_ episode: PodcastEpisode, resumingLatestProgress: Bool = false) {
+    guard !togglePlaybackIfCurrent(episode) else { return }
+    let progress = resumingLatestProgress ? playback.savedProgress(for: episode) : nil
+    playback.play(episode, resumingAt: progress?.position)
   }
 
   func playOrPause(_ point: PlaybackResumePoint) async {
-    if playback.isCurrent(point) {
-      resumeRequest = UUID()
-      playback.togglePlayback()
-    } else {
-      await resume(point.context)
-    }
+    guard !togglePlaybackIfCurrent(point.entry.episode, as: point.occurrence) else { return }
+    await resume(point.context)
   }
 
   func playOrPause(_ continuation: PlaybackContinuation) async {
-    if playback.isCurrent(continuation) {
-      resumeRequest = UUID()
-      playback.togglePlayback()
-    } else if let context = continuation.context {
+    guard !togglePlaybackIfCurrent(continuation.episode, as: continuation.occurrence) else {
+      return
+    }
+    if let context = continuation.context {
       await resume(context)
     } else {
-      resumeRequest = UUID()
       playback.play(continuation.episode, resumingAt: continuation.position)
     }
   }
 
-  func play(_ episode: PodcastEpisode, in feed: PodcastFeed) {
-    resumeRequest = UUID()
+  func playOrPause(_ episode: PodcastEpisode, in feed: PodcastFeed) {
     let context = PlaybackContextID.show(feed.show.id)
-    if playback.isCurrent(context: context, entryID: episode.id) {
-      playback.togglePlayback()
-    } else {
-      playback.play(context: context, entries: playbackEntries(for: feed), startingAt: episode.id)
-    }
+    let occurrence = PlaybackOccurrence(context: context, entryID: episode.id)
+    guard !togglePlaybackIfCurrent(episode, as: occurrence) else { return }
+    playback.play(context: context, entries: playbackEntries(for: feed), startingAt: episode.id)
   }
 
-  func play(_ entry: PlaylistEntry, in playlist: PodcastPlaylist) {
-    resumeRequest = UUID()
+  func playOrPause(_ entry: PlaylistEntry, in playlist: PodcastPlaylist) {
     let context = PlaybackContextID.playlist(playlist.id)
+    let occurrence = PlaybackOccurrence(context: context, entryID: entry.id.uuidString)
+    guard !togglePlaybackIfCurrent(entry.episode, as: occurrence) else { return }
     playback.play(
       context: context, entries: playbackEntries(for: playlist), startingAt: entry.id.uuidString)
+  }
+
+  /// The episode a show's Play or Resume button starts: its saved place, or else the first
+  /// episode in the show's playback order.
+  func showPlaybackTarget(_ show: PodcastShow, feed: PodcastFeed?) -> PodcastEpisode? {
+    playback.resumePoint(for: .show(show.id))?.entry.episode
+      ?? feed?.episodes(in: library.orders(for: show).playback).first
+  }
+
+  func isShowPlaying(_ show: PodcastShow, feed: PodcastFeed?) -> Bool {
+    playback.context == .show(show.id)
+      || showPlaybackTarget(show, feed: feed).map { playback.isCurrent($0.id) } == true
+  }
+
+  func playOrPause(_ show: PodcastShow, feed: PodcastFeed?) async {
+    resumeRequest = UUID()
+    if isShowPlaying(show, feed: feed) {
+      playback.togglePlayback()
+      return
+    }
+    let context = PlaybackContextID.show(show.id)
+    guard let feed else {
+      await resume(context)
+      return
+    }
+    let entries = playbackEntries(for: feed)
+    if playback.resumePoint(for: context) != nil {
+      playback.resume(context: context, entries: entries)
+    } else if let first = entries.first {
+      playback.play(context: context, entries: entries, startingAt: first.id)
+    }
   }
 
   func playbackEntries(for feed: PodcastFeed) -> [PlaybackEntry] {

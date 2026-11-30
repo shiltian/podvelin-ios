@@ -26,11 +26,11 @@ struct ShowRow: View {
 struct EpisodeRow: View {
   @Environment(PodvelinModel.self) private var model
   var episode: PodcastEpisode
-  var isCurrent: Bool? = nil
+  var occurrence: PlaybackOccurrence? = nil
   var play: (() -> Void)? = nil
 
   var body: some View {
-    let active = isCurrent ?? (model.playback.currentEpisode?.id == episode.id)
+    let active = model.playback.isCurrent(episode.id, as: occurrence)
     let state = active ? model.playback.controlState : .play
     HStack(spacing: 8) {
       NavigationLink(value: PodvelinRoute.episode(episode)) {
