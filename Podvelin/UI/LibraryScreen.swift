@@ -1,0 +1,280 @@
+import SwiftUI
+
+struct LibraryScreen: View {
+  @Environment(PodvelinModel.self) private var model
+  @State private var create = false
+  let openSearch: () -> Void
+
+  var body: some View {
+    List {
+      if let error = model.library.loadError?.localizedDescription {
+        InlineIssue(title: "Library Unavailable", detail: error)
+          .listRowBackground(Color.clear)
+      }
+
+      Section {
+        link("Shows", icon: "waveform", count: model.library.followedShows.count, route: .shows)
+        link("Saved", icon: "bookmark", count: model.library.savedEpisodes.count, route: .saved)
+        link(
+          "Downloads", icon: "arrow.down.circle", count: model.downloads.count,
+          route: .downloads)
+        link("History", icon: "clock.arrow.circlepath", route: .history)
+      }
+
+      Section {
+        ForEach(model.library.playlists.prefix(6)) { PlaylistRow(playlist: $0) }
+        if model.library.playlists.count > 6 {
+          NavigationLink("All Playlists", value: PodvelinRoute.playlists)
+        }
+        Button("New Playlist", systemImage: "plus", action: { create = true })
+      } header: {
+        Text("Playlists")
+      }
+    }
+    .scrollContentBackground(.hidden)
+    .background(PodvelinStyle.background.ignoresSafeArea())
+    .navigationTitle("Library")
+    .toolbar {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if model.library.followedShows.isEmpty {
+          Button("Find Podcasts", systemImage: "plus", action: openSearch)
+        }
+        Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+      }
+    }
+    .sheet(isPresented: $create) {
+      PlaylistNameSheet(title: "New Playlist", confirmation: "Create") { name in
+        try await model.library.createPlaylist(named: name)
+      }
+    }
+  }
+
+  private func link(
+    _ title: LocalizedStringKey, icon: String, count: Int? = nil, route: PodvelinRoute
+  ) -> some View {
+    NavigationLink(value: route) {
+      HStack(spacing: 12) {
+        CollectionIcon(symbol: icon)
+        Text(title).font(.body.weight(.medium))
+        Spacer(minLength: 0)
+        if let count, count > 0 {
+          Text(count.formatted()).foregroundStyle(.secondary).monospacedDigit()
+        }
+      }
+    }
+  }
+}
+
+private struct CollectionIcon: View {
+  let symbol: String
+
+  var body: some View {
+    Image(systemName: symbol)
+      .font(.body.weight(.medium))
+      .foregroundStyle(PodvelinStyle.accent)
+      .frame(width: 34, height: 34)
+      .background(PodvelinStyle.accent.opacity(0.10), in: .rect(cornerRadius: 9))
+      .accessibilityHidden(true)
+  }
+}
+
+struct FollowedShowsScreen: View {
+  @Environment(PodvelinModel.self) private var model
+
+  var body: some View {
+    LibraryCollection(title: "Shows") {
+      if model.library.followedShows.isEmpty {
+        ContentUnavailableView(
+          "No Followed Shows", systemImage: "waveform",
+          description: Text("Follow a podcast to find it here.")
+        )
+      } else {
+        ForEach(model.library.followedShows) { ShowRow(show: $0) }
+      }
+    }
+  }
+}
+
+struct SavedEpisodesScreen: View {
+  @Environment(PodvelinModel.self) private var model
+
+  var body: some View {
+    LibraryCollection(title: "Saved") {
+      if model.library.savedEpisodes.isEmpty {
+        ContentUnavailableView(
+          "No Saved Episodes", systemImage: "bookmark",
+          description: Text("Save an episode to keep it here.")
+        )
+      } else {
+        ForEach(model.library.savedEpisodes) { episode in
+          EpisodeRow(episode: episode)
+            .swipeActions {
+              Button("Unsave", systemImage: "bookmark.slash", role: .destructive) {
+                model.editLibrary { try await model.library.toggleSave(episode) }
+              }
+            }
+        }
+      }
+    }
+  }
+}
+
+struct HistoryScreen: View {
+  @Environment(PodvelinModel.self) private var model
+
+  var body: some View {
+    let history = model.playback.history
+    LibraryCollection(title: "History") {
+      if history.isEmpty {
+        ContentUnavailableView(
+          "No Listening History", systemImage: "clock",
+          description: Text("Episodes appear here as you listen.")
+        )
+      } else {
+        ForEach(history) { entry in
+          EpisodeRow(episode: entry.episode)
+            .swipeActions {
+              Button("Delete", systemImage: "trash", role: .destructive) {
+                model.playback.removeFromHistory(entry.episode)
+              }
+            }
+        }
+      }
+    }
+  }
+}
+
+struct DownloadsScreen: View {
+  @Environment(PodvelinModel.self) private var model
+
+  var body: some View {
+    let downloads = model.downloads.all
+    LibraryCollection(title: "Downloads") {
+      if let error = model.downloads.storageError {
+        InlineIssue(title: "Downloads Unavailable", detail: error)
+          .listRowBackground(Color.clear)
+      }
+      if downloads.isEmpty {
+        ContentUnavailableView(
+          "No Downloads", systemImage: "arrow.down.circle",
+          description: Text("Download episodes for listening offline.")
+        )
+      } else {
+        ForEach(downloads) { download in
+          VStack(alignment: .leading, spacing: 4) {
+            EpisodeRow(episode: download.episode)
+            DownloadStatusLabel(download: download)
+          }
+          .padding(.vertical, 4)
+          .swipeActions {
+            Button("Remove", systemImage: "trash", role: .destructive) {
+              model.removeDownload(download)
+            }
+          }
+        }
+      }
+    }
+    .task { await model.downloads.reconcile() }
+  }
+}
+
+struct DownloadStatusLabel: View {
+  @Environment(PodvelinModel.self) private var model
+  let download: EpisodeDownload
+
+  var body: some View {
+    switch download.status {
+    case .transferring:
+      TimelineView(.periodic(from: .now, by: 1)) { _ in
+        if let progress = model.downloads.progress(for: download) {
+          ProgressView(value: progress) {
+            Text("Downloading").font(.footnote)
+          }
+        } else {
+          ProgressView("Downloading").font(.footnote)
+        }
+      }
+    case .available:
+      Label("Downloaded", systemImage: "checkmark.circle.fill")
+        .font(.footnote)
+        .foregroundStyle(PodvelinStyle.accent)
+    case .failed(let detail):
+      VStack(alignment: .leading, spacing: 7) {
+        Label(detail, systemImage: "exclamationmark.circle")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+        Button("Retry Download") { model.download(download.episode) }
+          .buttonStyle(.borderless)
+          .font(.footnote.weight(.semibold))
+      }
+    }
+  }
+}
+
+struct LibraryCollection<Content: View>: View {
+  let title: LocalizedStringKey
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    List {
+      content
+    }
+    .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    .background(PodvelinStyle.background.ignoresSafeArea())
+    .navigationTitle(title)
+  }
+}
+
+struct PlaylistsScreen: View {
+  @Environment(PodvelinModel.self) private var model
+  @State private var create = false
+
+  var body: some View {
+    LibraryCollection(title: "Playlists") {
+      if model.library.playlists.isEmpty {
+        ContentUnavailableView(
+          "No Playlists", systemImage: "text.badge.plus",
+          description: Text("Create a playlist to arrange episodes in your own order.")
+        )
+      } else {
+        ForEach(model.library.playlists) { PlaylistRow(playlist: $0) }
+      }
+    }
+    .toolbar {
+      Button("New Playlist", systemImage: "plus") { create = true }
+    }
+    .sheet(isPresented: $create) {
+      PlaylistNameSheet(title: "New Playlist", confirmation: "Create") { name in
+        try await model.library.createPlaylist(named: name)
+      }
+    }
+  }
+}
+
+private struct PlaylistRow: View {
+  @Environment(PodvelinModel.self) private var model
+  let playlist: PodcastPlaylist
+
+  var body: some View {
+    NavigationLink(value: PodvelinRoute.playlist(playlist.id)) {
+      HStack(spacing: 12) {
+        CollectionIcon(symbol: "music.note.list")
+        VStack(alignment: .leading, spacing: 3) {
+          Text(playlist.name).font(.body.weight(.medium))
+          if let point = model.playback.resumePoint(for: .playlist(playlist.id)), point.position > 0
+          {
+            Text("\(point.entry.episode.title) · \(PodvelinStyle.time(point.position))")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+              .lineLimit(2)
+          } else {
+            Text(playlist.items.count == 1 ? "1 episode" : "\(playlist.items.count) episodes")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+        }
+      }
+    }
+  }
+}

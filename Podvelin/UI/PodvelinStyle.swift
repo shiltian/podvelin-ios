@@ -1,0 +1,109 @@
+import SwiftUI
+import UIKit
+
+enum PodvelinStyle {
+  static let accent = Color(
+    uiColor: UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.49, green: 0.88, blue: 0.74, alpha: 1)
+        : UIColor(red: 0.04, green: 0.38, blue: 0.31, alpha: 1)
+    })
+  static let onAccent = Color(
+    uiColor: UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.036, green: 0.066, blue: 0.061, alpha: 1)
+        : .white
+    })
+  static let background = Color(uiColor: .systemGroupedBackground)
+  static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+  static let forest = Color(red: 0.055, green: 0.20, blue: 0.18)
+  static let mint = Color(red: 0.78, green: 0.99, blue: 0.87)
+  static let peach = Color(red: 1, green: 0.77, blue: 0.57)
+  static let inset: CGFloat = 20
+
+  static func time(_ seconds: TimeInterval) -> String {
+    guard seconds.isFinite, seconds > 0 else { return "0:00" }
+    let total = Int(min(seconds, 315_360_000))
+    if total >= 3_600 {
+      return String(format: "%d:%02d:%02d", total / 3_600, total / 60 % 60, total % 60)
+    }
+    return String(format: "%d:%02d", total / 60, total % 60)
+  }
+
+  static func duration(
+    _ seconds: TimeInterval, width: Duration.UnitsFormatStyle.UnitWidth = .abbreviated
+  ) -> String {
+    Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: width))
+  }
+
+  static func gain(_ decibels: Double) -> String {
+    decibels.formatted(
+      .number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(0...1)))
+      + " dB"
+  }
+
+  static func rate(_ rate: Double) -> String {
+    rate.formatted(.number.precision(.fractionLength(0...2))) + "×"
+  }
+}
+
+struct SectionTitle: View {
+  var title: LocalizedStringKey
+
+  init(_ title: LocalizedStringKey) { self.title = title }
+
+  var body: some View {
+    Text(title)
+      .font(.title2.weight(.semibold))
+      .accessibilityAddTraits(.isHeader)
+  }
+}
+
+struct InlineIssue: View {
+  let title: LocalizedStringKey
+  let detail: String
+  var retry: (() -> Void)?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label(title, systemImage: "exclamationmark.circle")
+        .font(.headline)
+      Text(detail).font(.subheadline).foregroundStyle(.secondary)
+      if let retry {
+        Button("Try Again", action: retry)
+          .buttonStyle(.bordered)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(16)
+    .background(PodvelinStyle.surface, in: .rect(cornerRadius: 16))
+  }
+}
+
+struct WaveMark: Shape {
+  func path(in rect: CGRect) -> Path {
+    let points: [(CGFloat, CGFloat)] = [
+      (0, 0.63), (0.22, 0.63), (0.39, 0.08), (0.60, 0.93), (0.78, 0.43), (1, 0.43),
+    ]
+    var path = Path()
+    path.addLines(points.map { CGPoint(x: rect.width * $0.0, y: rect.height * $0.1) })
+    return path
+  }
+}
+
+struct EpisodeMetadata: View {
+  var episode: PodcastEpisode
+  var showTitle = false
+
+  var body: some View {
+    Text(
+      [
+        showTitle ? episode.showTitle : nil,
+        episode.publishedAt?.formatted(.dateTime.month(.abbreviated).day().year()),
+        episode.duration.flatMap { $0 > 0 ? PodvelinStyle.duration($0) : nil },
+      ].compactMap { $0 }.joined(separator: " · ")
+    )
+    .font(.footnote)
+    .foregroundStyle(.secondary)
+  }
+}

@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PreferenceSpecifiers</key>
+	<array>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
+			<string>Offline Listening</string>
+			<key>FooterText</key>
+			<string>Played automatic downloads can be removed after 24 hours. Saved episodes and manual downloads are kept.</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Automatically Download</string>
+			<key>Key</key>
+			<string>automaticDownloads</string>
+			<key>DefaultValue</key>
+			<string>off</string>
+			<key>Titles</key>
+			<array>
+				<string>Off</string>
+				<string>Latest Episode</string>
+				<string>2 Latest Episodes</string>
+				<string>3 Latest Episodes</string>
+				<string>5 Latest Episodes</string>
+				<string>10 Latest Episodes</string>
+				<string>Last 24 Hours</string>
+				<string>Last 7 Days</string>
+				<string>Last 14 Days</string>
+				<string>Last 30 Days</string>
+				<string>All New Episodes</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<string>off</string>
+				<string>latest</string>
+				<string>latestTwo</string>
+				<string>latestThree</string>
+				<string>latestFive</string>
+				<string>latestTen</string>
+				<string>lastDay</string>
+				<string>lastWeek</string>
+				<string>lastTwoWeeks</string>
+				<string>lastMonth</string>
+				<string>allNew</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>Title</key>
+			<string>Remove Played Downloads</string>
+			<key>Key</key>
+			<string>removePlayedDownloads</string>
+			<key>DefaultValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
+			<string>Playback Defaults</string>
+			<key>FooterText</key>
+			<string>Shows can override the default speed and gain in Show Settings.</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Playback Speed</string>
+			<key>Key</key>
+			<string>playbackSpeed</string>
+			<key>DefaultValue</key>
+			<real>1.0</real>
+			<key>Titles</key>
+			<array>
+				<string>0.5×</string>
+				<string>0.75×</string>
+				<string>1×</string>
+				<string>1.25×</string>
+				<string>1.5×</string>
+				<string>1.75×</string>
+				<string>2×</string>
+				<string>2.5×</string>
+				<string>3×</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<real>0.5</real>
+				<real>0.75</real>
+				<real>1.0</real>
+				<real>1.25</real>
+				<real>1.5</real>
+				<real>1.75</real>
+				<real>2.0</real>
+				<real>2.5</real>
+				<real>3.0</real>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Audio Gain</string>
+			<key>Key</key>
+			<string>playbackGain</string>
+			<key>DefaultValue</key>
+			<real>0.0</real>
+			<key>Titles</key>
+			<array>
+				<string>-12 dB</string>
+				<string>-11.5 dB</string>
+				<string>-11 dB</string>
+				<string>-10.5 dB</string>
+				<string>-10 dB</string>
+				<string>-9.5 dB</string>
+				<string>-9 dB</string>
+				<string>-8.5 dB</string>
+				<string>-8 dB</string>
+				<string>-7.5 dB</string>
+				<string>-7 dB</string>
+				<string>-6.5 dB</string>
+				<string>-6 dB</string>
+				<string>-5.5 dB</string>
+				<string>-5 dB</string>
+				<string>-4.5 dB</string>
+				<string>-4 dB</string>
+				<string>-3.5 dB</string>
+				<string>-3 dB</string>
+				<string>-2.5 dB</string>
+				<string>-2 dB</string>
+				<string>-1.5 dB</string>
+				<string>-1 dB</string>
+				<string>-0.5 dB</string>
+				<string>0 dB</string>
+				<string>+0.5 dB</string>
+				<string>+1 dB</string>
+				<string>+1.5 dB</string>
+				<string>+2 dB</string>
+				<string>+2.5 dB</string>
+				<string>+3 dB</string>
+				<string>+3.5 dB</string>
+				<string>+4 dB</string>
+				<string>+4.5 dB</string>
+				<string>+5 dB</string>
+				<string>+5.5 dB</string>
+				<string>+6 dB</string>
+				<string>+6.5 dB</string>
+				<string>+7 dB</string>
+				<string>+7.5 dB</string>
+				<string>+8 dB</string>
+				<string>+8.5 dB</string>
+				<string>+9 dB</string>
+				<string>+9.5 dB</string>
+				<string>+10 dB</string>
+				<string>+10.5 dB</string>
+				<string>+11 dB</string>
+				<string>+11.5 dB</string>
+				<string>+12 dB</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<real>-12.0</real>
+				<real>-11.5</real>
+				<real>-11.0</real>
+				<real>-10.5</real>
+				<real>-10.0</real>
+				<real>-9.5</real>
+				<real>-9.0</real>
+				<real>-8.5</real>
+				<real>-8.0</real>
+				<real>-7.5</real>
+				<real>-7.0</real>
+				<real>-6.5</real>
+				<real>-6.0</real>
+				<real>-5.5</real>
+				<real>-5.0</real>
+				<real>-4.5</real>
+				<real>-4.0</real>
+				<real>-3.5</real>
+				<real>-3.0</real>
+				<real>-2.5</real>
+				<real>-2.0</real>
+				<real>-1.5</real>
+				<real>-1.0</real>
+				<real>-0.5</real>
+				<real>0.0</real>
+				<real>0.5</real>
+				<real>1.0</real>
+				<real>1.5</real>
+				<real>2.0</real>
+				<real>2.5</real>
+				<real>3.0</real>
+				<real>3.5</real>
+				<real>4.0</real>
+				<real>4.5</real>
+				<real>5.0</real>
+				<real>5.5</real>
+				<real>6.0</real>
+				<real>6.5</real>
+				<real>7.0</real>
+				<real>7.5</real>
+				<real>8.0</real>
+				<real>8.5</real>
+				<real>9.0</real>
+				<real>9.5</real>
+				<real>10.0</real>
+				<real>10.5</real>
+				<real>11.0</real>
+				<real>11.5</real>
+				<real>12.0</real>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
+			<string>Default Show Order</string>
+			<key>FooterText</key>
+			<string>By Show Type plays episodic shows newest first and serial shows oldest first.</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Display Order</string>
+			<key>Key</key>
+			<string>showDisplayOrder</string>
+			<key>DefaultValue</key>
+			<string>showType</string>
+			<key>Titles</key>
+			<array>
+				<string>By Show Type</string>
+				<string>Newest First</string>
+				<string>Oldest First</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<string>showType</string>
+				<string>newest</string>
+				<string>oldest</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Playback Order</string>
+			<key>Key</key>
+			<string>showPlaybackOrder</string>
+			<key>DefaultValue</key>
+			<string>showType</string>
+			<key>Titles</key>
+			<array>
+				<string>By Show Type</string>
+				<string>Newest First</string>
+				<string>Oldest First</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<string>showType</string>
+				<string>newest</string>
+				<string>oldest</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
+			<string>New Playlist Order</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Display Order</string>
+			<key>Key</key>
+			<string>playlistDisplayOrder</string>
+			<key>DefaultValue</key>
+			<string>manual</string>
+			<key>Titles</key>
+			<array>
+				<string>Manual</string>
+				<string>Newest First</string>
+				<string>Oldest First</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<string>manual</string>
+				<string>newest</string>
+				<string>oldest</string>
+			</array>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Title</key>
+			<string>Playback Order</string>
+			<key>Key</key>
+			<string>playlistPlaybackOrder</string>
+			<key>DefaultValue</key>
+			<string>manual</string>
+			<key>Titles</key>
+			<array>
+				<string>Manual</string>
+				<string>Newest First</string>
+				<string>Oldest First</string>
+			</array>
+			<key>Values</key>
+			<array>
+				<string>manual</string>
+				<string>newest</string>
+				<string>oldest</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
