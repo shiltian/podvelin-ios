@@ -4,7 +4,7 @@ import UserNotifications
 
 @MainActor
 final class ShowAutomation {
-  private static let log = Logger(subsystem: "com.podvelin.Podvelin", category: "ShowAutomation")
+  private static let log = Logger(category: "ShowAutomation")
   private static let playedGracePeriod: TimeInterval = 24 * 3_600
 
   private let library: LibraryStore

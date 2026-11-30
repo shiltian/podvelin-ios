@@ -21,9 +21,8 @@ struct PodvelinApp: App {
 @MainActor
 final class PodvelinDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   static let sharedModel = PodvelinModel()
-  private nonisolated static let refreshIdentifier = "com.podvelin.Podvelin.refresh"
-  private nonisolated static let log = Logger(
-    subsystem: "com.podvelin.Podvelin", category: "BackgroundRefresh")
+  private nonisolated static let refreshIdentifier = AppIdentifier.scoped("refresh")
+  private nonisolated static let log = Logger(category: "BackgroundRefresh")
   let model = PodvelinDelegate.sharedModel
 
   func application(

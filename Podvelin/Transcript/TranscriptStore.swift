@@ -84,7 +84,7 @@ actor TranscriptStore {
 
   private static let responseLimit = 8 * 1_024 * 1_024
   private static let publisherDiskLimit = 64 * 1_024 * 1_024
-  private static let log = Logger(subsystem: "com.podvelin.Podvelin", category: "Transcript")
+  private static let log = Logger(category: "Transcript")
 
   private let directory: URL
   private let session: URLSession

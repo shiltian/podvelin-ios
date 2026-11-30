@@ -60,10 +60,10 @@ final class DownloadStore {
     delegateQueue: .main
   )
 
-  private static let mediaSessionID = "com.podvelin.Podvelin.media-downloads"
-  private static let streamSessionID = "com.podvelin.Podvelin.hls-downloads"
+  private static let mediaSessionID = AppIdentifier.scoped("media-downloads")
+  private static let streamSessionID = AppIdentifier.scoped("hls-downloads")
   private static let automaticLimit = 4
-  private static let log = Logger(subsystem: "com.podvelin.Podvelin", category: "Downloads")
+  private static let log = Logger(category: "Downloads")
 
   init(directory: URL) {
     self.directory = directory

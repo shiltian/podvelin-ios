@@ -81,7 +81,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     case stopped, timedOut
   }
 
-  private static let log = Logger(subsystem: "com.podvelin.Podvelin", category: "CarPlay")
+  private static let log = Logger(category: "CarPlay")
   private let model = PodvelinDelegate.sharedModel
   private var interfaceController: CPInterfaceController?
   private var startup: Task<Void, Never>?

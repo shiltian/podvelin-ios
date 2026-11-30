@@ -22,7 +22,7 @@ final class PodcastAudioEngine {
   }
 
   private static let sessionConfigurationQueue = DispatchQueue(
-    label: "com.podvelin.audio-session", qos: .userInitiated)
+    label: AppIdentifier.scoped("audio-session"), qos: .userInitiated)
 
   private(set) var player = AVPlayer()
   private(set) var gainTap: PlaybackGainTap?
