@@ -510,15 +510,18 @@ private struct DirectoryRecord: Decodable {
   let feedUrl: String?
   let episodeGuid: String?
   let episodeUrl: String?
+  let artworkUrl600: String?
+  let artworkUrl100: String?
 
   var show: PodcastShow? {
     guard let url = PodcastURL.https(feedUrl), let title = collectionName ?? trackName else {
       return nil
     }
+    // Episode results carry episode artwork; the show's own artwork comes from its feed.
+    let artwork = kind == "podcast" ? PodcastURL.https(artworkUrl600 ?? artworkUrl100) : nil
     return PodcastShow(
       id: PodcastURL.digest(url.absoluteString), title: title, author: artistName ?? "",
-      summary: "",
-      feedURL: url, artworkURL: nil, directoryID: collectionId ?? trackId)
+      summary: "", feedURL: url, artworkURL: artwork, directoryID: collectionId ?? trackId)
   }
 
   func match(in feed: PodcastFeed) -> PodcastEpisode? {

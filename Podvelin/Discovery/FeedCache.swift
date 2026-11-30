@@ -87,6 +87,7 @@ final class FeedCache {
   func updatedMetadata(_ source: PodcastShow, canonical: PodcastShow) -> PodcastShow {
     var show = canonical
     show.directoryID = show.directoryID ?? source.directoryID
+    show.artworkURL = show.artworkURL ?? source.artworkURL
     if show.author.isEmpty, !source.author.isEmpty {
       show = PodcastShow(
         id: show.id, title: show.title, author: source.author, summary: show.summary,
