@@ -1,0 +1,72 @@
+import Foundation
+import Testing
+
+@testable import Podvelin
+
+struct PodcastFeedParserTests {
+  private func parse(_ data: Data, previous: PodcastFeed? = nil) throws -> PodcastFeed {
+    try PodcastFeedParser.parse(
+      data, baseURL: Fixtures.feedURL, source: Fixtures.show, previous: previous)
+  }
+
+  @Test func readsShowAndEpisodeMetadata() throws {
+    let feed = try parse(
+      Fixtures.rss(items: [
+        ("a", "First", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000")
+      ]))
+    #expect(feed.show.title == "Example Show")
+    #expect(feed.show.author == "Example Media")
+    #expect(feed.show.isSerial)
+    #expect(feed.show.artworkURL == URL(string: "https://example.com/art.jpg"))
+    #expect(feed.show.websiteURL == URL(string: "https://example.com"))
+    let episode = try #require(feed.episodes.first)
+    #expect(episode.title == "First")
+    #expect(episode.duration == 3_723)
+    #expect(episode.transcriptSources.first?.mediaType == "text/vtt")
+    #expect(episode.publishedAt != nil)
+  }
+
+  @Test func keepsIdentityWhenTheEnclosureURLRotates() throws {
+    let first = try parse(
+      Fixtures.rss(items: [
+        (
+          "guid-1", "Episode", "https://cdn.example.com/a.mp3?token=1",
+          "Mon, 02 Nov 2026 10:00:00 +0000"
+        )
+      ]))
+    let refreshed = try parse(
+      Fixtures.rss(items: [
+        (
+          "guid-1", "Episode", "https://cdn.example.com/a.mp3?token=2",
+          "Mon, 02 Nov 2026 10:00:00 +0000"
+        )
+      ]), previous: first)
+    #expect(refreshed.episodes.first?.id == first.episodes.first?.id)
+    #expect(refreshed.episodes.first?.audioURL.query == "token=2")
+  }
+
+  @Test func separatesEpisodesThatShareAGUID() throws {
+    let feed = try parse(
+      Fixtures.rss(items: [
+        ("dup", "One", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000"),
+        ("dup", "Two", "https://cdn.example.com/2.mp3", "Tue, 03 Nov 2026 10:00:00 +0000"),
+      ]))
+    #expect(Set(feed.episodes.map(\.id)).count == 2)
+  }
+
+  @Test func rejectsDocumentsThatAreNotFeeds() {
+    #expect(throws: PodcastServiceError.self) {
+      try parse(Data("<html><body>Not a feed</body></html>".utf8))
+    }
+  }
+
+  @Test func rejectsEntityDeclarations() {
+    let data = Data(
+      """
+      <?xml version="1.0"?>
+      <!DOCTYPE rss [<!ENTITY boom "boom">]>
+      <rss><channel><title>&boom;</title></channel></rss>
+      """.utf8)
+    #expect(throws: PodcastServiceError.self) { try parse(data) }
+  }
+}

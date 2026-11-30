@@ -6,10 +6,22 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		B1000000000000000000002C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B10000000000000000000003;
+			remoteInfo = Podvelin;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		B1000000000000000000000A /* Podvelin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Podvelin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B1000000000000000000000B /* Podvelin.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Podvelin.xcconfig; sourceTree = "<group>"; };
 		B1000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B1000000000000000000002A /* PodvelinTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PodvelinTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B1000000000000000000002B /* PodvelinTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = PodvelinTests.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -18,10 +30,22 @@
 			path = Podvelin;
 			sourceTree = "<group>";
 		};
+		B10000000000000000000024 /* PodvelinTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PodvelinTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		B10000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000028 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -35,6 +59,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000004 /* Podvelin */,
+				B10000000000000000000024 /* PodvelinTests */,
 				B10000000000000000000006 /* Config */,
 				B10000000000000000000005 /* Products */,
 			);
@@ -44,6 +69,7 @@
 			isa = PBXGroup;
 			children = (
 				B1000000000000000000000A /* Podvelin.app */,
+				B1000000000000000000002A /* PodvelinTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -53,6 +79,7 @@
 			children = (
 				B1000000000000000000000B /* Podvelin.xcconfig */,
 				B1000000000000000000000C /* Info.plist */,
+				B1000000000000000000002B /* PodvelinTests.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -80,6 +107,27 @@
 			productReference = B1000000000000000000000A /* Podvelin.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B10000000000000000000023 /* PodvelinTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000021 /* Build configuration list for PBXNativeTarget "PodvelinTests" */;
+			buildPhases = (
+				B10000000000000000000027 /* Sources */,
+				B10000000000000000000028 /* Frameworks */,
+				B10000000000000000000029 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B1000000000000000000002D /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B10000000000000000000024 /* PodvelinTests */,
+			);
+			name = PodvelinTests;
+			productName = PodvelinTests;
+			productReference = B1000000000000000000002A /* PodvelinTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -92,6 +140,10 @@
 				TargetAttributes = {
 					B10000000000000000000003 = {
 						CreatedOnToolsVersion = 27.2;
+					};
+					B10000000000000000000023 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = B10000000000000000000003;
 					};
 				};
 			};
@@ -109,12 +161,20 @@
 			projectRoot = "";
 			targets = (
 				B10000000000000000000003 /* Podvelin */,
+				B10000000000000000000023 /* PodvelinTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		B10000000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000029 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -131,7 +191,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000027 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B1000000000000000000002D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B10000000000000000000003 /* Podvelin */;
+			targetProxy = B1000000000000000000002C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		B10000000000000000000012 /* Debug */ = {
@@ -167,6 +242,20 @@
 			};
 			name = Release;
 		};
+		B10000000000000000000025 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B1000000000000000000002B /* PodvelinTests.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		B10000000000000000000026 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B1000000000000000000002B /* PodvelinTests.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -184,6 +273,15 @@
 			buildConfigurations = (
 				B10000000000000000000014 /* Debug */,
 				B10000000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10000000000000000000021 /* Build configuration list for PBXNativeTarget "PodvelinTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10000000000000000000025 /* Debug */,
+				B10000000000000000000026 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
