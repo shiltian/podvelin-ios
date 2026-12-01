@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import Synchronization
 import Testing
 
 @testable import Podvelin
@@ -80,6 +81,37 @@ struct StoreTests {
     #expect(reopened.resumePoint(for: .playlist(playlist))?.position == 495)
     #expect(reopened.current?.episode.progress == 495)
     #expect(reopened.items.map(\.entry.episode.id) == ["e3"])
+  }
+
+  /// Steady listening saves only the episode's progress, so whatever shows the queue isn't
+  /// rebuilt every few seconds. A relaunch still resumes from the latest position.
+  @Test func steadyListeningLeavesTheQueueAloneAndCatchesUpOnLaunch() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let entries = (1...3).map {
+      PlaybackEntry(episode: episode("e\($0)", in: show, context: context))
+    }
+    let queue = PlaybackQueue(context: context)
+    let started = Date(timeIntervalSinceReferenceDate: 0)
+    queue.start(.show(show.id), entries: entries, startingAt: "e1", position: 0, now: started)
+    queue.checkpoint(10, duration: nil, now: started)
+
+    let queueChanged = Mutex(false)
+    withObservationTracking {
+      _ = queue.items
+    } onChange: {
+      queueChanged.withLock { $0 = true }
+    }
+    queue.recordProgress(70, duration: nil, now: started.addingTimeInterval(60))
+    #expect(!queueChanged.withLock { $0 })
+    #expect(queue.resumePoint(for: .show(show.id))?.position == 10)
+    try queue.save()
+
+    let reopened = PlaybackQueue(context: ModelContext(container))
+    #expect(reopened.resumePoint(for: .show(show.id))?.position == 70)
+    #expect(reopened.items(limit: 1).map(\.entry.episode.id) == ["e2"])
   }
 
   @Test func continuePlayingListsEachContextAndStrayProgress() throws {

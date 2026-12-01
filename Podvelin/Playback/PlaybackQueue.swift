@@ -13,6 +13,7 @@ final class PlaybackQueue {
   init(context: ModelContext) {
     self.context = context
     records = (try? context.fetch(FetchDescriptor<PlaybackContextRecord>())) ?? []
+    catchUpActivePlace()
   }
 
   var active: PlaybackContextRecord? { records.first(where: \.isActive) }
@@ -25,21 +26,20 @@ final class PlaybackQueue {
   }
 
   /// Play Next items, then the continuation of the active context.
-  var items: [PlaybackQueueItem] {
+  var items: [PlaybackQueueItem] { items(limit: nil) }
+
+  /// The first queue items. Only their episodes are fetched.
+  func items(limit: Int?) -> [PlaybackQueueItem] {
     guard let state = active?.state else { return [] }
-    let references = state.inserted + state.upcoming
-    let episodes = self.episodes(ids: Set(references.map(\.episodeID)))
-    let manual = state.inserted.compactMap { reference in
+    let references =
+      state.inserted.map { ($0, true) } + state.upcoming.map { ($0, false) }
+    let shown = limit.map { references.prefix($0) } ?? references[...]
+    let episodes = self.episodes(ids: Set(shown.map(\.0.episodeID)))
+    return shown.compactMap { reference, isManual in
       episodes[reference.episodeID].map {
-        PlaybackQueueItem(entry: PlaybackEntry(episode: $0, id: reference.id), isManual: true)
+        PlaybackQueueItem(entry: PlaybackEntry(episode: $0, id: reference.id), isManual: isManual)
       }
     }
-    let continuation = state.upcoming.compactMap { reference in
-      episodes[reference.episodeID].map {
-        PlaybackQueueItem(entry: PlaybackEntry(episode: $0, id: reference.id), isManual: false)
-      }
-    }
-    return manual + continuation
   }
 
   func record(for id: PlaybackContextID) -> PlaybackContextRecord? {
@@ -171,11 +171,29 @@ final class PlaybackQueue {
 
   /// Records a position in the active context and on the episode itself.
   func checkpoint(_ position: Double, duration: TimeInterval?, now: Date = .now) {
-    guard let active, let reference = active.state.current, position.isFinite, position >= 0
-    else { return }
+    guard let active, position.isFinite, position >= 0 else { return }
     active.state.position = position
     active.state.updatedAt = now
+    recordProgress(position, duration: duration, now: now)
+  }
+
+  /// Records a position on the playing episode only. The active context's place, which
+  /// shares its stored value with the queue, is saved when playback pauses or moves, so
+  /// steady listening doesn't rewrite the queue.
+  func recordProgress(_ position: Double, duration: TimeInterval?, now: Date = .now) {
+    guard let reference = active?.state.current, position.isFinite, position >= 0 else { return }
     episode(id: reference.episodeID)?.recordProgress(position, duration: duration, at: now)
+  }
+
+  /// If the app ended while playing, the episode's progress is newer than the active
+  /// context's place. Only the active context records progress while it plays.
+  private func catchUpActivePlace() {
+    guard let active, let reference = active.state.current,
+      let episode = episode(id: reference.episodeID), !episode.isPlayed,
+      let listened = episode.lastListenedAt, listened > active.state.updatedAt
+    else { return }
+    active.state.position = episode.progress
+    active.state.updatedAt = listened
   }
 
   func removeContext(_ id: PlaybackContextID) {

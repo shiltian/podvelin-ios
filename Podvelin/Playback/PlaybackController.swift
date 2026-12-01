@@ -385,6 +385,14 @@ final class PlaybackController {
     save()
   }
 
+  /// The periodic save while playing, which leaves the queue's stored value alone.
+  private func persistProgress() {
+    guard currentEpisode != nil else { return }
+    queue.recordProgress(confirmedPosition, duration: Self.validDuration(duration))
+    lastCheckpoint = .now
+    save()
+  }
+
   private func save() {
     do {
       try queue.save()
@@ -607,7 +615,7 @@ final class PlaybackController {
       if let measured = engine.duration, measured != duration { duration = measured }
       confirmedPosition = clampedPosition(seconds)
       refreshGainAvailability()
-      if ContinuousClock.now - lastCheckpoint >= Self.checkpointInterval { persistPosition() }
+      if ContinuousClock.now - lastCheckpoint >= Self.checkpointInterval { persistProgress() }
     case .transport:
       refreshTransport()
     case .finished:

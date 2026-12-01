@@ -176,7 +176,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       let updates = Observations {
         (
           model.playback.currentEpisode?.id, model.playback.isPlaying,
-          model.playback.queue.items.prefix(limit).map(\.id)
+          model.playback.queue.items(limit: limit).map(\.id)
         )
       }
       var previousQueue: [String] = []
@@ -188,7 +188,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
           CPNowPlayingTemplate.shared.isUpNextButtonEnabled = !queue.isEmpty
         }
         if let template = self.queueTemplate {
-          let items = Array(model.playback.queue.items.prefix(limit))
+          let items = model.playback.queue.items(limit: limit)
           self.update(template, sections: self.sections(self.queueRows(items)))
         }
         previousQueue = queue
@@ -317,7 +317,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func showQueue() {
     guard interfaceController != nil else { return }
-    let rows = queueRows(Array(model.playback.queue.items.prefix(listLimit)))
+    let rows = queueRows(model.playback.queue.items(limit: listLimit))
     let template = list(
       String(localized: "Up Next"), empty: String(localized: "Queue Is Empty"), rows: rows)
     queueTemplate = template
