@@ -199,7 +199,7 @@ final class PlaybackController {
   }
 
   func nextCandidate(in show: Show, order: EpisodeOrder) -> Episode? {
-    show.episodes(in: order).first { $0.id != currentEpisode?.id && !$0.isPlayed }
+    show.episodes(in: order, unplayedOnly: true, limit: 2).first { $0.id != currentEpisode?.id }
   }
 
   func moveQueueItems(fromOffsets: IndexSet, toOffset: Int) {

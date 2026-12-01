@@ -250,7 +250,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func open(_ show: Show) {
     let template = list(show.title, empty: String(localized: "Loading Episodes"))
-    template.showsSpinnerWhileEmpty = !show.episodes.contains(where: \.isListedInFeed)
+    template.showsSpinnerWhileEmpty = !show.hasListedEpisodes
     updateShow(template, with: show)
     self.show(template)
     showLoad?.cancel()
@@ -269,7 +269,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func updateShow(_ template: CPListTemplate, with show: Show) {
     let context = PlaybackContextID.show(show.id)
-    let episodes = show.episodes(in: model.library.orders(for: show).display).prefix(listLimit)
+    let episodes = show.episodes(in: model.library.orders(for: show).display, limit: listLimit)
     let rows = episodes.map { episode in
       playbackRow(
         episode.title, artwork: episode.artworkURL,

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Opens a show from search, a feed address, or the library.
@@ -10,7 +11,7 @@ struct ShowScreen: View {
   var body: some View {
     Group {
       if let show {
-        ShowPage(show: show, scope: .overview)
+        ShowPage(show: show, scope: .overview, order: model.library.orders(for: show).display)
       } else if let failure {
         ContentUnavailableView {
           Label("Show Unavailable", systemImage: "exclamationmark.circle")
@@ -37,10 +38,11 @@ struct ShowScreen: View {
 }
 
 struct ShowEpisodesScreen: View {
+  @Environment(PodvelinModel.self) private var model
   let show: Show
 
   var body: some View {
-    ShowPage(show: show, scope: .allEpisodes)
+    ShowPage(show: show, scope: .allEpisodes, order: model.library.orders(for: show).display)
   }
 }
 
@@ -82,6 +84,11 @@ private struct ShowPage: View {
   @ScaledMetric(relativeTo: .body) private var followGlyphWidth = 16.0
   let show: Show
   let scope: Scope
+  // Queries see episodes a feed refresh saves from the catalog's context as soon as it
+  // saves; the show's `episodes` relationship can miss them.
+  @Query private var datedEpisodes: [Episode]
+  @Query private var undatedEpisodes: [Episode]
+  @Query private var downloads: [Download]
 
   @State private var failure: String?
   @State private var loading = false
@@ -91,6 +98,15 @@ private struct ShowPage: View {
   @State private var filter = ShowEpisodeFilter.all
   @State private var query = ""
   @State private var bulkAction: BulkAction?
+
+  init(show: Show, scope: Scope, order: EpisodeOrder) {
+    self.show = show
+    self.scope = scope
+    let listing = EpisodeListing(showID: show.id, order: order)
+    _datedEpisodes = Query(listing.dated)
+    _undatedEpisodes = Query(listing.undated)
+    _downloads = Query(Download.ofShow(show.id))
+  }
 
   var body: some View {
     if scope == .allEpisodes {
@@ -103,11 +119,15 @@ private struct ShowPage: View {
     }
   }
 
-  private var hasEpisodes: Bool { show.episodes.contains(where: \.isListedInFeed) }
+  /// The listed episodes in display order.
+  private var episodes: [Episode] {
+    undatedEpisodes.isEmpty ? datedEpisodes : datedEpisodes + undatedEpisodes
+  }
+
+  private var hasEpisodes: Bool { !datedEpisodes.isEmpty || !undatedEpisodes.isEmpty }
 
   private var content: some View {
-    let orders = model.library.orders(for: show)
-    return List {
+    List {
       if scope == .overview {
         header
           .listRowSeparator(.hidden)
@@ -128,12 +148,12 @@ private struct ShowPage: View {
 
       if hasEpisodes || show.fetchedAt != nil {
         ShowEpisodeSection(
-          show: show, orderedEpisodes: show.episodes(in: orders.display), filter: filter,
+          show: show, orderedEpisodes: episodes, filter: filter,
           query: query, preview: scope == .overview)
       }
 
       if scope == .overview {
-        ShowInformation(show: show, episodeCount: hasEpisodes ? show.listedEpisodes.count : nil)
+        ShowInformation(show: show, episodeCount: hasEpisodes ? episodes.count : nil)
           .listRowSeparator(.hidden)
           .listRowBackground(Color.clear)
       }
@@ -180,7 +200,7 @@ private struct ShowPage: View {
         switch action {
         case .markPlayed, .markUnplayed:
           model.perform {
-            try model.library.setPlayed(action == .markPlayed, for: show.listedEpisodes)
+            try model.library.setPlayed(action == .markPlayed, for: episodes)
           }
         case .removeDownloads:
           model.removeDownloads(for: show)
@@ -220,7 +240,7 @@ private struct ShowPage: View {
         ? AnyLayout(VStackLayout(spacing: 8))
         : AnyLayout(HStackLayout(spacing: 10))
       actionLayout {
-        ShowPlaybackButton(show: show)
+        ShowPlaybackButton(show: show, hasEpisodes: hasEpisodes)
         Button {
           model.perform { try model.library.toggleFollow(show) }
         } label: {
@@ -381,7 +401,7 @@ private struct ShowPage: View {
         }
       }
 
-      if show.episodes.contains(where: { $0.download != nil }) {
+      if !downloads.isEmpty {
         Divider()
         Button(BulkAction.removeDownloads.title, systemImage: "trash", role: .destructive) {
           bulkAction = .removeDownloads
@@ -436,12 +456,13 @@ private struct ShowInformation: View {
 private struct ShowPlaybackButton: View {
   @Environment(PodvelinModel.self) private var model
   let show: Show
+  let hasEpisodes: Bool
 
   var body: some View {
     let current = model.isShowPlaying(show)
     let point = current ? nil : model.playback.queue.resumePoint(for: .show(show.id))
     let state = current ? model.playback.controlState : .play
-    if current || point != nil || show.episodes.contains(where: \.isListedInFeed) {
+    if current || point != nil || hasEpisodes {
       Button {
         model.playOrPause(show)
       } label: {

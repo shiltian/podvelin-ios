@@ -194,7 +194,7 @@ final class PodvelinModel {
   /// episode in the show's playback order.
   func showPlaybackTarget(_ show: Show) -> Episode? {
     playback.queue.resumePoint(for: .show(show.id))?.entry.episode
-      ?? show.episodes(in: library.orders(for: show).playback).first
+      ?? show.episodes(in: library.orders(for: show).playback, limit: 1).first
   }
 
   func isShowPlaying(_ show: Show) -> Bool {

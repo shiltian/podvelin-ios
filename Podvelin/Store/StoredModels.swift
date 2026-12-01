@@ -1,4 +1,37 @@
 import Foundation
+import SwiftData
+
+/// Fetches a show's listed episodes newest or oldest first, for views and model code alike.
+/// Undated episodes come after dated ones in both orders, as `EpisodeOrder` arranges them,
+/// so they are a separate fetch.
+struct EpisodeListing {
+  let dated: FetchDescriptor<Episode>
+  let undated: FetchDescriptor<Episode>
+
+  /// Shows have no manual order; it lists newest first.
+  init(showID: String, order: EpisodeOrder, unplayedOnly: Bool = false) {
+    let direction: SortOrder = order == .oldest ? .forward : .reverse
+    dated = FetchDescriptor(
+      predicate: #Predicate {
+        $0.show?.id == showID && $0.isListedInFeed && $0.publishedAt != nil
+          && (!unplayedOnly || $0.playedAt == nil)
+      },
+      sortBy: [SortDescriptor(\.publishedAt, order: direction), SortDescriptor(\.id)])
+    undated = FetchDescriptor(
+      predicate: #Predicate {
+        $0.show?.id == showID && $0.isListedInFeed && $0.publishedAt == nil
+          && (!unplayedOnly || $0.playedAt == nil)
+      },
+      sortBy: [SortDescriptor(\.id)])
+  }
+}
+
+extension Download {
+  /// Every download of a show's episodes, listed or not.
+  static func ofShow(_ showID: String) -> FetchDescriptor<Download> {
+    FetchDescriptor(predicate: #Predicate { $0.episode?.show?.id == showID })
+  }
+}
 
 extension Show {
   var metadata: PodcastShow {
@@ -11,11 +44,25 @@ extension Show {
   var isFollowed: Bool { followedAt != nil }
   var applePodcastsURL: URL? { metadata.applePodcastsURL }
 
-  /// Episodes the publisher currently lists.
-  var listedEpisodes: [Episode] { episodes.filter(\.isListedInFeed) }
+  /// Episodes the publisher currently lists, newest first.
+  var listedEpisodes: [Episode] { episodes(in: .newest) }
 
-  func episodes(in order: EpisodeOrder) -> [Episode] {
-    order.arrange(listedEpisodes, date: \.publishedAt, identifier: \.id)
+  var hasListedEpisodes: Bool { !episodes(in: .newest, limit: 1).isEmpty }
+
+  /// The listed episodes in an order. They are fetched rather than read through `episodes`,
+  /// which can miss episodes a feed refresh just saved from the catalog's context.
+  func episodes(in order: EpisodeOrder, unplayedOnly: Bool = false, limit: Int? = nil)
+    -> [Episode]
+  {
+    guard let modelContext else { return [] }
+    let listing = EpisodeListing(showID: id, order: order, unplayedOnly: unplayedOnly)
+    var dated = listing.dated
+    dated.fetchLimit = limit
+    let episodes = (try? modelContext.fetch(dated)) ?? []
+    if let limit, episodes.count >= limit { return episodes }
+    var undated = listing.undated
+    undated.fetchLimit = limit.map { $0 - episodes.count }
+    return episodes + ((try? modelContext.fetch(undated)) ?? [])
   }
 
   /// Applies feed or directory metadata, assigning only what changed so unchanged shows

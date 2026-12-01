@@ -121,7 +121,8 @@ final class DownloadManager {
 
   /// Removes a show's downloads except the one playing.
   func removeDownloads(for show: Show, pinned: URL?) throws {
-    for download in show.episodes.compactMap(\.download) where !isPinned(download, at: pinned) {
+    let downloads = try context.fetch(Download.ofShow(show.id))
+    for download in downloads where !isPinned(download, at: pinned) {
       discard(download, skippingAutomatic: true)
     }
     try save()

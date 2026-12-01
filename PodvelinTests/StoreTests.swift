@@ -142,6 +142,32 @@ struct StoreTests {
     #expect(await catalog.validators(for: Fixtures.show.id)?.etag == "2")
   }
 
+  @Test func showListsEpisodesTheCatalogSavesFromItsOwnContext() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(modelContainer: container)
+    let id = try await catalog.open(Fixtures.show)
+    let show = try #require(
+      try container.mainContext.fetch(FetchDescriptor<Show>(predicate: #Predicate { $0.id == id }))
+        .first)
+    #expect(show.listedEpisodes.isEmpty)
+
+    let feed = PodcastFeed(
+      show: Fixtures.show,
+      episodes: [
+        Fixtures.episode("undated"),
+        Fixtures.episode("old", published: Fixtures.date(daysAgo: 2)),
+        Fixtures.episode("new", published: Fixtures.date(daysAgo: 1)),
+      ])
+    try await catalog.store(
+      feed, fetchedAt: .now, etag: nil, lastModified: nil, requestedURL: Fixtures.feedURL,
+      referenced: [])
+
+    #expect(show.episodes(in: .newest).map(\.id) == ["new", "old", "undated"])
+    #expect(show.episodes(in: .oldest).map(\.id) == ["old", "new", "undated"])
+    #expect(show.episodes(in: .oldest, limit: 1).map(\.id) == ["old"])
+    #expect(show.hasListedEpisodes)
+  }
+
   @Test func playlistsKeepManualOrderAndDuplicates() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext
