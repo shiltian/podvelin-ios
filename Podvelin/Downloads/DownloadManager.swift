@@ -164,7 +164,9 @@ final class DownloadManager {
     if let task = tasks.removeValue(forKey: download.id) { task.cancel() }
     cancelValidation(for: download.id)
     if download.isAutomatic, download.status == .transferring { onAutomaticSlotReleased?() }
-    if let file = download.file, let url = url(for: file) { Self.removeFiles([url]) }
+    if let file = download.file, let url = url(for: file) {
+      Task(priority: .utility) { await Self.removeFiles([url]) }
+    }
     context.delete(download)
   }
 
@@ -232,24 +234,27 @@ final class DownloadManager {
       download.status = .failed
       download.failureReason = String(localized: "The offline file is unavailable.")
     }
-    // Read the records again: a transfer may have finished while the files were checked.
-    guard let current = inventory() else { return }
-    let referenced = Set(current.compactMap { $0.file.flatMap(url(for:))?.lastPathComponent })
-    await Self.removeUnreferencedFiles(in: mediaDirectory, keeping: referenced)
+    await removeFiles(notReferencedAmong: Self.files(in: mediaDirectory))
 
     // Give pending delegate callbacks a moment to deliver restored tasks before treating a
     // missing task as interrupted, as happens after a force quit.
     try? await Task.sleep(for: .seconds(1))
-    guard !Task.isCancelled else { return }
-    for download in current
-    where download.status == .transferring && tasks[download.id] == nil
-      && !download.isDeleted
-    {
+    guard !Task.isCancelled, let current = inventory() else { return }
+    for download in current where download.status == .transferring && tasks[download.id] == nil {
       if validate(download) == nil {
         fail(download, String(localized: "The download was interrupted. Try again."))
       }
     }
     try? save()
+  }
+
+  /// Removes listed files that no record refers to. The records are read after the files
+  /// were listed: a transfer that finishes meanwhile moves its file into place and records
+  /// it in one step on the main thread, so any file the listing saw is recorded by now.
+  func removeFiles(notReferencedAmong files: [URL]) async {
+    guard let downloads = inventory() else { return }
+    let referenced = Set(downloads.compactMap { $0.file.flatMap(url(for:))?.lastPathComponent })
+    await Self.removeFiles(files.filter { !referenced.contains($0.lastPathComponent) })
   }
 
   // MARK: Transfer events
@@ -468,21 +473,14 @@ final class DownloadManager {
   }
 
   @concurrent
-  private nonisolated static func removeUnreferencedFiles(in directory: URL, keeping: Set<String>)
-    async
-  {
-    let files =
-      (try? FileManager.default.contentsOfDirectory(
-        at: directory, includingPropertiesForKeys: nil)) ?? []
-    for file in files where !keeping.contains(file.lastPathComponent) {
-      try? FileManager.default.removeItem(at: file)
-    }
+  private nonisolated static func files(in directory: URL) async -> [URL] {
+    (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))
+      ?? []
   }
 
-  private nonisolated static func removeFiles(_ urls: [URL]) {
-    Task.detached(priority: .utility) {
-      for url in urls { try? FileManager.default.removeItem(at: url) }
-    }
+  @concurrent
+  private nonisolated static func removeFiles(_ urls: [URL]) async {
+    for url in urls { try? FileManager.default.removeItem(at: url) }
   }
 }
 
