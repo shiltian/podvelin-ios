@@ -45,6 +45,9 @@ final class PlaybackController {
   private(set) var persistenceError: String?
   private(set) var gainLimitation: String?
   private(set) var activeLocalURL: URL?
+  /// The media the player loaded. A feed refresh or a finished download can change the
+  /// episode's media without changing what plays.
+  private(set) var loadedEdition: TranscriptMediaEdition?
   private(set) var videoPlayer: AVPlayer
   private var confirmedPosition = 0.0
   private var requestedPosition: Double?
@@ -111,6 +114,13 @@ final class PlaybackController {
   /// with its own position and upcoming episodes.
   func isCurrent(_ place: PlaybackOccurrence) -> Bool {
     place.context == context && place.entryID == currentEntryID
+  }
+
+  /// Whether the episode is loaded with media of an edition, or will load it when played.
+  /// A transcript's times only apply to the edition it was made for.
+  func isCurrent(_ episodeID: String, playing edition: TranscriptMediaEdition) -> Bool {
+    guard isCurrent(episodeID) else { return false }
+    return loadedEdition.map { $0.matches(edition) } ?? true
   }
 
   /// Whether a Continue Playing item is loaded: its context's place, or the episode when no
@@ -457,11 +467,13 @@ final class PlaybackController {
     let token = beginOperation()
     phase = .loading
     let downloaded = useDownload ? localFile(episode) : nil
+    let streamURL = episode.audioURL
+    let streamEdition = TranscriptMediaEdition(audioURL: streamURL, duration: episode.duration)
     activeLocalURL = downloaded
+    loadedEdition = downloaded != nil ? episode.mediaEdition : streamEdition
     if downloaded != nil { engine.prepareSessionInParallel() }
     let engine = self.engine
     let initialGain = gain
-    let streamURL = episode.audioURL
     system.setEpisode(episode.metadata)
     refreshTransport()
     operation = Task { [weak self] in
@@ -477,6 +489,7 @@ final class PlaybackController {
             engine.releaseSession()
             self.invalidateDownload(episode, downloaded)
             self.activeLocalURL = nil
+            self.loadedEdition = streamEdition
             try await engine.load(streamURL, gain: initialGain)
           }
         } else {
@@ -593,6 +606,7 @@ final class PlaybackController {
     phase = .unloaded
     engine.unload()
     activeLocalURL = nil
+    loadedEdition = nil
     isPlaying = false
     clearBuffering()
     resetGainProbe()

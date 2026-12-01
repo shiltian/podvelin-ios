@@ -124,13 +124,16 @@ private struct PodvelinIssueAlert: ViewModifier {
   }
 }
 
-/// The transcript for the edition that plays: the downloaded file when there is one.
+/// The transcript for the edition that plays: what the player loaded, otherwise the
+/// downloaded file when there is one.
 struct EpisodeTranscript: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
 
   var body: some View {
-    let edition = episode.mediaEdition
+    let playback = model.playback
+    let edition =
+      (playback.isCurrent(episode.id) ? playback.loadedEdition : nil) ?? episode.mediaEdition
     let publisher = episode.metadata
     let played = PodcastEpisode(
       id: publisher.id, showID: publisher.showID, showTitle: publisher.showTitle,
@@ -139,8 +142,14 @@ struct EpisodeTranscript: View {
       duration: edition.duration, transcriptSources: publisher.transcriptSources)
     TranscriptSheet(
       episode: played, publisherEpisode: publisher,
-      position: { model.playback.isCurrent(episode.id) ? model.playback.position : nil },
-      onSeek: { model.playback.seek(episode, to: $0) },
+      position: { playback.isCurrent(episode.id, playing: edition) ? playback.position : nil },
+      onSeek: { time in
+        // Times from a transcript of other media would land in the wrong place.
+        if playback.isCurrent(episode.id), !playback.isCurrent(episode.id, playing: edition) {
+          return
+        }
+        playback.seek(episode, to: time)
+      },
       localAudioURL: model.downloads.localURL(for: episode)
     )
     .id(edition.identifier)
