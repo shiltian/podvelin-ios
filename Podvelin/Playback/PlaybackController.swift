@@ -65,6 +65,7 @@ final class PlaybackController {
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var deadline: Task<Void, Never>?
   @ObservationIgnored private var bufferingDelay: Task<Void, Never>?
+  @ObservationIgnored private var episodeDetails: Task<Void, Never>?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var lastCheckpoint = ContinuousClock.now
   @ObservationIgnored private var gainProbe = GainProbe()
@@ -84,12 +85,14 @@ final class PlaybackController {
     engine.onEvent = { [weak self] event in self?.handleEngineEvent(event) }
     system.onEvent = { [weak self] event in self?.handleSystemEvent(event) }
     showSelection()
+    followEpisodeDetails()
   }
 
   isolated deinit {
     operation?.cancel()
     deadline?.cancel()
     bufferingDelay?.cancel()
+    episodeDetails?.cancel()
   }
 
   var defaultRate: Double { preferences.values.playbackRate }
@@ -738,6 +741,19 @@ final class PlaybackController {
 
   private func publishNowPlaying() {
     system.update(position: confirmedPosition, duration: duration, rate: rate, playing: isPlaying)
+  }
+
+  /// Shows the loaded episode's details as they are now, so the Lock Screen and CarPlay
+  /// follow a title or artwork the publisher edits while it plays.
+  private func followEpisodeDetails() {
+    let details = Observations { [weak self] in self?.currentEpisode?.metadata }
+    episodeDetails = Task { [weak self] in
+      for await metadata in details {
+        guard let self, !Task.isCancelled else { return }
+        guard let metadata, self.phase != .unloaded else { continue }
+        if self.system.setEpisode(metadata) { self.publishNowPlaying() }
+      }
+    }
   }
 
   // MARK: Gain availability

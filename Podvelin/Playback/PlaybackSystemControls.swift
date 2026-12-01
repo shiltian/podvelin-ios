@@ -17,6 +17,23 @@ final class PlaybackSystemControls {
     case mediaReset
   }
 
+  /// What Now Playing shows of an episode.
+  private struct Details: Equatable {
+    let id: String
+    let title: String
+    let show: String
+    let artworkURL: URL?
+    let isVideo: Bool
+
+    init(_ episode: PodcastEpisode) {
+      id = episode.id
+      title = episode.title
+      show = episode.showTitle
+      artworkURL = episode.artworkURL
+      isVideo = episode.isVideo
+    }
+  }
+
   static let rates: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
   static let rewindInterval: Double = 15
   static let forwardInterval: Double = 30
@@ -28,7 +45,7 @@ final class PlaybackSystemControls {
   private var sessionObservers: [NotificationCenter.ObservationToken] = []
   private var notifications: [NSObjectProtocol] = []
   private var artworkTask: Task<Void, Never>?
-  private var artworkURL: URL?
+  private var details: Details?
   private var info: [String: Any] = [:]
 
   init() {
@@ -42,18 +59,26 @@ final class PlaybackSystemControls {
     for token in notifications { NotificationCenter.default.removeObserver(token) }
   }
 
-  func setEpisode(_ episode: PodcastEpisode) {
+  /// Shows an episode's details and returns whether they changed. The same episode keeps
+  /// its timing, so details a publisher edits can be shown while it plays.
+  @discardableResult
+  func setEpisode(_ episode: PodcastEpisode) -> Bool {
+    let updated = Details(episode)
+    guard updated != details else { return false }
+    let previous = details
+    details = updated
     artworkTask?.cancel()
-    let artwork = artworkURL == episode.artworkURL ? info[MPMediaItemPropertyArtwork] : nil
-    artworkURL = episode.artworkURL
-    info = [
-      MPMediaItemPropertyTitle: episode.title,
-      // The show appears once; CarPlay and the Lock Screen would repeat an album title too.
-      MPMediaItemPropertyArtist: episode.showTitle,
-      MPNowPlayingInfoPropertyExternalContentIdentifier: episode.id,
-      MPNowPlayingInfoPropertyMediaType: episode.isVideo
-        ? MPNowPlayingInfoMediaType.video.rawValue : MPNowPlayingInfoMediaType.audio.rawValue,
-    ]
+    let artwork =
+      previous?.artworkURL == updated.artworkURL ? info[MPMediaItemPropertyArtwork] : nil
+    if previous?.id != updated.id { info.removeAll() }
+    info[MPMediaItemPropertyTitle] = updated.title
+    // The show appears once; CarPlay and the Lock Screen would repeat an album title too.
+    info[MPMediaItemPropertyArtist] = updated.show
+    info[MPNowPlayingInfoPropertyExternalContentIdentifier] = updated.id
+    info[MPNowPlayingInfoPropertyMediaType] =
+      updated.isVideo
+      ? MPNowPlayingInfoMediaType.video.rawValue : MPNowPlayingInfoMediaType.audio.rawValue
+    info[MPMediaItemPropertyArtwork] = nil
     if let artwork {
       info[MPMediaItemPropertyArtwork] = artwork
     } else if let url = episode.artworkURL {
@@ -70,6 +95,7 @@ final class PlaybackSystemControls {
       }
     }
     setCommandsEnabled(true)
+    return true
   }
 
   func update(position: Double, duration: Double, rate: Double, playing: Bool) {
@@ -85,7 +111,7 @@ final class PlaybackSystemControls {
   func clear() {
     artworkTask?.cancel()
     artworkTask = nil
-    artworkURL = nil
+    details = nil
     guard !info.isEmpty else { return }
     info.removeAll()
     nowPlaying.nowPlayingInfo = nil
