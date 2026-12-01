@@ -59,7 +59,7 @@ struct PlaylistScreen: View {
         Section("Episodes") {
           ForEach(items) { item in
             if let episode = item.episode {
-              EpisodeRow(
+              EpisodeCell(
                 episode: episode,
                 occurrence: PlaybackOccurrence(context: context, entryID: item.id.uuidString)
               ) {

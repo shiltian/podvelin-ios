@@ -80,7 +80,7 @@ struct SearchScreen: View {
         }
         if !episodes.isEmpty {
           Section("Episodes") {
-            ForEach(episodes) { EpisodeRow(episode: $0) }
+            ForEach(episodes) { EpisodeCell(episode: $0) }
           }
         }
         if let episodesError {

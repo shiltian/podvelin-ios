@@ -62,10 +62,10 @@ struct ShowEpisodeSection: View {
       }
 
       ForEach(episodes) { episode in
-        ShowEpisodeRow(
-          episode: episode,
-          artwork: episode.artworkURL != nil && episode.artworkURL != show.artworkURL,
-          playbackContext: .show(show.id)
+        EpisodeCell(
+          episode: episode, showsShow: false,
+          showsArtwork: episode.artworkURL != nil && episode.artworkURL != show.artworkURL,
+          occurrence: PlaybackOccurrence(context: .show(show.id), entryID: episode.id)
         ) {
           model.playOrPause(episode, in: show)
         }

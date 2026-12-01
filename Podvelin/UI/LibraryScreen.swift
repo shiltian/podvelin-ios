@@ -131,7 +131,7 @@ struct SavedEpisodesScreen: View {
         )
       } else {
         ForEach(episodes) { episode in
-          EpisodeRow(episode: episode)
+          EpisodeCell(episode: episode)
             .swipeActions {
               Button("Unsave", systemImage: "bookmark.slash", role: .destructive) {
                 model.perform { try model.library.toggleSave(episode) }
@@ -156,7 +156,7 @@ struct HistoryScreen: View {
         )
       } else {
         ForEach(episodes) { episode in
-          EpisodeRow(episode: episode)
+          EpisodeCell(episode: episode)
             .swipeActions {
               Button("Delete", systemImage: "trash", role: .destructive) {
                 model.playback.removeFromHistory(episode)
@@ -183,7 +183,7 @@ struct DownloadsScreen: View {
         ForEach(downloads) { download in
           if let episode = download.episode {
             VStack(alignment: .leading, spacing: 4) {
-              EpisodeRow(episode: episode)
+              EpisodeCell(episode: episode)
               DownloadStatusLabel(download: download)
             }
             .padding(.vertical, 4)

@@ -1,29 +1,34 @@
 import SwiftUI
 
-struct ShowEpisodeRow: View {
+/// The episode row used in every list: show pages, Home collections, Library, Search, and
+/// playlists. The play control shows the same state and remaining time everywhere.
+struct EpisodeCell: View {
+  @Environment(PodvelinModel.self) private var model
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let episode: Episode
-  let artwork: Bool
-  var subtitle: String? = nil
+  /// Shows artwork and the show name, for lists that mix shows.
+  var showsShow = true
+  /// Shows artwork for an episode on its own show's page when it differs from the show's.
+  var showsArtwork: Bool? = nil
   var continuation: PlaybackContinuation? = nil
-  var playbackContext: PlaybackContextID? = nil
-  let play: () -> Void
+  /// The show or playlist this row belongs to, and the occurrence within it.
+  var occurrence: PlaybackOccurrence? = nil
+  var play: (() -> Void)? = nil
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      NavigationLink(value: PodvelinRoute.episode(episode)) {
-        HStack(alignment: .top, spacing: 12) {
+    let artwork = (showsArtwork ?? showsShow) && !dynamicTypeSize.isAccessibilitySize
+    HStack(alignment: .top, spacing: 12) {
+      if artwork {
+        NavigationLink(value: PodvelinRoute.episode(episode)) {
+          PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 56, corner: 8)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        NavigationLink(value: PodvelinRoute.episode(episode)) {
           VStack(alignment: .leading, spacing: 3) {
-            if let subtitle {
-              Text(subtitle)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(PodvelinStyle.accent)
-            }
-            if let date = episode.publishedAt {
-              Text(date, format: .dateTime.month(.abbreviated).day().year())
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-            }
+            caption
             Text(episode.title)
               .font(.headline)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
@@ -36,23 +41,42 @@ struct ShowEpisodeRow: View {
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .multilineTextAlignment(.leading)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
 
-          if artwork && !dynamicTypeSize.isAccessibilitySize {
-            PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 76, corner: 12)
+        EpisodeRowControls(
+          episode: episode, continuation: continuation, occurrence: occurrence
+        ) {
+          if let play {
+            play()
+          } else {
+            model.playOrPause(episode, resumingLatestProgress: true)
           }
         }
-        .contentShape(.rect)
       }
-      .buttonStyle(.plain)
-      .navigationLinkIndicatorVisibility(.hidden)
-      .contextMenu {
-        EpisodeActions(episode: episode)
-      }
-
-      EpisodeRowControls(
-        episode: episode, continuation: continuation, playbackContext: playbackContext, play: play)
     }
-    .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 9 : 4)
+    .navigationLinkIndicatorVisibility(.hidden)
+    .contextMenu { EpisodeActions(episode: episode) }
+    .padding(.top, dynamicTypeSize.isAccessibilitySize ? 9 : 6)
+  }
+
+  /// The date, then the show name, which truncates first.
+  private var caption: some View {
+    let date = episode.publishedAt.map(Self.formattedDate)
+    let parts = [date, showsShow ? episode.showTitle : nil].compactMap { $0 }
+    return Text(parts.joined(separator: " · "))
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+  }
+
+  private static func formattedDate(_ date: Date) -> String {
+    let sameYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+    return sameYear
+      ? date.formatted(.dateTime.month(.abbreviated).day())
+      : date.formatted(.dateTime.month(.abbreviated).day().year())
   }
 }
 
@@ -70,7 +94,7 @@ struct EpisodeRowControls: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let episode: Episode
   var continuation: PlaybackContinuation? = nil
-  var playbackContext: PlaybackContextID? = nil
+  var occurrence: PlaybackOccurrence? = nil
   var style: Style = .standard
   let play: () -> Void
 
@@ -98,7 +122,7 @@ struct EpisodeRowControls: View {
 
   private var playback: some View {
     EpisodePlaybackControl(
-      episode: episode, continuation: continuation, playbackContext: playbackContext, style: style,
+      episode: episode, continuation: continuation, occurrence: occurrence, style: style,
       play: play)
   }
 
@@ -125,21 +149,19 @@ private struct EpisodePlaybackControl: View {
   @ScaledMetric(relativeTo: .subheadline) private var glyphSize = 18.0
   let episode: Episode
   let continuation: PlaybackContinuation?
-  let playbackContext: PlaybackContextID?
+  let occurrence: PlaybackOccurrence?
   let style: EpisodeRowControls.Style
   let play: () -> Void
 
   var body: some View {
     let playback = model.playback
-    let occurrence =
-      continuation?.occurrence
-      ?? playbackContext.map { PlaybackOccurrence(context: $0, entryID: episode.id) }
+    let occurrence = continuation?.occurrence ?? self.occurrence
     let current = playback.isCurrent(episode.id, as: occurrence)
     let state = current ? playback.controlState : .play
     let position =
       current
       ? playback.position
-      : continuation?.position ?? playback.savedPosition(for: episode, in: playbackContext)
+      : continuation?.position ?? playback.savedPosition(for: episode, in: occurrence?.context)
     let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
     let played = !current && position == 0 && episode.isPlayed
     let time =

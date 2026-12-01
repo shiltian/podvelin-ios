@@ -257,9 +257,7 @@ struct HomeEpisodeCollection: View {
             ContentUnavailableView("No New Episodes", systemImage: "waveform")
           }
           ForEach(episodes) { episode in
-            ShowEpisodeRow(episode: episode, artwork: true, subtitle: episode.showTitle) {
-              model.playOrPause(episode, resumingLatestProgress: true)
-            }
+            EpisodeCell(episode: episode)
           }
         }
         .refreshable { await model.refreshFollowedShows(force: true) }
@@ -270,12 +268,7 @@ struct HomeEpisodeCollection: View {
             ContentUnavailableView("No Episodes in Progress", systemImage: "play.circle")
           }
           ForEach(continuations) { continuation in
-            ShowEpisodeRow(
-              episode: continuation.episode,
-              artwork: true,
-              subtitle: model.contextName(continuation.context) ?? continuation.episode.showTitle,
-              continuation: continuation
-            ) {
+            EpisodeCell(episode: continuation.episode, continuation: continuation) {
               model.playOrPause(continuation)
             }
           }

@@ -19,50 +19,6 @@ struct ShowRow: View {
   }
 }
 
-struct EpisodeRow: View {
-  @Environment(PodvelinModel.self) private var model
-  var episode: Episode
-  var occurrence: PlaybackOccurrence? = nil
-  var play: (() -> Void)? = nil
-
-  var body: some View {
-    let active = model.playback.isCurrent(episode.id, as: occurrence)
-    let state = active ? model.playback.controlState : .play
-    HStack(spacing: 8) {
-      NavigationLink(value: PodvelinRoute.episode(episode)) {
-        HStack(spacing: 11) {
-          PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 48, corner: 9)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(episode.title)
-              .font(.subheadline.weight(.semibold))
-              .lineLimit(3)
-            EpisodeMetadata(episode: episode, showTitle: true)
-              .lineLimit(2)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 4)
-      }
-
-      Button {
-        if let play { play() } else { model.playOrPause(episode) }
-      } label: {
-        PlaybackGlyph(state: state, circular: true, spinnerTint: PodvelinStyle.accent)
-          .font(.title2)
-          .frame(minWidth: 44, minHeight: 44)
-          .contentShape(.rect)
-      }
-      .tint(PodvelinStyle.accent)
-      .buttonStyle(.borderless)
-      .accessibilityLabel(state.actionTitle(for: episode.title))
-    }
-    .contextMenu {
-      EpisodeActions(episode: episode)
-    }
-  }
-
-}
-
 struct EpisodeActions: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
