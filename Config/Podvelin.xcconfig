@@ -16,9 +16,7 @@ CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY[sdk=iphoneos*] = iPhone Developer
 DEVELOPMENT_TEAM[sdk=iphoneos*] = F9M3UZ669L
 PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*] = Podvelin iOS
-CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*] = Config/PodvelinCarPlay.entitlements
-// Set PODVELIN_DEVICE_ENTITLEMENTS to Config/PodvelinCarPlay.entitlements when the iOS profile includes CarPlay Audio.
-CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*] = $(PODVELIN_DEVICE_ENTITLEMENTS)
+CODE_SIGN_ENTITLEMENTS = Config/PodvelinCarPlay.entitlements
 
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_FILE = Config/Info.plist

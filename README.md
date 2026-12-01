@@ -36,7 +36,7 @@ App-wide settings live in **Settings → Apps → Podvelin** and apply when you 
 
 ## Test CarPlay
 
-Request Apple's CarPlay Audio entitlement for the team that signs `me.tianshilei.Podvelin`. After approval, enable CarPlay Audio for the App ID, refresh the development provisioning profile, and set `PODVELIN_DEVICE_ENTITLEMENTS` to `Config/PodvelinCarPlay.entitlements` in the device build settings. [Apple's provisioning guide](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development)
+Builds sign with `Config/PodvelinCarPlay.entitlements`, which requests Apple's CarPlay Audio entitlement. iOS lists Podvelin in CarPlay only when the signed app has it, so the `Podvelin iOS` provisioning profile must include CarPlay Audio for `me.tianshilei.Podvelin`. [Apple's provisioning guide](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development)
 
 Install the signed build on an iPhone connected to your Mac by USB. Select the iPhone in Xcode's Device Hub, then choose **Device → CarPlay Simulator**. Verify that Podvelin appears, a downloaded episode plays with the iPhone locked, skip and Up Next work, and the iPhone shows the same current episode and progress. [Apple's CarPlay Simulator guide](https://developer.apple.com/documentation/carplay/testing-your-app-in-carplay-simulator)
 
