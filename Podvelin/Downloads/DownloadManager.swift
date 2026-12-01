@@ -83,6 +83,7 @@ final class DownloadManager {
   // MARK: Starting and removing
 
   func start(_ episode: Episode, automatic: Bool = false, pinned: URL?) throws {
+    guard ownsFiles else { throw DownloadError.libraryUnavailable }
     guard episode.audioURL.scheme?.lowercased() == "https", episode.audioURL.host != nil else {
       throw DownloadError.insecureSource
     }
@@ -114,7 +115,9 @@ final class DownloadManager {
   }
 
   func startAutomatically(_ episode: Episode) throws {
-    guard hasAutomaticCapacity, canStartAutomatically(episode, at: .now) else { return }
+    guard ownsFiles, hasAutomaticCapacity, canStartAutomatically(episode, at: .now) else {
+      return
+    }
     try start(episode, automatic: true, pinned: nil)
   }
 
@@ -187,9 +190,13 @@ final class DownloadManager {
 
   // MARK: Reconciling
 
-  /// Reconnects to the system's background sessions when they wake the app.
+  /// Reconnects to the system's background sessions when they wake the app. With a
+  /// temporary store the sessions stay disconnected, and no transfer starts: a transfer the
+  /// durable store records would finish here with no record to keep its file. The system
+  /// holds finished transfers until a session connects once the store opens again.
   func reconnect(identifier: String, completion: @escaping () -> Void) {
-    guard identifier == Self.mediaSessionID || identifier == Self.streamSessionID else {
+    guard ownsFiles, identifier == Self.mediaSessionID || identifier == Self.streamSessionID
+    else {
       completion()
       return
     }
@@ -489,6 +496,7 @@ enum DownloadError: LocalizedError {
   case insecureSource
   case emptyFile
   case inUse
+  case libraryUnavailable
 
   var errorDescription: String? {
     switch self {
@@ -496,6 +504,8 @@ enum DownloadError: LocalizedError {
     case .insecureSource: String(localized: "This episode does not have a secure download URL.")
     case .emptyFile: String(localized: "The publisher returned an empty file.")
     case .inUse: String(localized: "Play another episode before removing this download.")
+    case .libraryUnavailable:
+      String(localized: "Downloads are unavailable until Podvelin can open your library.")
     }
   }
 }

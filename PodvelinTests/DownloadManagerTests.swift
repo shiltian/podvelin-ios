@@ -23,6 +23,25 @@ struct DownloadManagerTests {
     #expect(FileManager.default.fileExists(atPath: file.path))
   }
 
+  /// Connecting the background sessions would deliver the durable store's finished transfers
+  /// to a store with no record of them, so a temporary store starts none.
+  @Test func temporaryStoreStartsNoTransfers() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episode = Episode(Fixtures.episode("e1", published: .now), show: show)
+    context.insert(episode)
+    let downloads = DownloadManager(
+      context: context, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+      ownsFiles: false)
+
+    #expect(throws: DownloadError.libraryUnavailable) {
+      try downloads.start(episode, pinned: nil)
+    }
+    #expect(episode.download == nil)
+  }
+
   /// A transfer can finish after cleanup lists the files and before it reads the records.
   /// Its file stays; a file nothing records is removed.
   @Test func cleanupKeepsAFileRecordedAfterTheListing() async throws {
