@@ -85,6 +85,9 @@ private struct ShowPage: View {
 
   @State private var failure: String?
   @State private var loading = false
+  @State private var artworkTint: Color?
+  @State private var scrolledPastHeader = false
+  @State private var expandsSummary = false
   @State private var filter = ShowEpisodeFilter.all
   @State private var query = ""
   @State private var bulkAction: BulkAction?
@@ -138,8 +141,27 @@ private struct ShowPage: View {
     .listStyle(.plain)
     .listRowInsets(.horizontal, PodvelinStyle.inset)
     .scrollContentBackground(.hidden)
-    .background(PodvelinStyle.background.ignoresSafeArea())
-    .navigationTitle(scope == .overview ? Text("Show") : Text("Episodes"))
+    .background(alignment: .top) {
+      if scope == .overview {
+        // The artwork's color washes the top of the page, as on Apple Podcasts show pages.
+        LinearGradient(
+          colors: [(artworkTint ?? .clear).opacity(0.55), .clear], startPoint: .top,
+          endPoint: .bottom
+        )
+        .frame(height: 520)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+      }
+    }
+    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+    .onScrollGeometryChange(for: Bool.self) { geometry in
+      geometry.contentOffset.y + geometry.contentInsets.top > 360
+    } action: { _, scrolled in
+      scrolledPastHeader = scrolled
+    }
+    .navigationTitle(
+      scope == .allEpisodes ? Text("Episodes") : Text(scrolledPastHeader ? show.title : "")
+    )
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -171,62 +193,84 @@ private struct ShowPage: View {
   }
 
   private var header: some View {
-    let identityLayout =
-      dynamicTypeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
-
-    return VStack(alignment: .leading, spacing: 16) {
-      identityLayout {
-        PodcastArtwork(url: show.artworkURL, title: show.title, size: 106, corner: 16)
-        VStack(alignment: .leading, spacing: 6) {
-          Text(show.title).font(.title.weight(.bold))
-            .accessibilityAddTraits(.isHeader)
-          if !show.author.isEmpty {
-            Text(show.author).font(.subheadline).foregroundStyle(.secondary)
-          }
-        }
-        .fixedSize(horizontal: false, vertical: true)
+    VStack(spacing: 14) {
+      PodcastArtwork(url: show.artworkURL, title: show.title, size: 220, corner: 12) { image in
+        artworkTint = image.map(PlayerBackdrop.tint(from:))
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+      .padding(.top, 4)
+
+      VStack(spacing: 4) {
+        Text(show.title)
+          .font(.title2.weight(.bold))
+          .accessibilityAddTraits(.isHeader)
+        if !show.author.isEmpty {
+          Text(show.author)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        }
+      }
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+
       let actionLayout =
         dynamicTypeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        ? AnyLayout(VStackLayout(spacing: 8))
         : AnyLayout(HStackLayout(spacing: 10))
       actionLayout {
         ShowPlaybackButton(show: show)
         Button {
           model.perform { try model.library.toggleFollow(show) }
         } label: {
-          HStack(spacing: 7) {
+          Label {
+            Text(show.isFollowed ? "Following" : "Follow")
+          } icon: {
             Image(systemName: show.isFollowed ? "checkmark" : "plus")
-              .symbolRenderingMode(.monochrome)
               .fontWeight(.semibold)
               .frame(width: followGlyphWidth)
-              .accessibilityHidden(true)
-            Text(show.isFollowed ? "Following" : "Follow")
           }
-          .foregroundStyle(PodvelinStyle.accent)
+          .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
         .disabled(!hasEpisodes && !show.isFollowed)
         .accessibilityHint(show.isFollowed ? "Unfollows this show" : "Follows this show")
       }
       .controlSize(.large)
+      .buttonBorderShape(.capsule)
+      .frame(maxWidth: 420)
+
       if !show.summary.isEmpty {
-        DisclosureGroup("About This Show") {
+        Button {
+          withAnimation { expandsSummary.toggle() }
+        } label: {
           Text(show.summary)
+            .font(.subheadline)
             .foregroundStyle(.secondary)
+            .lineLimit(expandsSummary ? nil : 3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
-            .textSelection(.enabled)
+            .multilineTextAlignment(.leading)
+            .overlay(alignment: .bottomTrailing) {
+              if !expandsSummary {
+                Text("more")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.primary)
+                  .padding(.leading, 24)
+                  .background(
+                    LinearGradient(
+                      stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: Color(uiColor: .systemBackground), location: 0.4),
+                      ],
+                      startPoint: .leading, endPoint: .trailing))
+              }
+            }
         }
-        .font(.subheadline)
+        .buttonStyle(.plain)
+        .accessibilityHint(expandsSummary ? "Shows less" : "Shows the full description")
       }
     }
-    .padding(16)
-    .background(PodvelinStyle.surface, in: .rect(cornerRadius: 20))
-    .padding(.vertical, 12)
+    .frame(maxWidth: .infinity)
+    .padding(.bottom, 12)
   }
 
   private var filterMenu: some View {
@@ -367,28 +411,22 @@ private struct ShowInformation: View {
 
   var body: some View {
     if show.websiteURL != nil || !show.author.isEmpty || episodeCount != nil {
-      VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 12) {
+        SectionTitle("Information")
+        if !show.author.isEmpty {
+          LabeledContent("Creator", value: show.author)
+        }
+        if let episodeCount {
+          LabeledContent("Episodes", value: episodeCount.formatted())
+        }
         if let website = show.websiteURL {
           Link(destination: website) {
             Label("Show Website", systemImage: "safari")
-              .frame(maxWidth: .infinity, minHeight: 32)
-          }
-          .buttonStyle(.bordered)
-        }
-        if !show.author.isEmpty || episodeCount != nil {
-          SectionTitle("Information")
-
-          if !show.author.isEmpty {
-            LabeledContent("Creator", value: show.author)
-          }
-          if let episodeCount {
-            LabeledContent("Episodes", value: episodeCount.formatted())
           }
         }
       }
-      .padding(16)
-      .background(PodvelinStyle.surface, in: .rect(cornerRadius: 16))
-      .padding(.vertical, 12)
+      .font(.subheadline)
+      .padding(.vertical, 20)
     }
   }
 }
@@ -411,6 +449,7 @@ private struct ShowPlaybackButton: View {
           spinnerTint: PodvelinStyle.onAccent
         )
         .foregroundStyle(PodvelinStyle.onAccent)
+        .frame(maxWidth: .infinity)
       }
       .buttonStyle(.borderedProminent)
       .accessibilityIdentifier("show-playback")

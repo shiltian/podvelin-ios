@@ -90,7 +90,7 @@ struct ShowEpisodeSection: View {
         .accessibilityIdentifier("show-see-all")
       }
     }
-    .listRowBackground(PodvelinStyle.surface)
+    .listRowBackground(Color.clear)
   }
 
   private func visibleEpisodes(matching term: String) -> ArraySlice<Episode> {
