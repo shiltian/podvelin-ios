@@ -43,7 +43,7 @@ struct EpisodeScreen: View {
           Divider()
           VStack(alignment: .leading, spacing: 9) {
             SectionTitle("Episode Notes")
-            Text(episode.summary)
+            Text(notes)
               .textSelection(.enabled)
           }
         }
@@ -74,6 +74,18 @@ struct EpisodeScreen: View {
         }
       }
     }
+  }
+
+  /// Show notes with the publisher's links when the feed provided them.
+  private var notes: AttributedString {
+    if let markdown = episode.notes,
+      let linked = try? AttributedString(
+        markdown: markdown,
+        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    {
+      return linked
+    }
+    return AttributedString(episode.summary)
   }
 
   @ViewBuilder

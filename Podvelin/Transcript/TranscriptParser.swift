@@ -108,8 +108,8 @@ enum TranscriptParser {
 
       let rawText = lines.dropFirst(timingIndex + 1).joined(separator: " ")
       let voiceTag = capture(in: rawText, using: voice, at: 1)
-      let speaker = voiceTag.map(sanitizedText)
-      return Passage(text: sanitizedText(rawText), speaker: speaker, start: start, end: end)
+      let speaker = voiceTag.map(HTMLText.inline)
+      return Passage(text: HTMLText.inline(rawText), speaker: speaker, start: start, end: end)
     }
   }
 
@@ -149,7 +149,7 @@ enum TranscriptParser {
 
   private static func parseHTML(_ html: String) -> [Passage] {
     // Extract plain text only. No HTML, external resources or styles are rendered.
-    let source = replacing(in: html, using: invisibleHTML, with: "")
+    let source = HTMLText.removingInvisibleContent(html)
     let content = capture(in: source, using: article, at: 1) ?? source
     var speaker: String?
     var time: TimeInterval?
@@ -158,7 +158,7 @@ enum TranscriptParser {
       guard let kind = substring(in: content, match: item, at: 1)?.lowercased(),
         let body = substring(in: content, match: item, at: 2)
       else { return nil }
-      let text = sanitizedText(body)
+      let text = HTMLText.inline(body)
       switch kind {
       case "cite":
         speaker = text.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
@@ -176,7 +176,7 @@ enum TranscriptParser {
 
     guard passages.isEmpty else { return passages }
     let lineBreaks = replacing(in: content, using: htmlBreaks, with: "\n\n")
-    return paragraphs(in: lineBreaks).map { Passage(text: sanitizedText($0)) }
+    return paragraphs(in: lineBreaks).map { Passage(text: HTMLText.inline($0)) }
   }
 
   private static func timestamp(_ token: String) -> TimeInterval? {
@@ -213,33 +213,6 @@ enum TranscriptParser {
     return result
   }
 
-  private static func sanitizedText(_ text: String) -> String {
-    let plain = replacing(in: text, using: tags, with: "")
-    var decoded = plain
-    for match in entities.matches(in: plain, range: fullRange(of: plain)).reversed() {
-      guard let value = substring(in: plain, match: match, at: 1),
-        let replacement = entityValue(value),
-        let range = Range(match.range, in: decoded)
-      else { continue }
-      decoded.replaceSubrange(range, with: replacement)
-    }
-    return decoded.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-  }
-
-  private static func entityValue(_ name: String) -> String? {
-    if let value = namedEntities[name] { return value }
-    let codePoint: UInt32?
-    if name.hasPrefix("#x") || name.hasPrefix("#X") {
-      codePoint = UInt32(name.dropFirst(2), radix: 16)
-    } else if name.hasPrefix("#") {
-      codePoint = UInt32(name.dropFirst(), radix: 10)
-    } else {
-      return nil
-    }
-    guard let codePoint, let scalar = Unicode.Scalar(codePoint), codePoint >= 32 else { return nil }
-    return String(scalar)
-  }
-
   private static func fullRange(of text: String) -> NSRange {
     NSRange(text.startIndex..<text.endIndex, in: text)
   }
@@ -267,12 +240,6 @@ enum TranscriptParser {
   }
 
   private static let voice = try! NSRegularExpression(pattern: #"(?i)<v(?:\.[^\s>]+)*\s+([^>]+)>"#)
-  private static let tags = try! NSRegularExpression(pattern: #"<[^<>]*>"#)
-  private static let entities = try! NSRegularExpression(pattern: #"&([#a-zA-Z0-9]{1,32});"#)
-  private static let invisibleHTML = try! NSRegularExpression(
-    pattern:
-      #"(?is)<!--.*?-->|<(head|script|style|template|noscript|nav|footer)\b[^>]*>.*?</\1\s*>"#
-  )
   private static let article = try! NSRegularExpression(
     pattern: #"(?is)<article\b[^>]*>(.*?)</article\s*>"#)
   private static let htmlPassages = try! NSRegularExpression(
@@ -280,9 +247,4 @@ enum TranscriptParser {
   )
   private static let htmlBreaks = try! NSRegularExpression(
     pattern: #"(?i)<br\s*/?>|</(div|li|h[1-6])\s*>"#)
-  private static let namedEntities = [
-    "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
-    "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "ndash": "–", "mdash": "—",
-    "lrm": "\u{200E}", "rlm": "\u{200F}", "hellip": "…", "bull": "•",
-  ]
 }

@@ -41,7 +41,7 @@ extension Episode {
       id: id, showID: showID, showTitle: showTitle, title: title, summary: summary,
       audioURL: audioURL, artworkURL: artworkURL, publishedAt: publishedAt, duration: duration,
       transcriptSources: transcriptSources, websiteURL: websiteURL, isVideo: isVideo,
-      audioMediaType: audioMediaType, publisherIdentity: publisherIdentity)
+      audioMediaType: audioMediaType, publisherIdentity: publisherIdentity, notes: notes)
   }
 
   var isPlayed: Bool { playedAt != nil }
@@ -64,6 +64,7 @@ extension Episode {
   func update(from metadata: PodcastEpisode) {
     if title != metadata.title { title = metadata.title }
     if summary != metadata.summary { summary = metadata.summary }
+    if notes != metadata.notes { notes = metadata.notes }
     if audioURL != metadata.audioURL { audioURL = metadata.audioURL }
     if audioMediaType != metadata.audioMediaType { audioMediaType = metadata.audioMediaType }
     if artworkURL != metadata.artworkURL { artworkURL = metadata.artworkURL }

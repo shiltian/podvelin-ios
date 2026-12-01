@@ -179,12 +179,12 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
   private func build(source: PodcastShow, previous: PodcastFeed?, referenced: [PodcastEpisode])
     throws -> PodcastFeed
   {
-    let title = FeedText.plain(show.text("title"), limit: 320)
+    let title = HTMLText.plain(show.text("title"), limit: 320)
     guard !title.isEmpty else { throw PodcastServiceError.invalidFeed }
-    let author = FeedText.plain(show.text("author", "creator"), limit: 320)
+    let author = HTMLText.plain(show.text("author", "creator"), limit: 320)
     let resultShow = PodcastShow(
       id: source.id, title: title, author: author.isEmpty ? source.author : author,
-      summary: FeedText.plain(show.text("description", "summary", "subtitle"), limit: 8_000),
+      summary: HTMLText.plain(show.text("description", "summary", "subtitle"), limit: 8_000),
       feedURL: source.feedURL, artworkURL: show.artworkURL ?? source.artworkURL,
       websiteURL: show.websiteURL ?? source.websiteURL, directoryID: source.directoryID,
       isSerial: show.text("type").lowercased() == "serial")
@@ -194,7 +194,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
       let guid = draft.text("guid", "id")
       let identity = PodcastURL.digest(
         guid.isEmpty ? "url:\(media.url.absoluteString)" : "guid:\(guid)")
-      let title = FeedText.plain(draft.text("title"), limit: 320)
+      let title = HTMLText.plain(draft.text("title"), limit: 320)
       return Candidate(
         draft: draft, media: media, identity: identity,
         title: title.isEmpty ? "Untitled Episode" : title,
@@ -210,10 +210,10 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
       let earlier = previousByIdentity[candidate.identity] ?? []
       let id = candidate.id(in: resultShow, siblings: siblings, previous: earlier)
       guard usedIDs.insert(id).inserted else { return nil }
+      let notes = candidate.draft.text("encoded", "description", "summary", "content")
       return PodcastEpisode(
         id: id, showID: resultShow.id, showTitle: resultShow.title, title: candidate.title,
-        summary: FeedText.plain(
-          candidate.draft.text("description", "summary", "encoded", "content"), limit: 8_000),
+        summary: HTMLText.plain(notes, limit: 8_000),
         audioURL: candidate.media.url,
         artworkURL: candidate.draft.artworkURL ?? resultShow.artworkURL,
         publishedAt: candidate.date, duration: Self.duration(candidate.draft.text("duration")),
@@ -223,7 +223,9 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
             language: transcript.language ?? language)
         },
         websiteURL: candidate.draft.websiteURL, isVideo: candidate.media.isVideo,
-        audioMediaType: candidate.media.type, publisherIdentity: candidate.identity)
+        audioMediaType: candidate.media.type, publisherIdentity: candidate.identity,
+        notes: notes.localizedCaseInsensitiveContains("<a ")
+          ? HTMLText.markdown(notes, limit: 12_000) : nil)
     }
     return PodcastFeed(show: resultShow, episodes: resultEpisodes)
   }

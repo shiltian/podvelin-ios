@@ -77,6 +77,8 @@ enum PodvelinSchemaV1: VersionedSchema {
     var show: Show?
     var title: String
     var summary: String
+    /// Show notes as Markdown with links, when the publisher's notes contain links.
+    var notes: String?
     var audioURL: URL
     var audioMediaType: String?
     var artworkURL: URL?
@@ -117,6 +119,7 @@ enum PodvelinSchemaV1: VersionedSchema {
       self.show = show
       title = metadata.title
       summary = metadata.summary
+      notes = metadata.notes
       audioURL = metadata.audioURL
       audioMediaType = metadata.audioMediaType
       artworkURL = metadata.artworkURL

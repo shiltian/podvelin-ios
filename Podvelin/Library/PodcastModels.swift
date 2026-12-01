@@ -38,6 +38,8 @@ struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
   var isVideo: Bool = false
   var audioMediaType: String? = nil
   var publisherIdentity: String? = nil
+  /// Show notes as Markdown that keeps the publisher's links, when they include any.
+  var notes: String? = nil
 }
 
 struct PodcastFeed: Codable, Hashable, Sendable {
