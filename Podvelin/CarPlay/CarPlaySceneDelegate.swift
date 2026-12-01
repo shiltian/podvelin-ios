@@ -250,14 +250,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func open(_ show: Show) {
     let template = list(show.title, empty: String(localized: "Loading Episodes"))
     template.showsSpinnerWhileEmpty = !show.hasListedEpisodes
-    updateShow(template, with: show)
+    updateShow(template, with: show, loaded: false)
     self.show(template)
     showLoad?.cancel()
     showLoad = Task { [weak self, weak template, model] in
       do {
         try await model.refresh(show)
         guard !Task.isCancelled, let template else { return }
-        self?.updateShow(template, with: show)
+        self?.updateShow(template, with: show, loaded: true)
       } catch {
         guard !Task.isCancelled, let template, template.sections.isEmpty else { return }
         template.showsSpinnerWhileEmpty = false
@@ -266,7 +266,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  private func updateShow(_ template: CPListTemplate, with show: Show) {
+  /// Lists the show's stored episodes. Until its feed loads, an empty list keeps waiting.
+  private func updateShow(_ template: CPListTemplate, with show: Show, loaded: Bool) {
     let context = PlaybackContextID.show(show.id)
     let episodes = show.episodes(in: model.library.orders(for: show).display, limit: listLimit)
     let rows = episodes.map { episode in
@@ -277,7 +278,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         },
         select: { $0.model.playOrPause(episode, in: show) })
     }
-    guard !rows.isEmpty else { return }
+    guard loaded || !rows.isEmpty else { return }
     template.showsSpinnerWhileEmpty = false
     template.emptyViewTitleVariants = [String(localized: "No Episodes")]
     update(template, sections: sections(Array(rows)))
