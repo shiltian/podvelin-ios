@@ -97,6 +97,7 @@ final class DownloadManager {
       }
       try remove(existing, pinned: pinned, skippingAutomatic: false)
     }
+    let skipped = episode.skipsAutomaticDownload
     if !automatic { episode.skipsAutomaticDownload = false }
     let download = Download(episode: episode, isAutomatic: automatic)
     context.insert(download)
@@ -105,7 +106,11 @@ final class DownloadManager {
     do {
       try save()
     } catch {
+      // Nothing of the download stays, so it can be started again.
       task.cancel()
+      episode.download = nil
+      context.delete(download)
+      episode.skipsAutomaticDownload = skipped
       throw error
     }
     tasks[download.id] = task
@@ -127,10 +132,7 @@ final class DownloadManager {
   /// Removes a show's downloads except the one playing.
   func removeDownloads(for show: Show, pinned: URL?) throws {
     let downloads = try context.fetch(Download.ofShow(show.id))
-    for download in downloads where !isPinned(download, at: pinned) {
-      discard(download, skippingAutomatic: true)
-    }
-    try save()
+    try discard(downloads.filter { !isPinned($0, at: pinned) }, skippingAutomatic: true)
   }
 
   /// Removes automatic downloads that no longer meet their show's rules. The episodes stay
@@ -140,9 +142,7 @@ final class DownloadManager {
     let removed = try context.fetch(descriptor).filter {
       !isPinned($0, at: pinned) && shouldRemove($0)
     }
-    guard !removed.isEmpty else { return }
-    for download in removed { discard(download, skippingAutomatic: false) }
-    try save()
+    try discard(removed, skippingAutomatic: false)
   }
 
   /// Marks a download unreadable after playback couldn't open it.
@@ -156,19 +156,28 @@ final class DownloadManager {
 
   private func remove(_ download: Download, pinned: URL?, skippingAutomatic: Bool) throws {
     guard !isPinned(download, at: pinned) else { throw DownloadError.inUse }
-    discard(download, skippingAutomatic: skippingAutomatic)
-    try save()
+    try discard([download], skippingAutomatic: skippingAutomatic)
   }
 
-  private func discard(_ download: Download, skippingAutomatic: Bool) {
-    if skippingAutomatic { download.episode?.skipsAutomaticDownload = true }
-    if let task = tasks.removeValue(forKey: download.id) { task.cancel() }
-    cancelValidation(for: download.id)
-    if download.isAutomatic, download.status == .transferring { onAutomaticSlotReleased?() }
-    if let file = download.file, let url = url(for: file) {
-      Task(priority: .utility) { await Self.removeFiles([url]) }
+  /// Deletes download records, then their transfers and files once the deletion is saved. A
+  /// save that fails leaves every file in place: a record that stays still has its file, and
+  /// a file whose record goes later is removed with the other unrecorded files.
+  private func discard(_ downloads: [Download], skippingAutomatic: Bool) throws {
+    guard !downloads.isEmpty else { return }
+    let ids = downloads.map(\.id)
+    let files = downloads.compactMap { $0.file.flatMap(url(for:)) }
+    let releasesSlot = downloads.contains { $0.isAutomatic && $0.status == .transferring }
+    for download in downloads {
+      if skippingAutomatic { download.episode?.skipsAutomaticDownload = true }
+      context.delete(download)
     }
-    context.delete(download)
+    try save()
+    for id in ids {
+      tasks.removeValue(forKey: id)?.cancel()
+      cancelValidation(for: id)
+    }
+    if releasesSlot { onAutomaticSlotReleased?() }
+    if !files.isEmpty { Task(priority: .utility) { await Self.removeFiles(files) } }
   }
 
   private func isPinned(_ download: Download, at pinned: URL?) -> Bool {

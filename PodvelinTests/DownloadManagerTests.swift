@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import Podvelin
@@ -75,6 +76,52 @@ struct DownloadManagerTests {
 }
 
 extension DownloadManagerTests {
+  /// When the library can't be saved, Remove keeps the file its record still points to, and
+  /// Start leaves nothing behind, so either can be tried again.
+  @Test func failedSavesLeaveDownloadsAsTheyWere() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let media = directory.appending(path: "Media", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    let file = media.appending(path: "e1.mp3")
+    try Data("audio".utf8).write(to: file)
+    do {
+      let context = ModelContext(try PodvelinStore.makeContainer(at: url))
+      let show = Show(Fixtures.show)
+      context.insert(show)
+      let downloaded = Episode(Fixtures.episode("e1", published: .now), show: show)
+      context.insert(downloaded)
+      context.insert(Episode(Fixtures.episode("e2", published: .now), show: show))
+      let download = Download(episode: downloaded, isAutomatic: false)
+      download.status = .available
+      download.file = .media(file.lastPathComponent)
+      context.insert(download)
+      try context.save()
+    }
+
+    let schema = Schema(versionedSchema: PodvelinSchemaV2.self)
+    let readOnly = try ModelContainer(
+      for: schema, configurations: ModelConfiguration(schema: schema, url: url, allowsSave: false))
+    let context = readOnly.mainContext
+    let episodes = Dictionary(
+      uniqueKeysWithValues: try context.fetch(FetchDescriptor<Episode>()).map { ($0.id, $0) })
+    let downloaded = try #require(episodes["e1"])
+    let other = try #require(episodes["e2"])
+    let downloads = DownloadManager(context: context, directory: directory)
+
+    #expect(throws: DownloadError.couldNotSave) {
+      try downloads.remove(try #require(downloaded.download), pinned: nil)
+    }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(FileManager.default.fileExists(atPath: file.path))
+
+    for _ in 0..<2 {
+      #expect(throws: DownloadError.couldNotSave) { try downloads.start(other, pinned: nil) }
+      #expect(other.download == nil)
+    }
+  }
+
   /// Only removing a download yourself keeps automation from downloading the episode again.
   @Test func ruleCleanupKeepsEpisodesEligibleAndRemovalDoesNot() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
