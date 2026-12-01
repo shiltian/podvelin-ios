@@ -120,12 +120,20 @@ final class CatalogStore {
     return show.id
   }
 
-  func recordValidation(for id: String, at date: Date, etag: String?, lastModified: String?) throws
-  {
-    guard let show = CatalogRecords(context).show(id: id) else { return }
+  /// Records a feed the publisher reports unchanged, at the address the request ended at
+  /// after any permanent redirect.
+  func recordValidation(
+    for id: String, at date: Date, etag: String?, lastModified: String?, address: URL
+  ) throws {
+    let records = CatalogRecords(context)
+    guard let show = records.show(id: id) else { return }
     show.fetchedAt = date
     if let etag { show.etag = etag }
     if let lastModified { show.lastModified = lastModified }
+    if show.feedURL != address {
+      show.feedURL = address
+      records.addAlias(for: address, to: id, replacing: false)
+    }
     try context.save()
   }
 

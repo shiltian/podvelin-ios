@@ -307,6 +307,28 @@ struct StoreTests {
     #expect(try fresh.fetchCount(FetchDescriptor<Episode>()) == 1)
   }
 
+  /// A request redirected permanently can find the feed unchanged. The show moves to the
+  /// new address anyway, so it keeps refreshing once the old one is retired.
+  @Test func unchangedFeedAtANewAddressMovesTheShow() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(context: container.mainContext)
+    let id = Self.listing(Self.oldURL).id
+    let feed = PodcastFeed(
+      show: PodcastShow(
+        id: id, title: "Moved", author: "", summary: "", feedURL: Self.oldURL, artworkURL: nil),
+      episodes: [Fixtures.episode("e1", published: .now)])
+    #expect(
+      try await catalog.apply(await update(feed, reading: container, requestedURL: Self.oldURL))
+        == nil)
+
+    try catalog.recordValidation(
+      for: id, at: .now, etag: "2", lastModified: nil, address: Self.newURL)
+
+    let reader = CatalogReader(modelContainer: container)
+    #expect(await reader.resolved(Self.listing(Self.oldURL)).feedURL == Self.newURL)
+    #expect(await reader.identifier(for: Self.listing(Self.newURL)) == id)
+  }
+
   private static let oldURL = URL(string: "https://old.example.com/feed.xml")!
   private static let newURL = URL(string: "https://new.example.com/feed.xml")!
 

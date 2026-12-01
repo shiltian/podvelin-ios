@@ -171,7 +171,8 @@ actor PodcastService {
     if response.http.statusCode == 304, validators?.fetchedAt != nil {
       try await store.recordValidation(
         for: show.id, at: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
-        lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"))
+        lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"),
+        address: response.canonicalURL)
       return show.id
     }
     let canonical = response.canonicalURL
