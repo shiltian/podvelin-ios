@@ -132,9 +132,15 @@ final class CatalogStore {
   /// Applies a parsed feed's changes and saves them together. Episodes the publisher no
   /// longer lists are kept while anything refers to them and removed otherwise, judged when
   /// each batch is written.
-  func apply(_ update: FeedUpdate) async throws {
+  ///
+  /// Returns nil once applied. When another stored show already holds the feed, as when two
+  /// addresses of a moved feed load at once, it applies nothing and returns that show's
+  /// identifier, so the feed can be compared with that show's episodes instead.
+  func apply(_ update: FeedUpdate) async throws -> String? {
     let records = CatalogRecords(context)
-    let show = records.show(id: update.show.id) ?? records.insert(update.show)
+    let owner = records.identifier(for: update.show, resolvedURL: nil)
+    guard owner == update.show.id else { return owner }
+    let show = records.show(id: owner) ?? records.insert(update.show)
     show.update(from: update.show)
     records.addAlias(for: update.validation.requestedURL, to: show.id, replacing: true)
     records.addAlias(for: show.feedURL, to: show.id, replacing: false)
@@ -167,6 +173,7 @@ final class CatalogStore {
     show.etag = update.validation.etag
     show.lastModified = update.validation.lastModified
     try context.save()
+    return nil
   }
 
   /// Removes unfollowed shows beyond the most recently opened ones, unless one of their

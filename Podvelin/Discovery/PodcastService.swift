@@ -175,19 +175,24 @@ actor PodcastService {
       return show.id
     }
     let canonical = response.canonicalURL
-    let id = await reader.identifier(for: show, resolvedURL: canonical)
-    let basis = PodcastShow(
-      id: id, title: show.title, author: show.author, summary: show.summary, feedURL: canonical,
-      artworkURL: show.artworkURL, websiteURL: show.websiteURL, directoryID: show.directoryID,
-      isSerial: show.isSerial)
     let validation = FeedValidation(
       fetchedAt: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
       lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"), requestedURL: url)
-    let update = try await Self.update(
-      parsing: response.data, baseURL: response.http.url ?? canonical, source: basis,
-      archive: await reader.archive(of: id), validation: validation)
-    try Task.checkCancellation()
-    try await store.apply(update)
+    var id = await reader.identifier(for: show, resolvedURL: canonical)
+    // Another address of the same feed can store it first. The feed then joins that show,
+    // compared with its episodes.
+    for _ in 0..<2 {
+      let basis = PodcastShow(
+        id: id, title: show.title, author: show.author, summary: show.summary,
+        feedURL: canonical, artworkURL: show.artworkURL, websiteURL: show.websiteURL,
+        directoryID: show.directoryID, isSerial: show.isSerial)
+      let update = try await Self.update(
+        parsing: response.data, baseURL: response.http.url ?? canonical, source: basis,
+        archive: await reader.archive(of: id), validation: validation)
+      try Task.checkCancellation()
+      guard let owner = try await store.apply(update) else { break }
+      id = owner
+    }
     return id
   }
 

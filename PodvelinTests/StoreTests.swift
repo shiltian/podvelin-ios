@@ -158,7 +158,7 @@ struct StoreTests {
         Fixtures.episode("saved", published: .now),
         Fixtures.episode("dropped", published: .now),
       ])
-    try await catalog.apply(await update(first, reading: container, etag: "1"))
+    #expect(try await catalog.apply(await update(first, reading: container, etag: "1")) == nil)
 
     let stored = try context.fetch(FetchDescriptor<Episode>())
     try #require(stored.count == 3)
@@ -171,7 +171,7 @@ struct StoreTests {
       episodes: [
         Fixtures.episode("kept", published: .now, audio: "https://cdn.example.com/a.mp3?t=2")
       ])
-    try await catalog.apply(await update(refreshed, reading: container, etag: "2"))
+    #expect(try await catalog.apply(await update(refreshed, reading: container, etag: "2")) == nil)
 
     let after = try ModelContext(container).fetch(FetchDescriptor<Episode>())
     let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0) })
@@ -198,7 +198,7 @@ struct StoreTests {
         Fixtures.episode("saved", published: .now),
         Fixtures.episode("queued", published: .now),
       ])
-    try await catalog.apply(await update(first, reading: container))
+    #expect(try await catalog.apply(await update(first, reading: container)) == nil)
 
     // The publisher changes one enclosure and drops the other two episodes.
     let refresh = await update(
@@ -214,7 +214,7 @@ struct StoreTests {
     byID["saved"]?.savedAt = .now
     try context.save()
     queued.insert("queued")
-    try await catalog.apply(refresh)
+    #expect(try await catalog.apply(refresh) == nil)
 
     let after = try ModelContext(container).fetch(FetchDescriptor<Episode>())
     let reread = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0) })
@@ -242,7 +242,7 @@ struct StoreTests {
         Fixtures.episode("old", published: Fixtures.date(daysAgo: 2)),
         Fixtures.episode("new", published: Fixtures.date(daysAgo: 1)),
       ])
-    try await catalog.apply(await update(feed, reading: container))
+    #expect(try await catalog.apply(await update(feed, reading: container)) == nil)
 
     #expect(show.episodes(in: .newest).map(\.id) == ["new", "old", "undated"])
     #expect(show.episodes(in: .oldest).map(\.id) == ["old", "new", "undated"])
@@ -257,34 +257,72 @@ struct StoreTests {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let catalog = CatalogStore(context: container.mainContext)
     let reader = CatalogReader(modelContainer: container)
-    let oldURL = URL(string: "https://old.example.com/feed.xml")!
-    let newURL = URL(string: "https://new.example.com/feed.xml")!
-    func listing(_ url: URL) -> PodcastShow {
-      PodcastShow(
-        id: PodcastURL.digest(url.absoluteString), title: "Moved", author: "", summary: "",
-        feedURL: url, artworkURL: nil)
-    }
     // Opens a listing and stores its feed, which always ends at the new address.
     func load(_ source: PodcastShow) async throws -> String {
       _ = try catalog.open(source)
-      let id = await reader.identifier(for: await reader.resolved(source), resolvedURL: newURL)
-      let feed = PodcastFeed(
-        show: PodcastShow(
-          id: id, title: "Moved", author: "", summary: "", feedURL: newURL, artworkURL: nil),
-        episodes: [Fixtures.episode("e1", published: .now)])
-      try await catalog.apply(
-        await update(feed, reading: container, requestedURL: source.feedURL))
+      let id = await reader.identifier(
+        for: await reader.resolved(source), resolvedURL: Self.newURL)
+      #expect(
+        try await catalog.apply(
+          await update(Self.movedFeed(as: id), reading: container, requestedURL: source.feedURL))
+          == nil)
       return id
     }
 
-    let order = newAddressFirst ? [newURL, oldURL] : [oldURL, newURL]
-    let first = try await load(listing(order[0]))
-    let second = try await load(listing(order[1]))
+    let order = newAddressFirst ? [Self.newURL, Self.oldURL] : [Self.oldURL, Self.newURL]
+    let first = try await load(Self.listing(order[0]))
+    let second = try await load(Self.listing(order[1]))
 
     #expect(first == second)
     let shows = try ModelContext(container).fetch(FetchDescriptor<Show>())
     #expect(shows.filter { !$0.isPlaceholder }.map(\.id) == [first])
-    #expect(await reader.resolved(listing(oldURL)).id == first)
+    #expect(await reader.resolved(Self.listing(Self.oldURL)).id == first)
+  }
+
+  /// Both addresses of a moved feed can load at once, each compared before either is stored.
+  /// The one stored second joins the first one's show.
+  @Test func feedLoadedAtTwoAddressesAtOnceStaysOneShow() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(context: container.mainContext)
+    let reader = CatalogReader(modelContainer: container)
+    var ids: [String] = []
+    var updates: [FeedUpdate] = []
+    for url in [Self.oldURL, Self.newURL] {
+      let id = await reader.identifier(for: Self.listing(url), resolvedURL: Self.newURL)
+      ids.append(id)
+      updates.append(
+        await update(Self.movedFeed(as: id), reading: container, requestedURL: url))
+    }
+    try #require(ids[0] != ids[1])
+
+    #expect(try await catalog.apply(updates[0]) == nil)
+    let owner = try await catalog.apply(updates[1])
+    #expect(owner == ids[0])
+    let joined = await update(
+      Self.movedFeed(as: ids[0]), reading: container, requestedURL: Self.newURL)
+    #expect(try await catalog.apply(joined) == nil)
+
+    let fresh = ModelContext(container)
+    #expect(try fresh.fetch(FetchDescriptor<Show>()).map(\.id) == [ids[0]])
+    #expect(try fresh.fetchCount(FetchDescriptor<Episode>()) == 1)
+  }
+
+  private static let oldURL = URL(string: "https://old.example.com/feed.xml")!
+  private static let newURL = URL(string: "https://new.example.com/feed.xml")!
+
+  /// A directory listing for a feed address.
+  private static func listing(_ url: URL) -> PodcastShow {
+    PodcastShow(
+      id: PodcastURL.digest(url.absoluteString), title: "Moved", author: "", summary: "",
+      feedURL: url, artworkURL: nil)
+  }
+
+  /// The moved feed, which always ends at the new address, parsed as a show.
+  private static func movedFeed(as id: String) -> PodcastFeed {
+    PodcastFeed(
+      show: PodcastShow(
+        id: id, title: "Moved", author: "", summary: "", feedURL: newURL, artworkURL: nil),
+      episodes: [Fixtures.episode("e1", published: .now)])
   }
 
   /// The same episode with a place in a show and in a playlist: only the active context's
