@@ -2,14 +2,31 @@ import SwiftData
 import SwiftUI
 
 /// A show from the library or a directory search. Once the show is stored, the row shows
-/// what its feed provided, such as artwork the directory didn't have.
+/// what its feed provided, such as artwork the directory didn't have. A listing at an
+/// address the publisher moved shows the show stored at the new one.
 struct ShowRow: View {
   let listing: PodcastShow
-  @Query private var stored: [Show]
+  @Query private var aliases: [FeedAlias]
 
   init(show: PodcastShow) {
     listing = show
-    let id = show.id
+    let digest = PodcastURL.digest(show.feedURL.absoluteString)
+    var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
+    descriptor.fetchLimit = 1
+    _aliases = Query(descriptor)
+  }
+
+  var body: some View {
+    StoredShowRow(listing: listing, id: aliases.first?.showID ?? listing.id)
+  }
+}
+
+private struct StoredShowRow: View {
+  let listing: PodcastShow
+  @Query private var stored: [Show]
+
+  init(listing: PodcastShow, id: String) {
+    self.listing = listing
     var descriptor = FetchDescriptor<Show>(predicate: #Predicate { $0.id == id })
     descriptor.fetchLimit = 1
     _stored = Query(descriptor)
