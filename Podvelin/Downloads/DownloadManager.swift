@@ -31,6 +31,9 @@ final class DownloadManager {
     [:]
   @ObservationIgnored private var completions: [String: () -> Void] = [:]
   @ObservationIgnored private var finishedSessions: Set<String> = []
+  /// Transfers reconciliation took to be interrupted. One whose events arrive later was only
+  /// late, and its file is kept.
+  @ObservationIgnored private var presumedInterrupted: Set<UUID> = []
   @ObservationIgnored private var reconciling = false
   @ObservationIgnored private lazy var delegate = TransferDelegate(manager: self)
   @ObservationIgnored private lazy var mediaSession = URLSession(
@@ -175,6 +178,7 @@ final class DownloadManager {
     for id in ids {
       tasks.removeValue(forKey: id)?.cancel()
       cancelValidation(for: id)
+      presumedInterrupted.remove(id)
     }
     if releasesSlot { onAutomaticSlotReleased?() }
     if !files.isEmpty { Task(priority: .utility) { await Self.removeFiles(files) } }
@@ -251,11 +255,13 @@ final class DownloadManager {
     await removeFiles(notReferencedAmong: Self.files(in: mediaDirectory))
 
     // Give pending delegate callbacks a moment to deliver restored tasks before treating a
-    // missing task as interrupted, as happens after a force quit.
+    // missing task as interrupted, as happens after a force quit. A callback that comes
+    // later still restores the download.
     try? await Task.sleep(for: .seconds(1))
     guard !Task.isCancelled, let current = inventory() else { return }
     for download in current where download.status == .transferring && tasks[download.id] == nil {
       if validate(download) == nil {
+        presumedInterrupted.insert(download.id)
         fail(download, String(localized: "The download was interrupted. Try again."))
       }
     }
@@ -274,9 +280,7 @@ final class DownloadManager {
   // MARK: Transfer events
 
   fileprivate func stageMedia(_ task: URLSessionDownloadTask, temporaryURL: URL) {
-    guard let id = transferID(task), let download = download(id: id),
-      download.status == .transferring
-    else { return }
+    guard let id = transferID(task), let download = transferringDownload(id: id) else { return }
     guard let response = task.response as? HTTPURLResponse,
       (200..<300).contains(response.statusCode), response.statusCode != 206,
       response.url?.scheme?.lowercased() == "https"
@@ -317,7 +321,7 @@ final class DownloadManager {
 
   fileprivate func stageStream(_ task: AVAssetDownloadTask, location: URL) {
     guard let id = transferID(task), let path = Self.homeRelativePath(location),
-      let download = download(id: id), download.status == .transferring
+      let download = transferringDownload(id: id)
     else { return }
     download.file = .stream(path)
     do {
@@ -331,7 +335,7 @@ final class DownloadManager {
   fileprivate func completed(_ task: URLSessionTask, sessionID: String?, error: Error?) {
     guard let id = transferID(task) else { return }
     tasks.removeValue(forKey: id)
-    guard let download = download(id: id), download.status == .transferring else { return }
+    guard let download = transferringDownload(id: id) else { return }
     if let error {
       let message =
         (error as? URLError)?.code == .cancelled
@@ -424,6 +428,17 @@ final class DownloadManager {
     var descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.id == id })
     descriptor.fetchLimit = 1
     return try? context.fetch(descriptor).first
+  }
+
+  /// The record a transfer event belongs to while the transfer is wanted. An event for one
+  /// presumed interrupted puts it back in progress.
+  private func transferringDownload(id: UUID) -> Download? {
+    guard let download = download(id: id) else { return nil }
+    if download.status == .failed, presumedInterrupted.remove(id) != nil {
+      download.status = .transferring
+      download.failureReason = nil
+    }
+    return download.status == .transferring ? download : nil
   }
 
   private func save() throws {
