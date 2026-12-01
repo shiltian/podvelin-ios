@@ -64,6 +64,7 @@ struct NowPlayingScreen: View {
 
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var panel: Panel?
   @State private var artworkTint = PlayerBackdrop.fallbackTint
   @State private var showsPlaybackIssue = false
@@ -94,7 +95,7 @@ struct NowPlayingScreen: View {
       )
     }
     .foregroundStyle(.white)
-    .tint(PodvelinStyle.mint)
+    .tint(.white)
     .preferredColorScheme(.dark)
     .accessibilityAction(.escape, closePlayer)
     .alert("Playback Issue", isPresented: $showsPlaybackIssue) {
@@ -127,9 +128,9 @@ struct NowPlayingScreen: View {
   private var playerHandle: some View {
     Button(action: closePlayer) {
       Capsule()
-        .fill(.white.opacity(0.45))
-        .frame(width: 46, height: 4)
-        .frame(width: 88, height: 44)
+        .fill(.white.opacity(0.4))
+        .frame(width: 36, height: 5)
+        .frame(width: 88, height: 30)
         .contentShape(.rect)
     }
     .buttonStyle(.plain)
@@ -140,118 +141,106 @@ struct NowPlayingScreen: View {
   @ViewBuilder
   private func playerLayout(_ episode: Episode, available: CGSize) -> some View {
     if available.width > available.height {
-      let width = min(820, max(0, available.width - 40))
-      HStack(spacing: 20) {
+      HStack(spacing: 32) {
+        artworkStage(episode)
+          .frame(maxWidth: min(available.height - 16, available.width * 0.42))
         VStack(spacing: 8) {
-          artworkStage(episode, widthFraction: 1)
-          episodeHeading(episode, compact: true)
+          episodeHeading(episode)
+          controls(compact: true)
         }
-        .frame(width: min(320, width * 0.39))
-
-        controls(compact: true)
-          .frame(maxWidth: .infinity)
+        .frame(maxWidth: 460)
       }
-      .frame(width: width)
+      .padding(.horizontal, 24)
       .padding(.vertical, 8)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       let compact = available.height < 600 || dynamicTypeSize.isAccessibilitySize
-      let spacing: CGFloat = compact ? 8 : 12
-      VStack(spacing: spacing) {
-        artworkStage(episode, widthFraction: 0.74)
-        VStack(spacing: spacing) {
-          episodeHeading(episode, compact: compact)
+      VStack(spacing: compact ? 12 : 24) {
+        artworkStage(episode)
+        VStack(spacing: compact ? 8 : 18) {
+          episodeHeading(episode)
           controls(compact: compact)
         }
         .fixedSize(horizontal: false, vertical: true)
       }
-      .frame(maxWidth: 510)
-      .padding(.horizontal, compact ? 16 : 22)
-      .padding(.vertical, spacing)
+      .frame(maxWidth: 520)
+      .padding(.horizontal, 28)
+      .padding(.bottom, compact ? 8 : 20)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
 
-  private func artworkStage(_ episode: Episode, widthFraction: CGFloat) -> some View {
-    GeometryReader { geometry in
-      let size = min(340, geometry.size.width * widthFraction, geometry.size.height)
+  /// The artwork eases back while paused, as in the system players.
+  private func artworkStage(_ episode: Episode) -> some View {
+    let scale = model.playback.isPlaybackRequested || reduceMotion ? 1 : 0.86
+    return GeometryReader { geometry in
+      let side = min(geometry.size.width, geometry.size.height)
       ZStack {
-        if size >= 24 {
-          cover(episode, size: size)
+        if side >= 24 {
+          cover(episode, size: side)
+            .scaleEffect(scale)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: scale)
   }
 
   private func cover(_ episode: Episode, size: CGFloat) -> some View {
-    let corner = min(20, size * 0.12)
+    let corner = min(14, size * 0.04)
     return PodcastArtwork(
       url: episode.artworkURL, title: episode.showTitle, size: size, corner: corner
     ) {
       artworkTint = PlayerBackdrop.tint(from: $0)
     }
-    .overlay {
-      RoundedRectangle(cornerRadius: corner)
-        .strokeBorder(.white.opacity(0.14), lineWidth: 1)
-        .allowsHitTesting(false)
-    }
-    .shadow(color: .black.opacity(0.32), radius: 20, y: 12)
+    .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
   }
 
   private func controls(compact: Bool) -> some View {
-    VStack(alignment: .leading, spacing: compact ? 8 : 11) {
-      PlaybackScrubber(compact: compact)
+    VStack(spacing: compact ? 4 : 14) {
+      PlaybackScrubber()
       PlaybackTransport(compact: compact)
-      PlaybackOptions(compact: compact) { panel = .gain }
-      PlaybackTools(
-        compact: compact,
+      SystemVolumeControl()
+      PlayerToolbar(
         showTranscript: { panel = .transcript },
-        showQueue: { panel = .queue }
-      )
+        showGain: { panel = .gain },
+        showQueue: { panel = .queue })
     }
-    .fixedSize(horizontal: false, vertical: true)
   }
 
-  private func episodeHeading(_ episode: Episode, compact: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      if !compact, let published = episode.publishedAt {
-        Text(published, format: .dateTime.month(.abbreviated).day().year())
-          .font(.footnote.weight(.medium))
-          .foregroundStyle(.secondary)
+  private func episodeHeading(_ episode: Episode) -> some View {
+    let playlist: String? =
+      if case .playlist = model.playback.context {
+        model.contextName(model.playback.context)
+      } else {
+        nil
       }
-      HStack(spacing: 8) {
+    return HStack(alignment: .center, spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
         Text(episode.title)
-          .font((compact ? Font.title3 : .title2).weight(.bold))
-          .lineLimit(compact ? 2 : 3)
+          .font(.title3.weight(.semibold))
+          .lineLimit(2)
           .accessibilityAddTraits(.isHeader)
-          .frame(maxWidth: .infinity, alignment: .leading)
-
-        Menu {
-          nowPlayingMenu(episode)
-        } label: {
-          Image(systemName: "ellipsis")
-            .font(.system(size: 20, weight: .semibold))
-            .frame(width: 44, height: 44)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Episode Options")
-      }
-      Text(episode.showTitle)
-        .font(.subheadline.weight(.medium))
-        .foregroundStyle(PodvelinStyle.mint)
-        .lineLimit(1)
-      if case .playlist = model.playback.context,
-        let context = model.contextName(model.playback.context)
-      {
-        Label(context, systemImage: "music.note.list")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
+        Text([episode.showTitle, playlist].compactMap { $0 }.joined(separator: " · "))
+          .font(.body)
+          .foregroundStyle(.white.opacity(0.65))
           .lineLimit(1)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      Menu {
+        nowPlayingMenu(episode)
+      } label: {
+        Image(systemName: "ellipsis")
+          .font(.body.weight(.bold))
+          .frame(width: 30, height: 30)
+          .background(.white.opacity(0.18), in: .circle)
+          .frame(width: 44, height: 44)
+          .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Episode Options")
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
     .fixedSize(horizontal: false, vertical: true)
   }
 

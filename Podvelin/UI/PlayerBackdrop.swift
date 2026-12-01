@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct PlayerBackdrop: View {
-  static let base = Color(red: 0.036, green: 0.066, blue: 0.061)
-  nonisolated static let fallbackTint = Color(red: 0.115, green: 0.31, blue: 0.26)
+  static let base = Color(white: 0.05)
+  nonisolated static let fallbackTint = Color(red: 0.16, green: 0.24, blue: 0.23)
 
   let artworkTint: Color
 
@@ -59,10 +59,11 @@ struct PlayerBackdrop: View {
     }
 
     guard totalWeight > 0.2 else { return fallbackTint }
+    // Keep the artwork's hue, darkened enough for white text.
     return Color(
-      red: 0.062 + 0.30 * red / totalWeight,
-      green: 0.095 + 0.31 * green / totalWeight,
-      blue: 0.086 + 0.30 * blue / totalWeight
+      red: 0.04 + 0.5 * red / totalWeight,
+      green: 0.04 + 0.5 * green / totalWeight,
+      blue: 0.04 + 0.5 * blue / totalWeight
     )
   }
 }
