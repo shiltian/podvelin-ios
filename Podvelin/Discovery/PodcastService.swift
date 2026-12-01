@@ -175,8 +175,7 @@ actor PodcastService {
       return show.id
     }
     let canonical = response.canonicalURL
-    let id =
-      validators != nil ? show.id : await catalog.identifier(for: show, resolvedURL: canonical)
+    let id = await catalog.identifier(for: show, resolvedURL: canonical)
     let basis = PodcastShow(
       id: id, title: show.title, author: show.author, summary: show.summary, feedURL: canonical,
       artworkURL: show.artworkURL, websiteURL: show.websiteURL, directoryID: show.directoryID,

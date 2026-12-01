@@ -157,7 +157,8 @@ struct SearchScreen: View {
         SortDescriptor(\.lastOpenedAt, order: .reverse),
       ])
     descriptor.fetchLimit = 35
-    return ((try? modelContext.fetch(descriptor)) ?? []).map(\.metadata)
+    return ((try? modelContext.fetch(descriptor)) ?? []).filter { !$0.isPlaceholder }
+      .map(\.metadata)
   }
 
   /// Stored episodes whose title matches, most recent first.

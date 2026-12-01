@@ -168,6 +168,44 @@ struct StoreTests {
     #expect(show.hasListedEpisodes)
   }
 
+  /// A directory result can still list the address a publisher moved away from. Whichever
+  /// address opens first, both end up as one show.
+  @Test(arguments: [false, true])
+  func movedFeedStaysOneShow(newAddressFirst: Bool) async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(modelContainer: container)
+    let oldURL = URL(string: "https://old.example.com/feed.xml")!
+    let newURL = URL(string: "https://new.example.com/feed.xml")!
+    func listing(_ url: URL) -> PodcastShow {
+      PodcastShow(
+        id: PodcastURL.digest(url.absoluteString), title: "Moved", author: "", summary: "",
+        feedURL: url, artworkURL: nil)
+    }
+    // Opens a listing and stores its feed, which always ends at the new address.
+    func load(_ source: PodcastShow) async throws -> String {
+      _ = try await catalog.open(source)
+      let id = await catalog.identifier(
+        for: await catalog.resolved(source), resolvedURL: newURL)
+      let feed = PodcastFeed(
+        show: PodcastShow(
+          id: id, title: "Moved", author: "", summary: "", feedURL: newURL, artworkURL: nil),
+        episodes: [Fixtures.episode("e1", published: .now)])
+      try await catalog.store(
+        feed, fetchedAt: .now, etag: nil, lastModified: nil, requestedURL: source.feedURL,
+        referenced: [])
+      return id
+    }
+
+    let order = newAddressFirst ? [newURL, oldURL] : [oldURL, newURL]
+    let first = try await load(listing(order[0]))
+    let second = try await load(listing(order[1]))
+
+    #expect(first == second)
+    let shows = try ModelContext(container).fetch(FetchDescriptor<Show>())
+    #expect(shows.filter { !$0.isPlaceholder }.map(\.id) == [first])
+    #expect(await catalog.resolved(listing(oldURL)).id == first)
+  }
+
   /// The same episode with a place in a show and in a playlist: only the active context's
   /// place is loaded, while rows for the episode itself follow the player.
   @Test func contextPlacesMatchTheirOwnContext() throws {

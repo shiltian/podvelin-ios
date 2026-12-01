@@ -11,7 +11,9 @@ struct ShowScreen: View {
   var body: some View {
     Group {
       if let show {
-        ShowPage(show: show, scope: .overview, order: model.library.orders(for: show).display)
+        ShowPage(show: show, scope: .overview, order: model.library.orders(for: show).display) {
+          self.show = $0
+        }
       } else if let failure {
         ContentUnavailableView {
           Label("Show Unavailable", systemImage: "exclamationmark.circle")
@@ -84,6 +86,8 @@ private struct ShowPage: View {
   @ScaledMetric(relativeTo: .body) private var followGlyphWidth = 16.0
   let show: Show
   let scope: Scope
+  /// Called when the feed turns out to belong to another stored show.
+  let moved: (Show) -> Void
   // Queries see episodes a feed refresh saves from the catalog's context as soon as it
   // saves; the show's `episodes` relationship can miss them.
   @Query private var datedEpisodes: [Episode]
@@ -99,9 +103,12 @@ private struct ShowPage: View {
   @State private var query = ""
   @State private var bulkAction: BulkAction?
 
-  init(show: Show, scope: Scope, order: EpisodeOrder) {
+  init(
+    show: Show, scope: Scope, order: EpisodeOrder, moved: @escaping (Show) -> Void = { _ in }
+  ) {
     self.show = show
     self.scope = scope
+    self.moved = moved
     let listing = EpisodeListing(showID: show.id, order: order)
     _datedEpisodes = Query(listing.dated)
     _undatedEpisodes = Query(listing.undated)
@@ -420,7 +427,8 @@ private struct ShowPage: View {
     failure = nil
     defer { loading = false }
     do {
-      try await model.refresh(show, force: force)
+      let current = try await model.refresh(show, force: force)
+      if current.id != show.id { moved(current) }
     } catch  where !Task.isCancelled {
       failure = error.localizedDescription
     } catch {}

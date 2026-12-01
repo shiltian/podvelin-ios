@@ -49,6 +49,9 @@ extension Show {
 
   var hasListedEpisodes: Bool { !episodes(in: .newest, limit: 1).isEmpty }
 
+  /// A record made for a show opened before its feed loaded, with nothing of its own yet.
+  var isPlaceholder: Bool { fetchedAt == nil && followedAt == nil && !hasListedEpisodes }
+
   /// The listed episodes in an order. They are fetched rather than read through `episodes`,
   /// which can miss episodes a feed refresh just saved from the catalog's context.
   func episodes(in order: EpisodeOrder, unplayedOnly: Bool = false, limit: Int? = nil)

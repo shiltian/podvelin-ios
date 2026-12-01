@@ -124,11 +124,15 @@ final class PodvelinModel {
     return try storedShow(id: id)
   }
 
-  /// Loads a show's latest feed into the store.
-  func refresh(_ show: Show, force: Bool = false) async throws {
-    try await catalog.refresh(show.metadata, force: force)
-    updateShowContinuation(show)
-    if show.isFollowed { automation.scheduleMaintenance() }
+  /// Loads a show's latest feed into the store and returns the show it belongs to, which
+  /// for a show opened at an address the publisher moved is the show stored at the new one.
+  @discardableResult
+  func refresh(_ show: Show, force: Bool = false) async throws -> Show {
+    let id = try await catalog.refresh(show.metadata, force: force)
+    let current = id == show.id ? show : try storedShow(id: id)
+    updateShowContinuation(current)
+    if current.isFollowed { automation.scheduleMaintenance() }
+    return current
   }
 
   func openFeed(at url: URL) async throws -> Show {
@@ -298,7 +302,7 @@ final class PodvelinModel {
       }
       automation.scheduleMaintenance()
       let current = library.feedPreferences(for: show)
-      if current != previous, current.checksForUpdates { try? await refresh(show) }
+      if current != previous, current.checksForUpdates { _ = try? await refresh(show) }
     }
   }
 

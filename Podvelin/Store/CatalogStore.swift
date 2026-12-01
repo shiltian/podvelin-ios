@@ -24,8 +24,9 @@ actor CatalogStore {
     container = modelContainer
   }
 
-  /// The stored identity for a show found in the directory or entered by address,
-  /// following redirects the publisher made permanent.
+  /// The stored identity for a show found in the directory or entered by address. A show
+  /// opened at an address the publisher moved belongs to the show already stored at the
+  /// address it moved to.
   func identifier(for show: PodcastShow, resolvedURL: URL? = nil) -> String {
     Writer(container).identifier(for: show, resolvedURL: resolvedURL)
   }
@@ -143,12 +144,21 @@ private struct Writer {
     return show
   }
 
+  /// A stored show keeps its identity once it has anything of its own. Otherwise the address
+  /// the feed ends at, then the address it was opened with, may already belong to a show.
   func identifier(for show: PodcastShow, resolvedURL: URL?) -> String {
-    if self.show(id: show.id) != nil { return show.id }
-    let digest = PodcastURL.digest((resolvedURL ?? show.feedURL).absoluteString)
+    if let stored = self.show(id: show.id), !stored.isPlaceholder { return show.id }
+    for url in [resolvedURL, show.feedURL].compactMap(\.self) {
+      if let id = alias(for: url) { return id }
+    }
+    return show.id
+  }
+
+  private func alias(for url: URL) -> String? {
+    let digest = PodcastURL.digest(url.absoluteString)
     var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
     descriptor.fetchLimit = 1
-    return (try? context.fetch(descriptor).first?.showID) ?? show.id
+    return try? context.fetch(descriptor).first?.showID
   }
 
   func resolved(_ source: PodcastShow) -> PodcastShow {
