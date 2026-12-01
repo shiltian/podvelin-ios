@@ -161,8 +161,10 @@ final class PlaybackController {
     }
   }
 
-  func updateContinuation(for context: PlaybackContextID, entries: [PlaybackEntry]) {
-    if queue.updateContinuation(for: context, entries: entries) { save() }
+  func updateContinuation(
+    for context: PlaybackContextID, entries: @autoclosure () -> [PlaybackEntry]
+  ) {
+    if queue.updateContinuation(for: context, entries: entries()) { save() }
   }
 
   func removeContext(_ context: PlaybackContextID, continueEpisode: Bool = false) {

@@ -125,11 +125,15 @@ final class PlaybackQueue {
     return true
   }
 
+  /// Brings a context's upcoming episodes up to date. The entries are only built when the
+  /// context has a saved place.
   @discardableResult
-  func updateContinuation(for id: PlaybackContextID, entries: [PlaybackEntry]) -> Bool {
+  func updateContinuation(
+    for id: PlaybackContextID, entries: @autoclosure () -> [PlaybackEntry]
+  ) -> Bool {
     guard let record = record(for: id) else { return false }
     var state = record.state
-    guard state.updateContinuation(entries.map(\.reference)) else { return false }
+    guard state.updateContinuation(entries().map(\.reference)) else { return false }
     record.state = state
     return true
   }
