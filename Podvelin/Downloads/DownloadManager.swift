@@ -132,14 +132,15 @@ final class DownloadManager {
     try save()
   }
 
-  /// Removes automatic downloads that no longer meet their show's rules.
+  /// Removes automatic downloads that no longer meet their show's rules. The episodes stay
+  /// eligible, so they download again if the rules change back.
   func pruneAutomatic(pinned: URL?, where shouldRemove: (Download) -> Bool) throws {
     let descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.isAutomatic })
     let removed = try context.fetch(descriptor).filter {
       !isPinned($0, at: pinned) && shouldRemove($0)
     }
     guard !removed.isEmpty else { return }
-    for download in removed { discard(download, skippingAutomatic: true) }
+    for download in removed { discard(download, skippingAutomatic: false) }
     try save()
   }
 
