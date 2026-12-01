@@ -48,8 +48,8 @@ final class PlaybackSystemControls {
     artworkURL = episode.artworkURL
     info = [
       MPMediaItemPropertyTitle: episode.title,
+      // The show appears once; CarPlay and the Lock Screen would repeat an album title too.
       MPMediaItemPropertyArtist: episode.showTitle,
-      MPMediaItemPropertyAlbumTitle: episode.showTitle,
       MPNowPlayingInfoPropertyExternalContentIdentifier: episode.id,
       MPNowPlayingInfoPropertyMediaType: episode.isVideo
         ? MPNowPlayingInfoMediaType.video.rawValue : MPNowPlayingInfoMediaType.audio.rawValue,
