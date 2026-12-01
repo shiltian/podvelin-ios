@@ -1,6 +1,6 @@
 # Podvelin
 
-Podvelin is a native iPhone podcast player with Home, Library, and Search. It uses public podcast directory and RSS feeds, and keeps follows, saved episodes, playlists, per-context playback progress, downloads, and cached transcripts on the device.
+Podvelin is a native iPhone and iPad podcast player with Home, Library, and Search. It uses public podcast directory and RSS feeds, and keeps follows, saved episodes, playlists, per-context playback progress, downloads, and cached transcripts on the device.
 
 ## Run in Xcode
 
@@ -11,6 +11,28 @@ xcodebuild -project Podvelin.xcodeproj -scheme Podvelin \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/podvelin-build \
   CODE_SIGNING_ALLOWED=NO build
 ```
+
+## Test
+
+```sh
+xcodebuild test -project Podvelin.xcodeproj -scheme Podvelin \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max'
+```
+
+The PodvelinTests target uses Swift Testing. It covers playback contexts and queues, the SwiftData store and the import from earlier versions, feed parsing and identity, automatic download rules, settings, and HTML text handling.
+
+## Code structure
+
+| Folder | Responsibility |
+| --- | --- |
+| `Store` | The SwiftData schema (`Show`, `Episode`, `Playlist`, `PlaylistItem`, `PlaybackContextRecord`, `Download`, `FeedAlias`), the container, feed ingestion on a model actor, and the one-time import of earlier JSON files. Every screen, the player, CarPlay, and downloads read the same records. |
+| `Discovery` | Apple directory search, the HTTPS feed client and parser, and HTML-to-text conversion. |
+| `Library` | Follows, saves, playlists, played state, and per-show settings resolved against the app's settings. |
+| `Playback` | `PlaybackQueue` owns each context's saved place and continuation. `PlaybackController` loads and plays the current episode through `PodcastAudioEngine` and the gain tap. |
+| `Downloads` | Background transfers and automatic download rules. |
+| `UI`, `CarPlay`, `Transcript`, `Artwork` | Screens, the CarPlay interface, transcripts, and the artwork cache. |
+
+App-wide settings live in **Settings → Apps → Podvelin** and apply when you return to the app. Per-show settings are in each show's menu.
 
 ## Test CarPlay
 
