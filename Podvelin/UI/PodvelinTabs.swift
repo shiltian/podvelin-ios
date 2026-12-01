@@ -150,7 +150,10 @@ struct EpisodeTranscript: View {
         }
         playback.seek(episode, to: time)
       },
-      localAudioURL: model.downloads.localURL(for: episode)
+      // Generating from the download binds the text to its edition, so the file is offered
+      // only when it's the media this transcript is for.
+      localAudioURL: edition.identifier == episode.mediaEdition.identifier
+        ? model.downloads.localURL(for: episode) : nil
     )
     .id(edition.identifier)
   }
