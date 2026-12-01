@@ -88,6 +88,13 @@ extension Show {
     (try? modelContext?.fetchCount(Episode.listed(in: id))) ?? 0
   }
 
+  /// Whether any of the show's settings differ from the app's, which the catalog keeps.
+  var hasOwnSettings: Bool {
+    displayOrder != nil || playbackOrder != nil || automaticDownloads != nil
+      || removesPlayedDownloads != nil || notifiesAfter != nil || playbackRate != nil
+      || gain != nil
+  }
+
   /// A record made for a show opened before its feed loaded, with nothing of its own yet.
   var isPlaceholder: Bool { fetchedAt == nil && followedAt == nil && !hasListedEpisodes }
 

@@ -184,8 +184,8 @@ final class CatalogStore {
     return nil
   }
 
-  /// Removes unfollowed shows beyond the most recently opened ones, unless one of their
-  /// episodes is still in use.
+  /// Removes unfollowed shows beyond the most recently opened ones, unless one has settings
+  /// of its own or an episode still in use.
   func prune() throws {
     var unfollowed = FetchDescriptor<Show>(
       predicate: #Predicate { $0.followedAt == nil },
@@ -194,7 +194,9 @@ final class CatalogStore {
     let referenced = referencedEpisodeIDs()
     var removed = false
     for show in try context.fetch(unfollowed)
-    where !show.episodes.contains(where: { $0.hasUserState || referenced.contains($0.id) }) {
+    where !show.hasOwnSettings
+      && !show.episodes.contains(where: { $0.hasUserState || referenced.contains($0.id) })
+    {
       context.delete(show)
       removed = true
     }

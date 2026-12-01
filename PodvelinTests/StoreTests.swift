@@ -114,6 +114,35 @@ struct StoreTests {
     #expect(reopened.items(limit: 1).map(\.entry.episode.id) == ["e2"])
   }
 
+  /// Unfollowed shows opened long ago leave the catalog unless they have settings of their
+  /// own or an episode in use.
+  @Test func pruningKeepsShowsWithTheirOwnSettings() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    func show(_ id: String, openedDaysAgo days: Double) -> Show {
+      let show = Show(
+        PodcastShow(
+          id: id, title: id, author: "", summary: "",
+          feedURL: URL(string: "https://example.com/\(id).xml")!, artworkURL: nil))
+      show.lastOpenedAt = Fixtures.date(daysAgo: days)
+      context.insert(show)
+      return show
+    }
+    for index in 0..<96 { _ = show("recent\(index)", openedDaysAgo: 1) }
+    let configured = show("configured", openedDaysAgo: 30)
+    configured.playbackRate = 1.5
+    let used = show("used", openedDaysAgo: 30)
+    episode("saved", in: used, context: context).savedAt = .now
+    _ = show("stale", openedDaysAgo: 30)
+    try context.save()
+
+    try CatalogStore(context: context).prune()
+    let remaining = Set(try context.fetch(FetchDescriptor<Show>()).map(\.id))
+    #expect(remaining.isSuperset(of: ["configured", "used"]))
+    #expect(!remaining.contains("stale"))
+    #expect(remaining.count == 98)
+  }
+
   /// Steady listening writes the episode, which lists of episodes observe, only on its first
   /// periodic save. A relaunch applies the later checkpoints to the episode too.
   @Test func steadyListeningWritesTheEpisodeOnce() throws {
