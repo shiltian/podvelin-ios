@@ -153,16 +153,19 @@ private struct Writer {
 
   func resolved(_ source: PodcastShow) -> PodcastShow {
     let id = identifier(for: source, resolvedURL: nil)
-    guard let stored = show(id: id)?.metadata else {
+    guard let stored = show(id: id) else {
       return PodcastShow(
         id: id, title: source.title, author: source.author, summary: source.summary,
         feedURL: source.feedURL, artworkURL: source.artworkURL, websiteURL: source.websiteURL,
         directoryID: source.directoryID, isSerial: source.isSerial)
     }
-    var show = stored
-    show.directoryID = show.directoryID ?? source.directoryID
-    show.artworkURL = show.artworkURL ?? source.artworkURL
-    return show
+    // A show whose feed never loaded can hold a stand-in address, such as a show imported
+    // without its feed. The address it's opened with replaces it.
+    return PodcastShow(
+      id: id, title: stored.title, author: stored.author, summary: stored.summary,
+      feedURL: stored.fetchedAt == nil ? source.feedURL : stored.feedURL,
+      artworkURL: stored.artworkURL ?? source.artworkURL, websiteURL: stored.websiteURL,
+      directoryID: stored.directoryID ?? source.directoryID, isSerial: stored.isSerial)
   }
 
   func addAlias(_ digest: String, for id: String, replacing: Bool) {
