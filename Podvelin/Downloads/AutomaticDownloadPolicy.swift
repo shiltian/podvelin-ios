@@ -54,6 +54,13 @@ protocol ReleasedEpisode {
   var publishedAt: Date? { get }
 }
 
+extension ReleasedEpisode {
+  /// Only audio served over HTTPS is downloaded.
+  var hasSecureAudio: Bool {
+    audioURL.scheme?.lowercased() == "https" && audioURL.host != nil
+  }
+}
+
 extension PodcastEpisode: ReleasedEpisode {}
 extension Episode: ReleasedEpisode {}
 
@@ -63,20 +70,21 @@ struct AutomaticDownloadRule: Codable, Equatable, Sendable {
 
   static let off = Self(policy: .off, enabledAt: .distantPast)
 
-  /// The released episodes this rule keeps downloaded, newest first.
-  func episodes<Element: ReleasedEpisode>(in episodes: [Element], at date: Date) -> [Element] {
+  /// The released episodes this rule keeps downloaded, given episodes newest first with
+  /// undated ones last. It reads only as far as it needs to: past any episodes dated later
+  /// than `date`, then up to the rule's count or the start of its window.
+  func episodes<Episodes: Sequence>(newestFirst episodes: Episodes, at date: Date)
+    -> [Episodes.Element]
+  where Episodes.Element: ReleasedEpisode {
     guard policy != .off else { return [] }
     let began = policy == .allNew ? enabledAt : policy.cutoff(at: date)
-    let newest = EpisodeOrder.newest.arrange(episodes, date: \.publishedAt, identifier: \.id)
-    let eligible = newest.lazy.filter { episode in
-      guard episode.audioURL.scheme?.lowercased() == "https", episode.audioURL.host != nil else {
-        return false
+    let released = episodes.lazy
+      .drop { $0.publishedAt.map { $0 > date } == true }
+      .prefix { episode in
+        began.map { began in episode.publishedAt.map { $0 >= began } == true } ?? true
       }
-      if let published = episode.publishedAt, published > date { return false }
-      if let began { return episode.publishedAt.map { $0 >= began } == true }
-      return true
-    }
-    return Array(eligible.prefix(policy.episodeLimit ?? episodes.count))
+      .filter(\.hasSecureAudio)
+    return Array(released.prefix(policy.episodeLimit ?? .max))
   }
 }
 

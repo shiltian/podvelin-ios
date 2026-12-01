@@ -84,9 +84,7 @@ final class DownloadManager {
 
   func start(_ episode: Episode, automatic: Bool = false, pinned: URL?) throws {
     guard ownsFiles else { throw DownloadError.libraryUnavailable }
-    guard episode.audioURL.scheme?.lowercased() == "https", episode.audioURL.host != nil else {
-      throw DownloadError.insecureSource
-    }
+    guard episode.hasSecureAudio else { throw DownloadError.insecureSource }
     if let existing = episode.download {
       if existing.status == .transferring || existing.status == .available {
         // Downloading it yourself keeps an automatic download from being removed.

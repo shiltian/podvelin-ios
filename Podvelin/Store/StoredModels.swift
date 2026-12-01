@@ -91,6 +91,18 @@ extension Show {
   /// A record made for a show opened before its feed loaded, with nothing of its own yet.
   var isPlaceholder: Bool { fetchedAt == nil && followedAt == nil && !hasListedEpisodes }
 
+  /// The saved listed episodes newest first, undated ones last, read from the store a few at
+  /// a time as they're used. A batched read leaves out changes not saved yet.
+  var newestEpisodes: FlattenSequence<[FetchResultsCollection<Episode>]> {
+    guard let modelContext else { return [].joined() }
+    let listing = EpisodeListing(showID: id, order: .newest)
+    return [listing.dated, listing.undated].compactMap { descriptor in
+      var saved = descriptor
+      saved.includePendingChanges = false
+      return try? modelContext.fetch(saved, batchSize: 10)
+    }.joined()
+  }
+
   /// The listed episodes in an order. They are fetched rather than read through `episodes`,
   /// which can miss episodes a feed refresh just saved from the catalog's context.
   func episodes(in order: EpisodeOrder, filter: EpisodeFilter = .all, limit: Int? = nil)

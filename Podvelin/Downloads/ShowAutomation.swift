@@ -61,7 +61,7 @@ final class ShowAutomation {
   func plannedDownloads(for show: Show, at date: Date = .now) -> [Episode] {
     let rule = library.feedPreferences(for: show).downloads
     guard rule.policy != .off else { return [] }
-    return rule.episodes(in: show.listedEpisodes, at: date)
+    return rule.episodes(newestFirst: show.newestEpisodes, at: date)
   }
 
   func setNotifications(_ enabled: Bool, for show: Show) async throws {
