@@ -143,13 +143,7 @@ struct EpisodeTranscript: View {
     TranscriptSheet(
       episode: played, publisherEpisode: publisher,
       position: { playback.isCurrent(episode.id, playing: edition) ? playback.position : nil },
-      onSeek: { time in
-        // Times from a transcript of other media would land in the wrong place.
-        if playback.isCurrent(episode.id), !playback.isCurrent(episode.id, playing: edition) {
-          return
-        }
-        playback.seek(episode, to: time)
-      },
+      onSeek: { playback.seek(episode, to: $0, in: edition) },
       // Generating from the download binds the text to its edition, so the file is offered
       // only when it's the media this transcript is for.
       localAudioURL: edition.identifier == episode.mediaEdition.identifier

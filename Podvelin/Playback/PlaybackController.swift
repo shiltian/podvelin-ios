@@ -51,6 +51,9 @@ final class PlaybackController {
   private(set) var videoPlayer: AVPlayer
   private var confirmedPosition = 0.0
   private var requestedPosition: Double?
+  /// The media a queued transcript seek was timed against. The seek is dropped if other
+  /// media loads, as when an unreadable download falls back to the stream.
+  @ObservationIgnored private var requestedEdition: TranscriptMediaEdition?
 
   @ObservationIgnored private let engine: PodcastAudioEngine
   @ObservationIgnored private let system = PlaybackSystemControls()
@@ -282,6 +285,18 @@ final class PlaybackController {
   }
 
   func seek(to seconds: Double) {
+    seek(to: seconds, timedTo: nil)
+  }
+
+  /// Plays the episode if needed and moves to a time in one edition of its media, as from a
+  /// transcript. A time for other media would land in the wrong place, so it's dropped.
+  func seek(_ episode: Episode, to time: Double, in edition: TranscriptMediaEdition) {
+    if isCurrent(episode.id), !isCurrent(episode.id, playing: edition) { return }
+    if currentEpisode?.id != episode.id { play(episode) }
+    seek(to: time, timedTo: edition)
+  }
+
+  private func seek(to seconds: Double, timedTo edition: TranscriptMediaEdition?) {
     guard seconds.isFinite, currentEpisode != nil else { return }
     let target = clampedPosition(seconds)
     if phase == .ready, let seconds = engine.position {
@@ -290,16 +305,11 @@ final class PlaybackController {
     switch phase {
     case .unloaded, .loading:
       requestedPosition = target
+      requestedEdition = edition
     case .seeking, .ready:
       errorMessage = nil
       seekLoadedItem(to: target)
     }
-  }
-
-  /// Plays the episode if needed and moves to a time, for example from a transcript.
-  func seek(_ episode: Episode, to time: Double) {
-    if currentEpisode?.id != episode.id { play(episode) }
-    seek(to: time)
   }
 
   func skip(by interval: Double) {
@@ -511,6 +521,10 @@ final class PlaybackController {
     phase = .ready
     duration = engine.duration ?? duration
     resetGainProbe()
+    if let expected = requestedEdition, loadedEdition?.matches(expected) != true {
+      requestedPosition = nil
+    }
+    requestedEdition = nil
     let target = clampedPosition(position)
     if requestedPosition != nil || target > 0 {
       seekLoadedItem(to: target)
@@ -603,6 +617,7 @@ final class PlaybackController {
     completeOperation()
     isPlaybackRequested = false
     requestedPosition = nil
+    requestedEdition = nil
     phase = .unloaded
     engine.unload()
     activeLocalURL = nil
