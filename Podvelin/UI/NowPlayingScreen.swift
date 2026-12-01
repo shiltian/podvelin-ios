@@ -142,8 +142,10 @@ struct NowPlayingScreen: View {
   private func playerLayout(_ episode: Episode, available: CGSize) -> some View {
     if available.width > available.height {
       HStack(spacing: 32) {
+        // As wide as the space is tall, less the vertical padding. A layout pass during
+        // presentation can report almost no height.
         artworkStage(episode)
-          .frame(maxWidth: min(available.height - 16, available.width * 0.42))
+          .frame(maxWidth: max(0, min(available.height - 16, available.width * 0.42)))
         VStack(spacing: 8) {
           episodeHeading(episode)
           controls(compact: true)
