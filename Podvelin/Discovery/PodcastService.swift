@@ -125,11 +125,14 @@ actor PodcastService {
       return result
     }
     try Task.checkCancellation()
+    // Several results usually come from one show; its episodes are read once.
+    var archives: [String: [PodcastEpisode]] = [:]
     var seen = Set<String>()
     var ids: [String] = []
     for (record, showID) in candidates {
-      guard let stored = loaded[showID] ?? nil,
-        let episode = record.match(in: await reader.archive(of: stored).episodes),
+      guard let stored = loaded[showID] ?? nil else { continue }
+      if archives[stored] == nil { archives[stored] = await reader.archive(of: stored).episodes }
+      guard let episode = record.match(in: archives[stored] ?? []),
         seen.insert(episode.id).inserted
       else { continue }
       ids.append(episode.id)
