@@ -58,8 +58,8 @@ final class PodvelinModel {
       container = try PodvelinStore.makeContainer()
       isDurable = true
     } catch {
-      // Keep the app usable for this session in a temporary store. The import from earlier
-      // versions waits until the store opens, so it isn't retired into memory.
+      // Keep the app usable for this session in a temporary store. Nothing that retires or
+      // deletes data the unreadable store still records runs until it opens again.
       Self.log.fault("Could not open the store: \(error.localizedDescription)")
       container = try! PodvelinStore.makeContainer(inMemory: true)
       isDurable = false
@@ -73,8 +73,9 @@ final class PodvelinModel {
       path: "Podvelin", directoryHint: .isDirectory)
     let library = Library(context: context, preferences: preferences)
     let downloads = DownloadManager(
-      context: context, directory: support.appending(path: "Downloads", directoryHint: .isDirectory)
-    )
+      context: context,
+      directory: support.appending(path: "Downloads", directoryHint: .isDirectory),
+      ownsFiles: isDurable)
     let queue = PlaybackQueue(context: context)
     let playback = PlaybackController(
       queue: queue, preferences: preferences,

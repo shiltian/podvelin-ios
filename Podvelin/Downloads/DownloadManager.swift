@@ -22,6 +22,9 @@ final class DownloadManager {
 
   @ObservationIgnored private let context: ModelContext
   @ObservationIgnored private let mediaDirectory: URL
+  /// False when the store couldn't be opened and this session's records are temporary. The
+  /// files and transfers then belong to records this session can't see.
+  @ObservationIgnored private let ownsFiles: Bool
   @ObservationIgnored var onAutomaticSlotReleased: (() -> Void)?
   @ObservationIgnored private var tasks: [UUID: URLSessionTask] = [:]
   @ObservationIgnored private var validations: [UUID: (task: Task<Void, Never>, session: String?)] =
@@ -37,9 +40,10 @@ final class DownloadManager {
     configuration: Self.configuration(Self.streamSessionID), assetDownloadDelegate: delegate,
     delegateQueue: .main)
 
-  init(context: ModelContext, directory: URL) {
+  init(context: ModelContext, directory: URL, ownsFiles: Bool = true) {
     self.context = context
     mediaDirectory = directory.appending(path: "Media", directoryHint: .isDirectory)
+    self.ownsFiles = ownsFiles
   }
 
   // MARK: State
@@ -197,16 +201,20 @@ final class DownloadManager {
   }
 
   /// Matches live transfers to their records, marks files that disappeared, and removes
-  /// files no record refers to.
+  /// files no record refers to. Transfers and files are only canceled or deleted against a
+  /// complete list of records from the durable store.
   func reconcile() async {
-    guard !reconciling else { return }
+    guard ownsFiles, !reconciling else { return }
     reconciling = true
     defer { reconciling = false }
 
     async let fileTasks = mediaSession.allTasks
     async let streamTasks = streamSession.allTasks
-    for task in await fileTasks + streamTasks {
-      guard let id = transferID(task), let download = download(id: id),
+    let transfers = await fileTasks + streamTasks
+    guard let downloads = inventory() else { return }
+    let records = Dictionary(downloads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for task in transfers {
+      guard let id = transferID(task), let download = records[id],
         download.status == .transferring
       else {
         task.cancel()
@@ -216,22 +224,23 @@ final class DownloadManager {
       if task.state == .suspended { task.resume() }
     }
 
-    let downloads = (try? context.fetch(FetchDescriptor<Download>())) ?? []
     let available = downloads.filter { $0.status == .available }
     let locations = available.map { ($0.id, $0.file.flatMap(url(for:))) }
     let missing = await Self.missingFiles(locations)
-    for download in available where missing.contains(download.id) {
+    for download in available where !download.isDeleted && missing.contains(download.id) {
       download.status = .failed
       download.failureReason = String(localized: "The offline file is unavailable.")
     }
-    let referenced = Set(downloads.compactMap { $0.file.flatMap(url(for:))?.lastPathComponent })
+    // Read the records again: a transfer may have finished while the files were checked.
+    guard let current = inventory() else { return }
+    let referenced = Set(current.compactMap { $0.file.flatMap(url(for:))?.lastPathComponent })
     await Self.removeUnreferencedFiles(in: mediaDirectory, keeping: referenced)
 
     // Give pending delegate callbacks a moment to deliver restored tasks before treating a
     // missing task as interrupted, as happens after a force quit.
     try? await Task.sleep(for: .seconds(1))
     guard !Task.isCancelled else { return }
-    for download in downloads
+    for download in current
     where download.status == .transferring && tasks[download.id] == nil
       && !download.isDeleted
     {
@@ -380,6 +389,16 @@ final class DownloadManager {
   }
 
   // MARK: Storage
+
+  /// Every download record, or nil when they can't be read.
+  private func inventory() -> [Download]? {
+    do {
+      return try context.fetch(FetchDescriptor<Download>())
+    } catch {
+      Self.log.error("Could not read downloads: \(error.localizedDescription)")
+      return nil
+    }
+  }
 
   private func download(id: UUID) -> Download? {
     var descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.id == id })
