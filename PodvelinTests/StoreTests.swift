@@ -114,6 +114,39 @@ struct StoreTests {
     #expect(reopened.items(limit: 1).map(\.entry.episode.id) == ["e2"])
   }
 
+  /// Steady listening writes the episode, which lists of episodes observe, only on its first
+  /// periodic save. A relaunch applies the later checkpoints to the episode too.
+  @Test func steadyListeningWritesTheEpisodeOnce() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let entry = PlaybackEntry(episode: episode("e1", in: show, context: context))
+    let queue = PlaybackQueue(context: context)
+    let started = Date(timeIntervalSinceReferenceDate: 0)
+    queue.start(.show(show.id), entries: [entry], startingAt: "e1", position: 0, now: started)
+    queue.checkpoint(0, duration: nil, now: started)
+    queue.recordProgress(5, duration: nil, now: started.addingTimeInterval(5))
+    let playing = try #require(queue.current?.episode)
+    #expect(playing.progress == 5)
+
+    let episodeChanged = Mutex(false)
+    withObservationTracking {
+      _ = (playing.progress, playing.lastListenedAt)
+    } onChange: {
+      episodeChanged.withLock { $0 = true }
+    }
+    queue.recordProgress(10, duration: nil, now: started.addingTimeInterval(10))
+    #expect(!episodeChanged.withLock { $0 })
+    try queue.save()
+
+    let reopened = ModelContext(container)
+    _ = PlaybackQueue(context: reopened)
+    let restored = try #require(try reopened.fetch(FetchDescriptor<Episode>()).first)
+    #expect(restored.progress == 10)
+    #expect(restored.lastListenedAt == started.addingTimeInterval(10))
+  }
+
   /// After a relaunch a context resumes from its own last checkpoint, whatever happened to
   /// the episode's progress: a replay of a played episode keeps its position, and marking the
   /// episode played and unplayed leaves the place alone.

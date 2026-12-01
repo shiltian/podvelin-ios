@@ -178,6 +178,13 @@ extension Episode {
     lastListenedAt = date
   }
 
+  /// Applies a position recorded while playing before the app ended, unless the episode was
+  /// listened to or marked played since.
+  func restoreProgress(_ position: Double, at date: Date) {
+    guard date > max(lastListenedAt ?? .distantPast, playedAt ?? .distantPast) else { return }
+    recordProgress(position, duration: nil, at: date)
+  }
+
   /// Finishing an episode marks it played and clears its position.
   func finish(at date: Date) {
     playedAt = date

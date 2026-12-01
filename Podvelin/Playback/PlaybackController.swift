@@ -405,7 +405,7 @@ final class PlaybackController {
     save()
   }
 
-  /// The periodic save while playing, which leaves the queue's stored value alone.
+  /// The periodic save while playing, which leaves the queue and the episode alone.
   private func persistProgress() {
     guard currentEpisode != nil else { return }
     queue.recordProgress(confirmedPosition, duration: Self.validDuration(duration))

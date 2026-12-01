@@ -178,15 +178,19 @@ final class PlaybackQueue {
     recordEpisodeProgress(position, duration: duration, now: now)
   }
 
-  /// Records a position while playing, on the episode and as the active context's
-  /// checkpoint. The context's place, which shares its stored value with the queue, is
-  /// saved when playback pauses or moves, so steady listening doesn't rewrite the queue.
+  /// Records a position while playing as the active context's checkpoint. The context's
+  /// place, which shares its stored value with the queue, and the episode, which lists of
+  /// episodes observe, are saved when playback pauses or moves, so steady listening rewrites
+  /// neither. The first checkpoint of an occurrence also records the episode, so it joins
+  /// your history as you start listening.
   func recordProgress(_ position: Double, duration: TimeInterval?, now: Date = .now) {
     guard let active, let reference = active.state.current, position.isFinite, position >= 0
     else { return }
+    if active.checkpoint?.entryID != reference.id {
+      recordEpisodeProgress(position, duration: duration, now: now)
+    }
     active.checkpoint = PlaybackCheckpoint(
       entryID: reference.id, position: position, recordedAt: now)
-    recordEpisodeProgress(position, duration: duration, now: now)
   }
 
   private func recordEpisodeProgress(_ position: Double, duration: TimeInterval?, now: Date) {
@@ -194,17 +198,20 @@ final class PlaybackQueue {
     episode(id: reference.episodeID)?.recordProgress(position, duration: duration, at: now)
   }
 
-  /// If the app ended while playing, a context's checkpoint is newer than its place. It
-  /// counts only for the occurrence it was recorded for, so a played episode's replay keeps
-  /// its position and marking an episode played elsewhere doesn't move the place.
+  /// If the app ended while playing, a context's checkpoint is newer than its place and the
+  /// episode's progress. It counts only for the occurrence it was recorded for, so a played
+  /// episode's replay keeps its position and marking an episode played elsewhere doesn't
+  /// move the place.
   private func restoreCheckpoints() {
     for record in records {
       guard let checkpoint = record.checkpoint else { continue }
-      if checkpoint.entryID == record.state.current?.id,
+      if let current = record.state.current, checkpoint.entryID == current.id,
         checkpoint.recordedAt > record.state.updatedAt
       {
         record.state.position = checkpoint.position
         record.state.updatedAt = checkpoint.recordedAt
+        episode(id: current.episodeID)?.restoreProgress(
+          checkpoint.position, at: checkpoint.recordedAt)
       }
       record.checkpoint = nil
     }
