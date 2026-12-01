@@ -24,9 +24,9 @@ struct LegacyImportTests {
     """
   }
 
-  @Test func importsTheEarlierLibraryOnceAndKeepsABackup() throws {
+  private func temporaryLocations() -> LegacyImport.Locations {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    let locations = LegacyImport.Locations(
+    return LegacyImport.Locations(
       library: root.appending(path: "Library.json"),
       playback: root.appending(path: "Playback/state.json"),
       playbackCheckpoint: root.appending(path: "Playback/checkpoint.json"),
@@ -34,6 +34,10 @@ struct LegacyImportTests {
       identities: root.appending(path: "CatalogIdentities.json"),
       catalogIndex: root.appending(path: "Caches/Catalog.json"),
       catalogEntries: root.appending(path: "Caches"))
+  }
+
+  @Test func importsTheEarlierLibraryOnceAndKeepsABackup() throws {
+    let locations = temporaryLocations()
     try write(
       """
       {"version":1,
@@ -102,5 +106,51 @@ struct LegacyImportTests {
     // A second launch finds nothing left to import.
     LegacyImport.run(into: context, preferences: preferences, from: locations)
     #expect(try context.fetchCount(FetchDescriptor<Show>()) == 2)
+  }
+
+  /// The feed cache can be purged, but the recorded feed addresses can't. Followed shows
+  /// bring their cached episodes, and other shows keep a real feed address to refresh from.
+  @Test func importsCachedEpisodesAndRecordedFeedAddresses() async throws {
+    let locations = temporaryLocations()
+    try write(
+      """
+      {"version":1,
+       "shows":{"s1":{"id":"s1","title":"Show s1","author":"A","summary":"",
+                      "feedURL":"https://example.com/1.xml","isSerial":false}},
+       "followedShowIDs":["s1"],
+       "episodes":{"e8":\(episodeJSON("e8", show: "s8")),"e9":\(episodeJSON("e9", show: "s9"))},
+       "savedEpisodeIDs":["e8","e9"]}
+      """, to: locations.library)
+    try write(
+      """
+      {"version":1,"aliases":{},"locations":{"s9":"https://example.com/9.xml"}}
+      """, to: locations.identities)
+    try write(
+      """
+      {"version":1,"fetchedAt":0,
+       "feed":{"show":{"id":"s1","title":"Show s1","author":"A","summary":"Cached",
+                       "feedURL":"https://example.com/1.xml","isSerial":false},
+               "episodes":[\(episodeJSON("e1", show: "s1")),\(episodeJSON("e2", show: "s1"))]}}
+      """, to: locations.catalogEntries.appending(path: PodcastURL.digest("s1") + ".json"))
+
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let defaults = UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!
+    LegacyImport.run(
+      into: container.mainContext, preferences: AppPreferences(defaults: defaults),
+      from: locations)
+
+    let shows = try container.mainContext.fetch(
+      FetchDescriptor<Show>(sortBy: [SortDescriptor(\.id)]))
+    #expect(shows.map(\.id) == ["s1", "s8", "s9"])
+    #expect(shows[0].listedEpisodes.map(\.id).sorted() == ["e1", "e2"])
+    #expect(shows[0].summary == "Cached")
+    #expect(shows[2].feedURL.absoluteString == "https://example.com/9.xml")
+
+    // Nothing recorded the feed of s8, so Search supplies it.
+    let directory = PodcastShow(
+      id: "s8", title: "Show s8", author: "", summary: "",
+      feedURL: URL(string: "https://example.com/8.xml")!, artworkURL: nil)
+    let resolved = await CatalogStore(modelContainer: container).resolved(directory)
+    #expect(resolved.feedURL == directory.feedURL)
   }
 }

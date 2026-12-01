@@ -56,18 +56,20 @@ enum LegacyImport {
       preferences.migratePlayback(rate: state.rate ?? 1, gain: state.defaultGain ?? 0)
     }
 
-    var importer = Importer(context: context)
+    let identities = decode(Legacy.Identities.self, at: locations.identities)
+    var importer = Importer(context: context, cachedFeeds: locations.catalogEntries)
     importer.knownShows(decode(Legacy.CatalogIndex.self, at: locations.catalogIndex)?.shows ?? [:])
-    if let library { importer.importLibrary(library) }
+    if let library {
+      importer.importLibrary(library)
+      importer.importCachedEpisodes(of: library.followedShowIDs ?? [])
+    }
     if let playback {
       let checkpoint = decode(Legacy.Checkpoint.self, at: locations.playbackCheckpoint)
       importer.importPlayback(playback, checkpoint: checkpoint)
     }
     if let downloads { importer.importDownloads(downloads) }
-    if let identities = decode(Legacy.Identities.self, at: locations.identities) {
-      importer.importAliases(identities.aliases)
-    }
-    importer.resolveMissingShows(cachedFeedsIn: locations.catalogEntries)
+    if let identities { importer.importAliases(identities.aliases) }
+    importer.resolveMissingShows(feedAddresses: identities?.locations ?? [:])
     do {
       try context.save()
       for file in locations.importedFiles where FileManager.default.fileExists(atPath: file.path) {
@@ -94,13 +96,18 @@ enum LegacyImport {
 
   private struct Importer {
     let context: ModelContext
+    /// The earlier feed cache. The system can purge it, so any feed may be missing.
+    let cachedFeeds: URL
     private var showMetadata: [String: PodcastShow] = [:]
     private var shows: [String: Show] = [:]
     private var episodes: [String: Episode] = [:]
     /// Episodes whose show isn't known yet, by the show they came from.
     private var orphans: [String: (title: String, episodes: [Episode])] = [:]
 
-    init(context: ModelContext) { self.context = context }
+    init(context: ModelContext, cachedFeeds: URL) {
+      self.context = context
+      self.cachedFeeds = cachedFeeds
+    }
 
     mutating func knownShows(_ metadata: [String: PodcastShow]) {
       showMetadata.merge(metadata) { current, _ in current }
@@ -198,29 +205,44 @@ enum LegacyImport {
       }
     }
 
+    /// Brings in the cached episode lists of followed shows, so they can be browsed offline
+    /// before their feeds load again.
+    mutating func importCachedEpisodes(of showIDs: [String]) {
+      for id in showIDs {
+        guard let show = shows[id], let feed = cachedFeed(of: id) else { continue }
+        show.update(from: feed.show)
+        for metadata in feed.episodes { _ = episode(metadata) }
+      }
+    }
+
     func importAliases(_ aliases: [String: String]) {
       for (digest, showID) in aliases {
         context.insert(FeedAlias(digest: digest, showID: showID))
       }
     }
 
-    /// Fills in shows for episodes saved from shows that were never followed, using the
-    /// cached feeds. A show that can't be found keeps the episodes under its title with no
-    /// feed to refresh from.
-    mutating func resolveMissingShows(cachedFeedsIn directory: URL) {
+    /// Fills in shows for episodes saved from shows that were never followed, from their
+    /// cached feeds or the feed addresses the earlier catalog recorded. When neither is left,
+    /// the episode's audio address stands in until the show is opened from Search, which
+    /// supplies the feed address.
+    mutating func resolveMissingShows(feedAddresses: [String: URL]) {
       for (id, orphan) in orphans {
         guard let sample = orphan.episodes.first else { continue }
-        let cached = LegacyImport.decode(
-          Legacy.CachedFeed.self, at: directory.appending(path: PodcastURL.digest(id) + ".json"))
         let metadata =
-          cached?.feed.show
+          cachedFeed(of: id)?.show
           ?? PodcastShow(
-            id: id, title: orphan.title, author: "", summary: "", feedURL: sample.audioURL,
-            artworkURL: sample.artworkURL)
+            id: id, title: orphan.title, author: "", summary: "",
+            feedURL: feedAddresses[id] ?? sample.audioURL, artworkURL: sample.artworkURL)
         let show = Show(metadata)
         context.insert(show)
         for episode in orphan.episodes { episode.show = show }
       }
+    }
+
+    private func cachedFeed(of id: String) -> PodcastFeed? {
+      LegacyImport.decode(
+        Legacy.CachedFeed.self, at: cachedFeeds.appending(path: PodcastURL.digest(id) + ".json"))?
+        .feed
     }
 
     private mutating func show(id: String) -> Show? {
@@ -347,6 +369,8 @@ private enum Legacy {
 
   struct Identities: Decodable {
     let aliases: [String: String]
+    /// Each show's feed address. Unlike the feed cache, the system doesn't purge this file.
+    let locations: [String: URL]?
   }
 
   struct CatalogIndex: Decodable {
