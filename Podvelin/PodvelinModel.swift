@@ -53,17 +53,21 @@ final class PodvelinModel {
   init() {
     let preferences = AppPreferences()
     let container: ModelContainer
+    let isDurable: Bool
     do {
       container = try PodvelinStore.makeContainer()
+      isDurable = true
     } catch {
-      // Keep the app usable for this session without touching the unreadable store.
+      // Keep the app usable for this session in a temporary store. The import from earlier
+      // versions waits until the store opens, so it isn't retired into memory.
       Self.log.fault("Could not open the store: \(error.localizedDescription)")
       container = try! PodvelinStore.makeContainer(inMemory: true)
+      isDurable = false
       issue = String(
         localized: "Your library couldn’t be opened. Changes in this session won’t be saved.")
     }
     let context = container.mainContext
-    LegacyImport.run(into: context, preferences: preferences)
+    if isDurable { LegacyImport.run(into: context, preferences: preferences) }
 
     let support = URL.applicationSupportDirectory.appending(
       path: "Podvelin", directoryHint: .isDirectory)
