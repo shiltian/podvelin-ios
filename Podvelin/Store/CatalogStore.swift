@@ -169,11 +169,9 @@ private struct Writer {
         feedURL: source.feedURL, artworkURL: source.artworkURL, websiteURL: source.websiteURL,
         directoryID: source.directoryID, isSerial: source.isSerial)
     }
-    // A show whose feed never loaded can hold a stand-in address, such as a show imported
-    // without its feed. The address it's opened with replaces it.
     return PodcastShow(
       id: id, title: stored.title, author: stored.author, summary: stored.summary,
-      feedURL: stored.fetchedAt == nil ? source.feedURL : stored.feedURL,
+      feedURL: stored.feedURL,
       artworkURL: stored.artworkURL ?? source.artworkURL, websiteURL: stored.websiteURL,
       directoryID: stored.directoryID ?? source.directoryID, isSerial: stored.isSerial)
   }

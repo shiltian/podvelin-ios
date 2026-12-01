@@ -31,7 +31,6 @@ final class AppPreferences {
     case automaticDownloads, removePlayedDownloads, allNewDownloadsSince
     case playbackSpeed, playbackGain
     case showDisplayOrder, showPlaybackOrder, playlistDisplayOrder, playlistPlaybackOrder
-    case migratedLibraryPreferences, migratedPlaybackPreferences
   }
 
   private let defaults: UserDefaults
@@ -81,37 +80,6 @@ final class AppPreferences {
     values.playbackRate = rate
   }
 
-  func migrateLibrary(
-    downloads: DownloadDefaults?, showOrders: EpisodeOrders?, playlistOrders: EpisodeOrders
-  ) {
-    guard !defaults.bool(forKey: Key.migratedLibraryPreferences.rawValue) else { return }
-    if let downloads {
-      if downloads.automatic.policy == .allNew,
-        defaults.object(forKey: Key.automaticDownloads.rawValue) == nil
-      {
-        defaults.set(downloads.automatic.enabledAt, forKey: Key.allNewDownloadsSince.rawValue)
-      }
-      importValue(downloads.automatic.policy.rawValue, for: .automaticDownloads)
-      importValue(downloads.removePlayed, for: .removePlayedDownloads)
-    }
-    if let showOrders {
-      importValue(showOrders.display.rawValue, for: .showDisplayOrder)
-      importValue(showOrders.playback.rawValue, for: .showPlaybackOrder)
-    }
-    importValue(playlistOrders.display.rawValue, for: .playlistDisplayOrder)
-    importValue(playlistOrders.playback.rawValue, for: .playlistPlaybackOrder)
-    defaults.set(true, forKey: Key.migratedLibraryPreferences.rawValue)
-    reload()
-  }
-
-  func migratePlayback(rate: Double, gain: Double) {
-    guard !defaults.bool(forKey: Key.migratedPlaybackPreferences.rawValue) else { return }
-    importValue(PlaybackController.boundedRate(rate), for: .playbackSpeed)
-    importValue(PlaybackController.boundedGain(gain), for: .playbackGain)
-    defaults.set(true, forKey: Key.migratedPlaybackPreferences.rawValue)
-    reload()
-  }
-
   private func activationDate(for policy: AutomaticDownloadPolicy) -> Date {
     let key = Key.allNewDownloadsSince.rawValue
     let previous = defaults.object(forKey: key) as? Date
@@ -131,9 +99,5 @@ final class AppPreferences {
 
   private func showOrder(_ order: EpisodeOrder?) -> EpisodeOrder? {
     order == .manual ? nil : order
-  }
-
-  private func importValue(_ value: Any, for key: Key) {
-    if defaults.object(forKey: key.rawValue) == nil { defaults.set(value, forKey: key.rawValue) }
   }
 }

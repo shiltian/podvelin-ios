@@ -67,7 +67,6 @@ final class PodvelinModel {
         localized: "Your library couldn’t be opened. Changes in this session won’t be saved.")
     }
     let context = container.mainContext
-    if isDurable { LegacyImport.run(into: context, preferences: preferences) }
 
     let support = URL.applicationSupportDirectory.appending(
       path: "Podvelin", directoryHint: .isDirectory)

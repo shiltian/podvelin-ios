@@ -123,7 +123,7 @@ actor TranscriptStore {
       return saved.copy(for: edition)
     }
 
-    let cached = sources.map { publisherCopy(for: publisher, source: $0, legacyEpisode: episode) }
+    let cached = sources.map { publisherCopy(for: publisher, source: $0) }
     if !refresh {
       for saved in cached.compactMap({ $0 }) where saved.policy.expires > .now {
         return saved.media.copy(for: edition)
@@ -170,8 +170,7 @@ actor TranscriptStore {
   }
 
   func hasDeviceCopy(for episode: PodcastEpisode) -> Bool {
-    FileManager.default.fileExists(atPath: legacyURL(for: episode, sourceID: "device").path)
-      || !deviceFiles(for: episode.id).isEmpty
+    !deviceFiles(for: episode.id).isEmpty
   }
 
   func deviceCopyAvailability(for episode: PodcastEpisode) -> DeviceCopyAvailability {
@@ -271,16 +270,6 @@ actor TranscriptStore {
     let edition = TranscriptMediaEdition(episode)
     let url = deviceURL(for: episode.id, edition: edition)
     if let copy = read(StoredTranscript.self, at: url) { return (url, copy) }
-
-    let legacy = legacyURL(for: episode, sourceID: "device")
-    if let document = read(TranscriptDocument.self, at: legacy) {
-      let copy = StoredTranscript(edition: edition, document: document)
-      if (try? save(copy, at: url)) != nil {
-        try? FileManager.default.removeItem(at: legacy)
-        return (url, copy)
-      }
-      return (legacy, copy)
-    }
     var recent: (URL, StoredTranscript)?
     for url in deviceFiles(for: episode.id) {
       guard let copy = read(StoredTranscript.self, at: url) else { continue }
@@ -290,23 +279,10 @@ actor TranscriptStore {
     return recent
   }
 
-  private func publisherCopy(
-    for episode: PodcastEpisode, source: EpisodeTranscriptSource, legacyEpisode: PodcastEpisode
-  ) -> PublisherCopy? {
-    let url = publisherURL(for: episode.id, source: source)
-    if let copy = read(PublisherCopy.self, at: url) { return copy }
-    for candidate in [episode, legacyEpisode] {
-      let legacy = legacyURL(for: candidate, sourceID: source.url.absoluteString)
-      guard let document = read(TranscriptDocument.self, at: legacy) else { continue }
-      let storedAt =
-        (try? legacy.resourceValues(forKeys: [.contentModificationDateKey]))?
-        .contentModificationDate ?? .distantPast
-      let media = StoredTranscript(edition: TranscriptMediaEdition(candidate), document: document)
-      let copy = PublisherCopy(media: media, storedAt: storedAt, headers: [:])
-      if storePublisherCopy(copy, at: url) { try? FileManager.default.removeItem(at: legacy) }
-      return copy
-    }
-    return nil
+  private func publisherCopy(for episode: PodcastEpisode, source: EpisodeTranscriptSource)
+    -> PublisherCopy?
+  {
+    read(PublisherCopy.self, at: publisherURL(for: episode.id, source: source))
   }
 
   @discardableResult
@@ -369,11 +345,6 @@ actor TranscriptStore {
   private func files(in directory: URL, keys: Set<URLResourceKey>) -> [URL] {
     (try? FileManager.default.contentsOfDirectory(
       at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)) ?? []
-  }
-
-  private func legacyURL(for episode: PodcastEpisode, sourceID: String) -> URL {
-    let identity = [episode.id, episode.audioURL.absoluteString, sourceID].joined(separator: "\n")
-    return directory.appending(path: PodcastURL.digest(identity) + ".json")
   }
 
   private func read<Value: Decodable>(_ type: Value.Type, at url: URL) -> Value? {
