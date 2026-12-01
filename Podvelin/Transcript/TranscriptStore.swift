@@ -11,9 +11,13 @@ struct TranscriptMediaEdition: Codable, Sendable {
   let audioURL: URL
   let duration: TimeInterval?
 
+  init(audioURL: URL, duration: TimeInterval?) {
+    self.audioURL = audioURL
+    self.duration = duration
+  }
+
   init(_ episode: PodcastEpisode) {
-    audioURL = episode.audioURL
-    duration = episode.duration
+    self.init(audioURL: episode.audioURL, duration: episode.duration)
   }
 
   var key: String {

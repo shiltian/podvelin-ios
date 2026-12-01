@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 enum HomeEpisodeScope: String {
@@ -16,6 +17,20 @@ enum HomeEpisodeScope: String {
     case .newEpisodes: .newEpisodes
     case .continuePlaying: .continuePlaying
     }
+  }
+
+  /// Unplayed episodes released in the last 30 days by followed shows, newest first.
+  static func newEpisodes(limit: Int? = nil, now: Date = .now) -> FetchDescriptor<Episode> {
+    let cutoff = now.addingTimeInterval(-30 * 86_400)
+    let undated = Date.distantPast
+    var descriptor = FetchDescriptor<Episode>(
+      predicate: #Predicate { episode in
+        episode.show?.followedAt != nil && episode.isListedInFeed && episode.playedAt == nil
+          && (episode.publishedAt ?? undated) >= cutoff && (episode.publishedAt ?? undated) <= now
+      },
+      sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
+    descriptor.fetchLimit = limit
+    return descriptor
   }
 
   func cardWidth(available: CGFloat, accessible: Bool) -> CGFloat {
@@ -75,7 +90,7 @@ struct HomeReleaseCard: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var artwork: CGImage?
   @State private var artworkTint: Color?
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
     let tint = artworkTint ?? PodcastArtwork.placeholderColor(for: episode.showTitle)
@@ -202,7 +217,7 @@ struct HomeContinuationCard: View {
         .accessibilityElement(children: .combine)
 
         EpisodeRowControls(episode: episode, continuation: continuation, style: .shelf) {
-          Task { await model.playOrPause(continuation) }
+          model.playOrPause(continuation)
         }
       }
     }
@@ -229,6 +244,7 @@ private struct HomePublicationDate: View {
 
 struct HomeEpisodeCollection: View {
   @Environment(PodvelinModel.self) private var model
+  @Query(HomeEpisodeScope.newEpisodes()) private var newEpisodes: [Episode]
   let scope: HomeEpisodeScope
 
   var body: some View {
@@ -236,7 +252,7 @@ struct HomeEpisodeCollection: View {
       switch scope {
       case .newEpisodes:
         List {
-          let episodes = model.newEpisodes
+          let episodes = newEpisodes
           if episodes.isEmpty {
             ContentUnavailableView("No New Episodes", systemImage: "waveform")
           }
@@ -246,10 +262,10 @@ struct HomeEpisodeCollection: View {
             }
           }
         }
-        .refreshable { await model.loadNewEpisodes(refresh: true) }
+        .refreshable { await model.refreshFollowedShows(force: true) }
       case .continuePlaying:
         List {
-          let continuations = model.playback.continuations
+          let continuations = model.playback.queue.continuations
           if continuations.isEmpty {
             ContentUnavailableView("No Episodes in Progress", systemImage: "play.circle")
           }
@@ -260,7 +276,7 @@ struct HomeEpisodeCollection: View {
               subtitle: model.contextName(continuation.context) ?? continuation.episode.showTitle,
               continuation: continuation
             ) {
-              Task { await model.playOrPause(continuation) }
+              model.playOrPause(continuation)
             }
           }
         }

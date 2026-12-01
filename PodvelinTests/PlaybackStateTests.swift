@@ -3,74 +3,77 @@ import Testing
 
 @testable import Podvelin
 
-struct PlaybackStateTests {
-  private let entries = (1...5).map { PlaybackEntry(episode: Fixtures.episode("e\($0)")) }
+struct ContextPlaybackTests {
+  private let entries = (1...5).map { PlaybackReference(id: "e\($0)", episodeID: "e\($0)") }
+  private let now = Date(timeIntervalSince1970: 1_000)
 
-  @Test func startBuildsTheContinuationAfterTheChosenEntry() {
-    var state = PlaybackState()
-    let started = state.start(.show("s"), entries: entries, startingAt: "e2")
-    #expect(started)
-    #expect(state.current?.current?.episodeID == "e2")
-    #expect(state.current?.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
+  @Test func startBuildsTheContinuationAfterTheChosenEntry() throws {
+    let state = try #require(
+      ContextPlayback(entries: entries, startingAt: "e2", position: 0, now: now))
+    #expect(state.current?.episodeID == "e2")
+    #expect(state.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
   }
 
-  @Test func queuedEpisodesPlayBeforeTheContinuation() {
-    var state = PlaybackState()
-    _ = state.start(.show("s"), entries: entries, startingAt: "e1")
-    let queuedLast = state.enqueue(Fixtures.episode("x"), first: false)
-    #expect(queuedLast)
-    let queuedFirst = state.enqueue(Fixtures.episode("y"), first: true)
-    #expect(queuedFirst)
-    let finishedFirst = state.advance(completed: true)
-    #expect(finishedFirst)
-    #expect(state.current?.current?.episodeID == "y")
-    let advancedToSecond = state.advance()
-    #expect(advancedToSecond)
-    #expect(state.current?.current?.episodeID == "x")
-    let advancedToContinuation = state.advance()
-    #expect(advancedToContinuation)
-    #expect(state.current?.current?.episodeID == "e2")
-    #expect(state.history["e1"]?.isPlayed == true)
+  @Test func queuedEpisodesPlayBeforeTheContinuation() throws {
+    var state = try #require(
+      ContextPlayback(entries: entries, startingAt: "e1", position: 0, now: now))
+    state.enqueue(PlaybackReference(id: "x", episodeID: "x"), first: false)
+    state.enqueue(PlaybackReference(id: "y", episodeID: "y"), first: true)
+    var advanced = state.advance(now: now)
+    #expect(advanced)
+    #expect(state.current?.episodeID == "y")
+    advanced = state.advance(now: now)
+    #expect(advanced)
+    #expect(state.current?.episodeID == "x")
+    advanced = state.advance(now: now)
+    #expect(advanced)
+    #expect(state.current?.episodeID == "e2")
+    #expect(state.anchor.episodeID == "e2")
   }
 
-  @Test func contextsKeepIndependentPositions() {
-    var state = PlaybackState()
-    _ = state.start(.show("s"), entries: entries, startingAt: "e3")
-    _ = state.checkpoint(1_422)
-    _ = state.start(.playlist(UUID()), entries: entries, startingAt: "e3")
-    _ = state.checkpoint(495)
-    #expect(state.contexts[.show("s")]?.position == 1_422)
-    let resumed = state.resume(.show("s"))
-    #expect(resumed)
-    #expect(state.current?.position == 1_422)
-  }
-
-  @Test func playbackOrderChangesKeepTheCurrentItemAndPosition() {
-    var state = PlaybackState()
-    _ = state.start(.show("s"), entries: entries, startingAt: "e3")
-    _ = state.checkpoint(60)
-    let reordered = state.updateContinuation(for: .show("s"), entries: entries.reversed())
+  @Test func playbackOrderChangesKeepTheCurrentItemAndPosition() throws {
+    var state = try #require(
+      ContextPlayback(entries: entries, startingAt: "e3", position: 60, now: now))
+    let reordered = state.updateContinuation(entries.reversed())
     #expect(reordered)
-    #expect(state.current?.current?.episodeID == "e3")
-    #expect(state.current?.position == 60)
-    #expect(state.current?.upcoming.map(\.episodeID) == ["e2", "e1"])
+    #expect(state.current?.episodeID == "e3")
+    #expect(state.position == 60)
+    #expect(state.upcoming.map(\.episodeID) == ["e2", "e1"])
   }
 
-  @Test func removedUpcomingItemsStayRemovedAfterRefresh() {
-    var state = PlaybackState()
-    _ = state.start(.show("s"), entries: entries, startingAt: "e1")
+  @Test func removedUpcomingItemsStayRemovedAfterRefresh() throws {
+    var state = try #require(
+      ContextPlayback(entries: entries, startingAt: "e1", position: 0, now: now))
     let removed = state.removeQueueItem("e2")
     #expect(removed)
-    _ = state.updateContinuation(for: .show("s"), entries: entries)
-    #expect(state.current?.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
+    _ = state.updateContinuation(entries)
+    #expect(state.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
   }
 
-  @Test func markingPlayedResetsProgress() {
-    var state = PlaybackState()
-    _ = state.start(.episode("e1"), entries: [entries[0]], startingAt: "e1")
-    _ = state.checkpoint(300)
-    state.setPlayed(true, for: entries[0].episode)
-    #expect(state.history["e1"]?.isPlayed == true)
-    #expect(state.history["e1"]?.savedProgress?.position == 0)
+  @Test func aRemovedCurrentItemContinuesFromWhatFollowedIt() throws {
+    var state = try #require(
+      ContextPlayback(entries: entries, startingAt: "e2", position: 0, now: now))
+    _ = state.updateContinuation(entries.filter { $0.id != "e2" })
+    #expect(state.current?.episodeID == "e2")
+    #expect(state.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
+  }
+
+  @Test func movesOnlyPlayNextItems() throws {
+    var state = try #require(
+      ContextPlayback(entries: entries, startingAt: "e1", position: 0, now: now))
+    for id in ["a", "b", "c"] {
+      state.enqueue(PlaybackReference(id: id, episodeID: id), first: false)
+    }
+    let moved = state.moveQueueItems(fromOffsets: [2], toOffset: 0)
+    #expect(moved)
+    #expect(state.inserted.map(\.id) == ["c", "a", "b"])
+    let outOfRange = state.moveQueueItems(fromOffsets: [5], toOffset: 0)
+    #expect(!outOfRange)
+  }
+
+  @Test func contextKeysRoundTrip() {
+    let ids: [PlaybackContextID] = [.episode("a:b"), .show("s"), .playlist(UUID())]
+    for id in ids { #expect(PlaybackContextID(key: id.key) == id) }
+    #expect(PlaybackContextID(key: "unknown:1") == nil)
   }
 }

@@ -138,7 +138,7 @@ struct NowPlayingScreen: View {
   }
 
   @ViewBuilder
-  private func playerLayout(_ episode: PodcastEpisode, available: CGSize) -> some View {
+  private func playerLayout(_ episode: Episode, available: CGSize) -> some View {
     if available.width > available.height {
       let width = min(820, max(0, available.width - 40))
       HStack(spacing: 20) {
@@ -172,7 +172,7 @@ struct NowPlayingScreen: View {
     }
   }
 
-  private func artworkStage(_ episode: PodcastEpisode, widthFraction: CGFloat) -> some View {
+  private func artworkStage(_ episode: Episode, widthFraction: CGFloat) -> some View {
     GeometryReader { geometry in
       let size = min(340, geometry.size.width * widthFraction, geometry.size.height)
       ZStack {
@@ -184,7 +184,7 @@ struct NowPlayingScreen: View {
     }
   }
 
-  private func cover(_ episode: PodcastEpisode, size: CGFloat) -> some View {
+  private func cover(_ episode: Episode, size: CGFloat) -> some View {
     let corner = min(20, size * 0.12)
     return PodcastArtwork(
       url: episode.artworkURL, title: episode.showTitle, size: size, corner: corner
@@ -213,7 +213,7 @@ struct NowPlayingScreen: View {
     .fixedSize(horizontal: false, vertical: true)
   }
 
-  private func episodeHeading(_ episode: PodcastEpisode, compact: Bool) -> some View {
+  private func episodeHeading(_ episode: Episode, compact: Bool) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       if !compact, let published = episode.publishedAt {
         Text(published, format: .dateTime.month(.abbreviated).day().year())
@@ -256,7 +256,7 @@ struct NowPlayingScreen: View {
   }
 
   @ViewBuilder
-  private func nowPlayingMenu(_ episode: PodcastEpisode) -> some View {
+  private func nowPlayingMenu(_ episode: Episode) -> some View {
     SaveEpisodeAction(episode: episode)
     Button("Add to Playlist", systemImage: "text.badge.plus") { panel = .playlists }
     if episode.isVideo {

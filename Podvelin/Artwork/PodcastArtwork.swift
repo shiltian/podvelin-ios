@@ -1,16 +1,5 @@
 import SwiftUI
 
-struct ShowArtwork: View {
-  @Environment(PodvelinModel.self) private var model
-  let show: PodcastShow
-  let size: CGFloat
-  let corner: CGFloat
-
-  var body: some View {
-    PodcastArtwork(url: model.artworkURL(for: show), title: show.title, size: size, corner: corner)
-  }
-}
-
 struct PodcastArtwork: View {
   private struct LoadedArtwork {
     let request: ArtworkStore.Request

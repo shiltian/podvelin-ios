@@ -210,10 +210,10 @@ private struct SleepTimerMenu: View {
   var compact = false
 
   var body: some View {
-    let timer = model.playback.sleepTimer
+    let timer = model.playback.sleepTimer.mode
     let status: Text =
       switch timer {
-      case .scheduled: Text("Countdown active")
+      case .countdown: Text("Countdown active")
       case .endOfEpisode: Text("When this episode ends")
       case nil: Text("Off")
       }
@@ -229,12 +229,12 @@ private struct SleepTimerMenu: View {
       }
       if timer != nil {
         Button("Turn Off Timer", systemImage: "xmark") {
-          model.playback.clearSleepTimer()
+          model.playback.sleepTimer.cancel()
         }
       }
     } label: {
       switch timer {
-      case .scheduled(let expires):
+      case .countdown(let expires):
         TimelineView(.periodic(from: .now, by: 1)) { _ in
           let remaining = ContinuousClock.now.duration(to: expires).components
           let seconds = max(0, remaining.seconds + (remaining.attoseconds > 0 ? 1 : 0))

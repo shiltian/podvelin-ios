@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import UIKit
 
@@ -11,6 +12,7 @@ struct PodvelinTabs: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Query(filter: #Predicate<Show> { $0.followedAt != nil }) private var followedShows: [Show]
   @State private var selection = PodvelinTab.home
   @State private var showsPlayer = false
   @Namespace private var playerTransition
@@ -60,46 +62,21 @@ struct PodvelinTabs: View {
       }
     }
     .podvelinIssueAlert(enabled: model.sheet == nil && !showsPlayer)
-    .task { await model.downloads.reconcile() }
-    .task(id: scenePhase == .active ? model.library.followedShows.map(\.id) : nil) {
-      if scenePhase == .active { await model.loadNewEpisodes() }
+    .task(id: scenePhase == .active ? followedShows.map(\.id) : nil) {
+      guard scenePhase == .active else { return }
+      await model.downloads.reconcile()
+      await model.refreshFollowedShows()
     }
     .onChange(of: model.playback.currentEpisode?.id) { _, _ in
-      model.showAutomation.scheduleMaintenance()
-    }
-    .onChange(of: model.playback.playedEpisodeIDs) { _, _ in
-      model.showAutomation.scheduleMaintenance()
+      model.automation.scheduleMaintenance()
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .background {
-        checkpointInBackground()
-        Task {
-          await model.restorePlayback()
-          await model.downloads.restore()
-          await PodvelinDelegate.scheduleRefresh(ifNeeded: model.needsBackgroundRefresh)
-        }
+      guard phase == .background else { return }
+      model.playback.checkpoint()
+      Task {
+        await PodvelinDelegate.scheduleRefresh(
+          ifNeeded: model.automation.needsBackgroundRefresh)
       }
-      if phase == .active {
-        Task { await model.downloads.reconcile() }
-      }
-    }
-  }
-
-  private func checkpointInBackground() {
-    let application = UIApplication.shared
-    let playback = model.playback
-    var task = UIBackgroundTaskIdentifier.invalid
-    let finish: @MainActor () -> Void = {
-      guard task != .invalid else { return }
-      let previous = task
-      task = .invalid
-      application.endBackgroundTask(previous)
-    }
-    task = application.beginBackgroundTask(withName: "Save playback", expirationHandler: finish)
-    playback.checkpoint()
-    Task {
-      await playback.flushSaves()
-      finish()
     }
   }
 }
@@ -114,10 +91,10 @@ extension View {
       switch route {
       case .newEpisodes: HomeEpisodeCollection(scope: .newEpisodes)
       case .continuePlaying: HomeEpisodeCollection(scope: .continuePlaying)
-      case .show(let show): ShowScreen(show: show)
-      case .showEpisodes(let show): ShowScreen(show: show, scope: .allEpisodes)
+      case .show(let show): ShowScreen(source: show)
+      case .showEpisodes(let show): ShowEpisodesScreen(show: show)
       case .episode(let episode): EpisodeScreen(episode: episode)
-      case .playlist(let id): PlaylistScreen(id: id)
+      case .playlist(let playlist): PlaylistScreen(playlist: playlist)
       case .playlists: PlaylistsScreen()
       case .shows: FollowedShowsScreen()
       case .saved: SavedEpisodesScreen()
@@ -147,43 +124,25 @@ private struct PodvelinIssueAlert: ViewModifier {
   }
 }
 
+/// The transcript for the edition that plays: the downloaded file when there is one.
 struct EpisodeTranscript: View {
   @Environment(PodvelinModel.self) private var model
-  @State private var cachedEpisode: PodcastEpisode?
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
-    let current = model.playback.currentEpisode
-    let latest = cachedEpisode ?? model.playback.latestEpisode(for: episode)
-    let edition =
-      (current?.id == episode.id ? current : nil) ?? model.downloads.offlineEpisode(id: episode.id)
-      ?? latest
-    let media = TranscriptMediaEdition(edition)
-    let publisher = media.matches(TranscriptMediaEdition(latest)) ? latest : edition
-    return TranscriptSheet(
-      episode: edition, publisherEpisode: publisher,
-      position: {
-        guard let active = model.playback.currentEpisode, active.id == edition.id,
-          media.matches(TranscriptMediaEdition(active))
-        else { return nil }
-        return model.playback.position
-      },
-      onSeek: { time in
-        let active = model.playback.currentEpisode
-        let target =
-          (active?.id == edition.id ? active : nil)
-          ?? model.downloads.offlineEpisode(id: edition.id)
-          ?? latest
-        guard media.matches(TranscriptMediaEdition(target)) else { return }
-        model.seek(target, to: time)
-      },
-      localAudioURL: model.downloads.localURL(for: edition)
+    let edition = episode.mediaEdition
+    let publisher = episode.metadata
+    let played = PodcastEpisode(
+      id: publisher.id, showID: publisher.showID, showTitle: publisher.showTitle,
+      title: publisher.title, summary: publisher.summary, audioURL: edition.audioURL,
+      artworkURL: publisher.artworkURL, publishedAt: publisher.publishedAt,
+      duration: edition.duration, transcriptSources: publisher.transcriptSources)
+    TranscriptSheet(
+      episode: played, publisherEpisode: publisher,
+      position: { model.playback.isCurrent(episode.id) ? model.playback.position : nil },
+      onSeek: { model.playback.seek(episode, to: $0) },
+      localAudioURL: model.downloads.localURL(for: episode)
     )
-    .id(publisher.transcriptSources)
-    .id(media.identifier)
-    .task(id: episode.id) {
-      let known = await model.catalog.cachedEpisode(matching: episode)
-      if !Task.isCancelled { cachedEpisode = known }
-    }
+    .id(edition.identifier)
   }
 }

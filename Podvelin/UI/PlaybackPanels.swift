@@ -6,7 +6,7 @@ struct QueueScreen: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    let queue = model.playback.queue
+    let queue = model.playback.queue.items
     let manual = queue.filter(\.isManual)
     let next = queue.filter { !$0.isManual }
 

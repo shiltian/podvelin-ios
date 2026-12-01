@@ -1,6 +1,50 @@
 import SwiftUI
 
+/// Opens a show from search, a feed address, or the library.
 struct ShowScreen: View {
+  @Environment(PodvelinModel.self) private var model
+  let source: PodcastShow
+  @State private var show: Show?
+  @State private var failure: String?
+
+  var body: some View {
+    Group {
+      if let show {
+        ShowPage(show: show, scope: .overview)
+      } else if let failure {
+        ContentUnavailableView {
+          Label("Show Unavailable", systemImage: "exclamationmark.circle")
+        } description: {
+          Text(failure)
+        } actions: {
+          Button("Try Again") { self.failure = nil }
+        }
+      } else {
+        ProgressView()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .background(PodvelinStyle.background.ignoresSafeArea())
+    .task(id: failure == nil ? source.id : nil) {
+      guard failure == nil, show == nil else { return }
+      do {
+        show = try await model.open(source)
+      } catch  where !Task.isCancelled {
+        failure = error.localizedDescription
+      } catch {}
+    }
+  }
+}
+
+struct ShowEpisodesScreen: View {
+  let show: Show
+
+  var body: some View {
+    ShowPage(show: show, scope: .allEpisodes)
+  }
+}
+
+private struct ShowPage: View {
   enum Scope {
     case overview, allEpisodes
   }
@@ -36,11 +80,9 @@ struct ShowScreen: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.openURL) private var openURL
   @ScaledMetric(relativeTo: .body) private var followGlyphWidth = 16.0
-  let show: PodcastShow
-  var scope: Scope = .overview
+  let show: Show
+  let scope: Scope
 
-  @State private var feed: PodcastFeed?
-  @State private var orderedEpisodes: [PodcastEpisode] = []
   @State private var failure: String?
   @State private var loading = false
   @State private var filter = ShowEpisodeFilter.all
@@ -58,35 +100,37 @@ struct ShowScreen: View {
     }
   }
 
+  private var hasEpisodes: Bool { show.episodes.contains(where: \.isListedInFeed) }
+
   private var content: some View {
-    let display = feed?.show ?? show
+    let orders = model.library.orders(for: show)
     return List {
       if scope == .overview {
-        header(display)
+        header
           .listRowSeparator(.hidden)
           .listRowBackground(Color.clear)
       }
 
-      if let failure {
+      if let failure, !hasEpisodes {
         InlineIssue(title: "Feed Unavailable", detail: failure) {
-          Task { await load(refresh: true) }
+          Task { await load(force: true) }
         }
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
-      } else if loading && feed == nil {
+      } else if loading && !hasEpisodes {
         ProgressView("Loading Episodes")
           .listRowSeparator(.hidden)
           .listRowBackground(Color.clear)
       }
 
-      if let feed {
+      if hasEpisodes || show.fetchedAt != nil {
         ShowEpisodeSection(
-          feed: feed, orderedEpisodes: orderedEpisodes, filter: filter, query: query,
-          preview: scope == .overview)
+          show: show, orderedEpisodes: show.episodes(in: orders.display), filter: filter,
+          query: query, preview: scope == .overview)
       }
 
       if scope == .overview {
-        ShowInformation(show: display, episodeCount: feed?.episodes.count)
+        ShowInformation(show: show, episodeCount: hasEpisodes ? show.listedEpisodes.count : nil)
           .listRowSeparator(.hidden)
           .listRowBackground(Color.clear)
       }
@@ -100,8 +144,8 @@ struct ShowScreen: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         filterMenu
-        sortMenu(for: display)
-        moreMenu(for: display)
+        sortMenu
+        moreMenu
       }
     }
     .confirmationDialog(
@@ -113,24 +157,20 @@ struct ShowScreen: View {
       Button(action.title, role: action == .removeDownloads ? .destructive : nil) {
         switch action {
         case .markPlayed, .markUnplayed:
-          if let feed { model.playback.setPlayed(action == .markPlayed, for: feed.episodes) }
+          model.playback.setPlayed(action == .markPlayed, for: show.listedEpisodes)
         case .removeDownloads:
-          model.removeDownloads(for: display)
+          model.removeDownloads(for: show)
         }
       }
       Button("Cancel", role: .cancel) {}
     } message: { action in
       Text(action.confirmationMessage)
     }
-    .onChange(of: model.library.orders(for: display).display) { _, order in
-      orderedEpisodes = feed?.episodes(in: order) ?? []
-    }
     .task(id: show.id) { await load() }
-    .refreshable { await load(refresh: true) }
+    .refreshable { await load(force: true) }
   }
 
-  private func header(_ display: PodcastShow) -> some View {
-    let following = model.library.isFollowing(display)
+  private var header: some View {
     let identityLayout =
       dynamicTypeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
@@ -138,12 +178,12 @@ struct ShowScreen: View {
 
     return VStack(alignment: .leading, spacing: 16) {
       identityLayout {
-        ShowArtwork(show: display, size: 106, corner: 16)
+        PodcastArtwork(url: show.artworkURL, title: show.title, size: 106, corner: 16)
         VStack(alignment: .leading, spacing: 6) {
-          Text(display.title).font(.title.weight(.bold))
+          Text(show.title).font(.title.weight(.bold))
             .accessibilityAddTraits(.isHeader)
-          if !display.author.isEmpty {
-            Text(display.author).font(.subheadline).foregroundStyle(.secondary)
+          if !show.author.isEmpty {
+            Text(show.author).font(.subheadline).foregroundStyle(.secondary)
           }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -154,28 +194,28 @@ struct ShowScreen: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
         : AnyLayout(HStackLayout(spacing: 10))
       actionLayout {
-        ShowPlaybackButton(show: display, feed: feed)
+        ShowPlaybackButton(show: show)
         Button {
-          model.editLibrary { try await model.library.toggleFollow(display) }
+          model.perform { try model.library.toggleFollow(show) }
         } label: {
           HStack(spacing: 7) {
-            Image(systemName: following ? "checkmark" : "plus")
+            Image(systemName: show.isFollowed ? "checkmark" : "plus")
               .symbolRenderingMode(.monochrome)
               .fontWeight(.semibold)
               .frame(width: followGlyphWidth)
               .accessibilityHidden(true)
-            Text(following ? "Following" : "Follow")
+            Text(show.isFollowed ? "Following" : "Follow")
           }
           .foregroundStyle(PodvelinStyle.accent)
         }
         .buttonStyle(.bordered)
-        .disabled(feed == nil && !following)
-        .accessibilityHint(following ? "Unfollows this show" : "Follows this show")
+        .disabled(!hasEpisodes && !show.isFollowed)
+        .accessibilityHint(show.isFollowed ? "Unfollows this show" : "Follows this show")
       }
       .controlSize(.large)
-      if !display.summary.isEmpty {
+      if !show.summary.isEmpty {
         DisclosureGroup("About This Show") {
-          Text(display.summary)
+          Text(show.summary)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
@@ -196,7 +236,7 @@ struct ShowScreen: View {
       Label("Filter Episodes", systemImage: filterSymbol)
     }
     .accessibilityValue(Text(filter.title))
-    .disabled(feed?.episodes.isEmpty != false)
+    .disabled(!hasEpisodes)
   }
 
   private var filterSymbol: String {
@@ -217,44 +257,43 @@ struct ShowScreen: View {
     }
   }
 
-  private func orderMenus(for display: PodcastShow) -> OrderMenus {
+  private var orderMenus: OrderMenus {
     OrderMenus(
-      orders: model.library.orders(for: display), allowsManual: false, inlineDisplayOrder: true
+      orders: model.library.orders(for: show), allowsManual: false, inlineDisplayOrder: true
     ) { field, order in
-      model.editShowOrders(for: display, feed: feed) {
-        try await model.library.setOrder(order, field: field, for: display)
+      model.editShowOrders(for: show) {
+        try model.library.setOrder(order, field: field, for: show)
       }
     }
   }
 
-  private func sortMenu(for display: PodcastShow) -> some View {
-    let controls = orderMenus(for: display)
+  private var sortMenu: some View {
+    let controls = orderMenus
     return Menu {
       controls
     } label: {
       Label("Sort Episodes", systemImage: "arrow.up.arrow.down")
     }
     .accessibilityValue(controls.orders.display.title)
-    .disabled(feed?.episodes.isEmpty != false)
+    .disabled(!hasEpisodes)
   }
 
-  private func moreMenu(for display: PodcastShow) -> some View {
-    let following = model.library.isFollowing(display)
-    let applePodcastsURL = display.applePodcastsURL ?? show.applePodcastsURL
-    let hasEpisodes = feed?.episodes.isEmpty == false
-    let canMarkEpisodes = model.playbackRestored && hasEpisodes
-    let sort = orderMenus(for: display)
+  private var moreMenu: some View {
+    let sort = orderMenus
+    let applePodcastsURL = show.applePodcastsURL
+    let playbackOrder = model.library.orders(for: show).playback
     return Menu {
       ControlGroup {
         Button(
-          following ? "Unfollow" : "Follow", systemImage: following ? "minus.circle" : "plus.circle"
+          show.isFollowed ? "Unfollow" : "Follow",
+          systemImage: show.isFollowed ? "minus.circle" : "plus.circle"
         ) {
-          model.editLibrary { try await model.library.toggleFollow(display) }
+          model.perform { try model.library.toggleFollow(show) }
         }
-        .disabled(feed == nil && !following)
+        .disabled(!hasEpisodes && !show.isFollowed)
 
-        if let url = applePodcastsURL ?? display.websiteURL {
-          ShareLink(item: url, subject: Text(display.title)) {
+        if let url = applePodcastsURL ?? show.websiteURL {
+          ShareLink(item: url, subject: Text(show.title)) {
             Label("Share", systemImage: "square.and.arrow.up")
           }
         }
@@ -271,23 +310,21 @@ struct ShowScreen: View {
       Divider()
 
       Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-        if let feed {
-          model.playback.playNext(from: feed, in: model.library.orders(for: display).playback)
-        }
+        model.playback.playNext(from: show, in: playbackOrder)
       }
-      .disabled(!model.playbackRestored || feed.map(model.playback.canPlayNext) != true)
+      .disabled(model.playback.nextCandidate(in: show, order: playbackOrder) == nil)
 
       Divider()
 
-      Button("Settings", systemImage: "gearshape") { model.sheet = .showSettings(display) }
+      Button("Settings", systemImage: "gearshape") { model.sheet = .showSettings(show) }
       Button(BulkAction.markPlayed.title, systemImage: "checkmark.circle") {
         bulkAction = .markPlayed
       }
-      .disabled(!canMarkEpisodes)
+      .disabled(!hasEpisodes)
       Button(BulkAction.markUnplayed.title, systemImage: "minus.circle") {
         bulkAction = .markUnplayed
       }
-      .disabled(!canMarkEpisodes)
+      .disabled(!hasEpisodes)
 
       if let applePodcastsURL {
         Button {
@@ -298,7 +335,7 @@ struct ShowScreen: View {
         }
       }
 
-      if model.downloads.hasDownloads(for: display.id) {
+      if show.episodes.contains(where: { $0.download != nil }) {
         Divider()
         Button(BulkAction.removeDownloads.title, systemImage: "trash", role: .destructive) {
           bulkAction = .removeDownloads
@@ -311,38 +348,21 @@ struct ShowScreen: View {
     .menuOrder(.fixed)
   }
 
-  private func load(refresh: Bool = false) async {
+  private func load(force: Bool = false) async {
     guard !loading else { return }
     loading = true
     failure = nil
     defer { loading = false }
     do {
-      if feed == nil, let cached = await model.cachedFeed(for: show) {
-        try Task.checkCancellation()
-        model.rememberArtwork(from: cached.show, openedFrom: show)
-        displayFeed(cached)
-      }
-      let found = try await model.feed(for: show, refresh: refresh)
-      try Task.checkCancellation()
-      model.rememberArtwork(from: found.show, openedFrom: show)
-      displayFeed(found)
-      model.playback.updateContinuation(
-        for: .show(found.show.id), entries: model.playbackEntries(for: found))
-      await model.receiveShowFeed(found)
+      try await model.refresh(show, force: force)
     } catch  where !Task.isCancelled {
       failure = error.localizedDescription
     } catch {}
   }
-
-  private func displayFeed(_ value: PodcastFeed) {
-    guard feed != value else { return }
-    orderedEpisodes = value.episodes(in: model.library.orders(for: value.show).display)
-    feed = value
-  }
 }
 
 private struct ShowInformation: View {
-  let show: PodcastShow
+  let show: Show
   let episodeCount: Int?
 
   var body: some View {
@@ -375,16 +395,15 @@ private struct ShowInformation: View {
 
 private struct ShowPlaybackButton: View {
   @Environment(PodvelinModel.self) private var model
-  let show: PodcastShow
-  let feed: PodcastFeed?
+  let show: Show
 
   var body: some View {
-    let current = model.isShowPlaying(show, feed: feed)
-    let point = current ? nil : model.playback.resumePoint(for: .show(show.id))
+    let current = model.isShowPlaying(show)
+    let point = current ? nil : model.playback.queue.resumePoint(for: .show(show.id))
     let state = current ? model.playback.controlState : .play
-    if current || point != nil || feed?.episodes.isEmpty == false {
+    if current || point != nil || show.episodes.contains(where: \.isListedInFeed) {
       Button {
-        Task { await model.playOrPause(show, feed: feed) }
+        model.playOrPause(show)
       } label: {
         PlaybackActionLabel(
           state: state,
@@ -394,7 +413,6 @@ private struct ShowPlaybackButton: View {
         .foregroundStyle(PodvelinStyle.onAccent)
       }
       .buttonStyle(.borderedProminent)
-      .disabled(!model.playbackRestored)
       .accessibilityIdentifier("show-playback")
     }
   }

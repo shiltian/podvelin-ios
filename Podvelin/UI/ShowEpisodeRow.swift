@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ShowEpisodeRow: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  let episode: PodcastEpisode
+  let episode: Episode
   let artwork: Bool
   var subtitle: String? = nil
   var continuation: PlaybackContinuation? = nil
@@ -68,7 +68,7 @@ struct EpisodeRowControls: View {
   }
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  let episode: PodcastEpisode
+  let episode: Episode
   var continuation: PlaybackContinuation? = nil
   var playbackContext: PlaybackContextID? = nil
   var style: Style = .standard
@@ -123,7 +123,7 @@ struct EpisodeRowControls: View {
 private struct EpisodePlaybackControl: View {
   @Environment(PodvelinModel.self) private var model
   @ScaledMetric(relativeTo: .subheadline) private var glyphSize = 18.0
-  let episode: PodcastEpisode
+  let episode: Episode
   let continuation: PlaybackContinuation?
   let playbackContext: PlaybackContextID?
   let style: EpisodeRowControls.Style
@@ -136,12 +136,12 @@ private struct EpisodePlaybackControl: View {
       ?? playbackContext.map { PlaybackOccurrence(context: $0, entryID: episode.id) }
     let current = playback.isCurrent(episode.id, as: occurrence)
     let state = current ? playback.controlState : .play
-    let saved = current ? nil : playback.savedProgress(for: episode, in: playbackContext)
-    let position = current ? playback.position : continuation?.position ?? saved?.position ?? 0
-    let length =
-      current && playback.duration > 0 ? playback.duration : saved?.duration ?? episode.duration
-    let duration = length.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-    let played = !current && position == 0 && playback.isPlayed(episode)
+    let position =
+      current
+      ? playback.position
+      : continuation?.position ?? playback.savedPosition(for: episode, in: playbackContext)
+    let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
+    let played = !current && position == 0 && episode.isPlayed
     let time =
       duration.map { compactTime(max(0, $0 - position)) }
       ?? (position > 0 ? PodvelinStyle.time(position) : nil)
@@ -178,10 +178,9 @@ private struct EpisodePlaybackControl: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .disabled(!model.playbackRestored)
     .accessibilityLabel(
       state == .play && position > 0
-        ? Text("Resume \(episode.title)") : state.actionTitle(for: episode)
+        ? Text("Resume \(episode.title)") : state.actionTitle(for: episode.title)
     )
     .accessibilityValue(
       accessibilityStatus(
@@ -203,13 +202,12 @@ private struct EpisodePlaybackControl: View {
 }
 
 private struct EpisodeDownloadBadge: View {
-  @Environment(PodvelinModel.self) private var model
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
-    if let download = model.downloads.download(for: episode) {
+    if let download = episode.download {
       switch download.status {
-      case .available where model.downloads.isDownloaded(episode.id):
+      case .available:
         Image(systemName: "arrow.down.circle.fill")
           .accessibilityLabel("Downloaded")
       case .transferring:

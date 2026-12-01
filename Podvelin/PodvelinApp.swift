@@ -11,8 +11,8 @@ struct PodvelinApp: App {
   var body: some Scene {
     WindowGroup {
       PodvelinTabs()
-        .task { await delegate.model.restorePlayback() }
         .environment(delegate.model)
+        .modelContainer(delegate.model.container)
         .tint(PodvelinStyle.accent)
     }
   }
@@ -60,8 +60,8 @@ final class PodvelinDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
   private func refreshShows(task: BGAppRefreshTask) {
     let work = Task {
-      await model.loadNewEpisodes(automationOnly: true)
-      await Self.scheduleRefresh(ifNeeded: model.needsBackgroundRefresh)
+      await model.refreshFollowedShows(automationOnly: true)
+      await Self.scheduleRefresh(ifNeeded: model.automation.needsBackgroundRefresh)
       task.setTaskCompleted(success: !Task.isCancelled)
     }
     task.expirationHandler = { work.cancel() }

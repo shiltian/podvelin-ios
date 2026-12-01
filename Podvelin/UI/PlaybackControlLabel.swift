@@ -48,12 +48,12 @@ extension PlaybackController.ControlState {
     }
   }
 
-  func actionTitle(for episode: PodcastEpisode) -> Text {
+  func actionTitle(for title: String) -> Text {
     switch self {
-    case .play: Text("Play \(episode.title)")
-    case .pause: Text("Pause \(episode.title)")
-    case .waiting: Text("Cancel playback of \(episode.title)")
-    case .retry: Text("Retry \(episode.title)")
+    case .play: Text("Play \(title)")
+    case .pause: Text("Pause \(title)")
+    case .waiting: Text("Cancel playback of \(title)")
+    case .retry: Text("Retry \(title)")
     }
   }
 }

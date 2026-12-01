@@ -1,0 +1,519 @@
+import AVFoundation
+import Foundation
+import OSLog
+import Observation
+import SwiftData
+import UniformTypeIdentifiers
+
+/// Transfers episode media for offline listening with background sessions. Each transfer's
+/// state lives on its `Download` record, so status, file, and episode stay together.
+@MainActor
+@Observable
+final class DownloadManager {
+  private static let mediaSessionID = AppIdentifier.scoped("media-downloads")
+  private static let streamSessionID = AppIdentifier.scoped("hls-downloads")
+  private static let automaticLimit = 4
+  /// A failed automatic download isn't retried on every refresh.
+  private static let automaticRetryDelay: TimeInterval = 6 * 3_600
+  private static let supportedExtensions: Set<String> = [
+    "mp3", "m4a", "mp4", "m4v", "aac", "wav", "aiff", "caf", "flac", "mov", "mp2",
+  ]
+  private static let log = Logger(category: "Downloads")
+
+  @ObservationIgnored private let context: ModelContext
+  @ObservationIgnored private let mediaDirectory: URL
+  @ObservationIgnored var onAutomaticSlotReleased: (() -> Void)?
+  @ObservationIgnored private var tasks: [UUID: URLSessionTask] = [:]
+  @ObservationIgnored private var validations: [UUID: (task: Task<Void, Never>, session: String?)] =
+    [:]
+  @ObservationIgnored private var completions: [String: () -> Void] = [:]
+  @ObservationIgnored private var finishedSessions: Set<String> = []
+  @ObservationIgnored private var reconciling = false
+  @ObservationIgnored private lazy var delegate = TransferDelegate(manager: self)
+  @ObservationIgnored private lazy var mediaSession = URLSession(
+    configuration: Self.configuration(Self.mediaSessionID), delegate: delegate,
+    delegateQueue: .main)
+  @ObservationIgnored private lazy var streamSession = AVAssetDownloadURLSession(
+    configuration: Self.configuration(Self.streamSessionID), assetDownloadDelegate: delegate,
+    delegateQueue: .main)
+
+  init(context: ModelContext, directory: URL) {
+    self.context = context
+    mediaDirectory = directory.appending(path: "Media", directoryHint: .isDirectory)
+  }
+
+  // MARK: State
+
+  var hasAutomaticDownloads: Bool {
+    let descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.isAutomatic })
+    return ((try? context.fetchCount(descriptor)) ?? 0) > 0
+  }
+
+  var hasAutomaticCapacity: Bool {
+    let transferring = Download.Status.transferring
+    let descriptor = FetchDescriptor<Download>(
+      predicate: #Predicate { $0.isAutomatic && $0.status == transferring })
+    return ((try? context.fetchCount(descriptor)) ?? 0) < Self.automaticLimit
+  }
+
+  func canStartAutomatically(_ episode: Episode, at date: Date) -> Bool {
+    guard !episode.skipsAutomaticDownload else { return false }
+    guard let download = episode.download else { return true }
+    guard download.isAutomatic, download.status == .failed else { return false }
+    return date.timeIntervalSince(download.requestedAt) >= Self.automaticRetryDelay
+  }
+
+  /// The local file to play, when the episode is downloaded.
+  func localURL(for episode: Episode) -> URL? {
+    guard let download = episode.download, download.status == .available,
+      let file = download.file
+    else { return nil }
+    return url(for: file)
+  }
+
+  func progress(for download: Download) -> Double? {
+    guard let task = tasks[download.id], task.progress.totalUnitCount > 0 else { return nil }
+    return min(max(task.progress.fractionCompleted, 0), 1)
+  }
+
+  // MARK: Starting and removing
+
+  func start(_ episode: Episode, automatic: Bool = false, pinned: URL?) throws {
+    guard episode.audioURL.scheme?.lowercased() == "https", episode.audioURL.host != nil else {
+      throw DownloadError.insecureSource
+    }
+    if let existing = episode.download {
+      if existing.status == .transferring || existing.status == .available {
+        // Downloading it yourself keeps an automatic download from being removed.
+        if !automatic, existing.isAutomatic {
+          existing.isAutomatic = false
+          try save()
+          if existing.status == .transferring { onAutomaticSlotReleased?() }
+        }
+        return
+      }
+      try remove(existing, pinned: pinned, skippingAutomatic: false)
+    }
+    if !automatic { episode.skipsAutomaticDownload = false }
+    let download = Download(episode: episode, isAutomatic: automatic)
+    context.insert(download)
+    let task = makeTask(for: episode)
+    task.taskDescription = download.id.uuidString
+    do {
+      try save()
+    } catch {
+      task.cancel()
+      throw error
+    }
+    tasks[download.id] = task
+    task.resume()
+  }
+
+  func startAutomatically(_ episode: Episode) throws {
+    guard hasAutomaticCapacity, canStartAutomatically(episode, at: .now) else { return }
+    try start(episode, automatic: true, pinned: nil)
+  }
+
+  /// Removes a download or cancels its transfer. Automation then leaves the episode alone.
+  func remove(_ download: Download, pinned: URL?) throws {
+    try remove(download, pinned: pinned, skippingAutomatic: true)
+  }
+
+  /// Removes a show's downloads except the one playing.
+  func removeDownloads(for show: Show, pinned: URL?) throws {
+    for download in show.episodes.compactMap(\.download) where !isPinned(download, at: pinned) {
+      discard(download, skippingAutomatic: true)
+    }
+    try save()
+  }
+
+  /// Removes automatic downloads that no longer meet their show's rules.
+  func pruneAutomatic(pinned: URL?, where shouldRemove: (Download) -> Bool) throws {
+    let descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.isAutomatic })
+    let removed = try context.fetch(descriptor).filter {
+      !isPinned($0, at: pinned) && shouldRemove($0)
+    }
+    guard !removed.isEmpty else { return }
+    for download in removed { discard(download, skippingAutomatic: true) }
+    try save()
+  }
+
+  /// Marks a download unreadable after playback couldn't open it.
+  func invalidate(_ episode: Episode, at failedURL: URL) {
+    guard let download = episode.download, download.status == .available,
+      let file = download.file,
+      url(for: file)?.standardizedFileURL == failedURL.standardizedFileURL
+    else { return }
+    fail(download, String(localized: "This download is unreadable. Download it again."))
+  }
+
+  private func remove(_ download: Download, pinned: URL?, skippingAutomatic: Bool) throws {
+    guard !isPinned(download, at: pinned) else { throw DownloadError.inUse }
+    discard(download, skippingAutomatic: skippingAutomatic)
+    try save()
+  }
+
+  private func discard(_ download: Download, skippingAutomatic: Bool) {
+    if skippingAutomatic { download.episode?.skipsAutomaticDownload = true }
+    if let task = tasks.removeValue(forKey: download.id) { task.cancel() }
+    cancelValidation(for: download.id)
+    if download.isAutomatic, download.status == .transferring { onAutomaticSlotReleased?() }
+    if let file = download.file, let url = url(for: file) { Self.removeFiles([url]) }
+    context.delete(download)
+  }
+
+  private func isPinned(_ download: Download, at pinned: URL?) -> Bool {
+    guard let pinned, let file = download.file, let url = url(for: file) else { return false }
+    return url.standardizedFileURL == pinned.standardizedFileURL
+  }
+
+  private func makeTask(for episode: Episode) -> URLSessionTask {
+    let mime = episode.audioMediaType?.lowercased() ?? ""
+    if episode.audioURL.pathExtension.lowercased() == "m3u8" || mime.contains("mpegurl") {
+      let configuration = AVAssetDownloadConfiguration(
+        asset: AVURLAsset(url: episode.audioURL), title: episode.title)
+      return streamSession.makeAssetDownloadTask(downloadConfiguration: configuration)
+    }
+    return mediaSession.downloadTask(with: episode.audioURL)
+  }
+
+  // MARK: Reconciling
+
+  /// Reconnects to the system's background sessions when they wake the app.
+  func reconnect(identifier: String, completion: @escaping () -> Void) {
+    guard identifier == Self.mediaSessionID || identifier == Self.streamSessionID else {
+      completion()
+      return
+    }
+    completions[identifier] = completion
+    // Creating the session reconnects it to the system's transfers.
+    if identifier == Self.mediaSessionID {
+      _ = mediaSession
+    } else {
+      _ = streamSession
+    }
+    finishBackgroundEvents(for: identifier)
+  }
+
+  /// Matches live transfers to their records, marks files that disappeared, and removes
+  /// files no record refers to.
+  func reconcile() async {
+    guard !reconciling else { return }
+    reconciling = true
+    defer { reconciling = false }
+
+    async let fileTasks = mediaSession.allTasks
+    async let streamTasks = streamSession.allTasks
+    for task in await fileTasks + streamTasks {
+      guard let id = transferID(task), let download = download(id: id),
+        download.status == .transferring
+      else {
+        task.cancel()
+        continue
+      }
+      tasks[id] = task
+      if task.state == .suspended { task.resume() }
+    }
+
+    let downloads = (try? context.fetch(FetchDescriptor<Download>())) ?? []
+    let available = downloads.filter { $0.status == .available }
+    let locations = available.map { ($0.id, $0.file.flatMap(url(for:))) }
+    let missing = await Self.missingFiles(locations)
+    for download in available where missing.contains(download.id) {
+      download.status = .failed
+      download.failureReason = String(localized: "The offline file is unavailable.")
+    }
+    let referenced = Set(downloads.compactMap { $0.file.flatMap(url(for:))?.lastPathComponent })
+    await Self.removeUnreferencedFiles(in: mediaDirectory, keeping: referenced)
+
+    // Give pending delegate callbacks a moment to deliver restored tasks before treating a
+    // missing task as interrupted, as happens after a force quit.
+    try? await Task.sleep(for: .seconds(1))
+    guard !Task.isCancelled else { return }
+    for download in downloads
+    where download.status == .transferring && tasks[download.id] == nil
+      && !download.isDeleted
+    {
+      if validate(download) == nil {
+        fail(download, String(localized: "The download was interrupted. Try again."))
+      }
+    }
+    try? save()
+  }
+
+  // MARK: Transfer events
+
+  fileprivate func stageMedia(_ task: URLSessionDownloadTask, temporaryURL: URL) {
+    guard let id = transferID(task), let download = download(id: id),
+      download.status == .transferring
+    else { return }
+    guard let response = task.response as? HTTPURLResponse,
+      (200..<300).contains(response.statusCode), response.statusCode != 206,
+      response.url?.scheme?.lowercased() == "https"
+    else {
+      fail(download, String(localized: "The publisher could not provide the audio file."))
+      return
+    }
+    let type = response.mimeType?.lowercased() ?? ""
+    guard !type.hasPrefix("text/"), !type.contains("mpegurl"), type != "application/json" else {
+      fail(download, String(localized: "The publisher did not return a downloadable media file."))
+      return
+    }
+    let candidates = [
+      response.suggestedFilename.map { URL(fileURLWithPath: $0).pathExtension },
+      response.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension },
+      download.sourceURL.pathExtension,
+    ]
+    let ext =
+      candidates.compactMap { $0?.lowercased() }.first(where: Self.supportedExtensions.contains)
+      ?? "media"
+    let filename = "\(id.uuidString).\(ext)"
+    let destination = mediaDirectory.appending(path: filename)
+    do {
+      // URLSession deletes the temporary file when this callback returns.
+      let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      guard size > 0 else { throw DownloadError.emptyFile }
+      try FileManager.default.createDirectory(
+        at: mediaDirectory, withIntermediateDirectories: true)
+      try FileManager.default.moveItem(at: temporaryURL, to: destination)
+      download.file = .media(filename)
+      try save()
+    } catch {
+      try? FileManager.default.removeItem(at: destination)
+      fail(
+        download, String(localized: "The audio file could not be saved. Check available storage."))
+    }
+  }
+
+  fileprivate func stageStream(_ task: AVAssetDownloadTask, location: URL) {
+    guard let id = transferID(task), let path = Self.homeRelativePath(location),
+      let download = download(id: id), download.status == .transferring
+    else { return }
+    download.file = .stream(path)
+    do {
+      try save()
+    } catch {
+      fail(download, String(localized: "The stream location could not be saved."))
+      task.cancel()
+    }
+  }
+
+  fileprivate func completed(_ task: URLSessionTask, sessionID: String?, error: Error?) {
+    guard let id = transferID(task) else { return }
+    tasks.removeValue(forKey: id)
+    guard let download = download(id: id), download.status == .transferring else { return }
+    if let error {
+      let message =
+        (error as? URLError)?.code == .cancelled
+        ? String(localized: "The download was interrupted. Try again.")
+        : String(
+          localized: "The download could not finish. Check your connection and available storage.")
+      fail(download, message)
+    } else if validate(download, sessionID: sessionID) == nil {
+      fail(
+        download,
+        String(localized: "The publisher media could not be saved for offline playback."))
+    }
+  }
+
+  fileprivate func finishedEvents(_ session: URLSession) {
+    guard let identifier = session.configuration.identifier else { return }
+    finishedSessions.insert(identifier)
+    finishBackgroundEvents(for: identifier)
+  }
+
+  private func finishBackgroundEvents(for sessionID: String) {
+    guard finishedSessions.contains(sessionID),
+      !validations.values.contains(where: { $0.session == sessionID })
+    else { return }
+    finishedSessions.remove(sessionID)
+    completions.removeValue(forKey: sessionID)?()
+  }
+
+  /// Checks that a finished file can be played before offering it offline.
+  @discardableResult
+  private func validate(_ download: Download, sessionID: String? = nil) -> Task<Void, Never>? {
+    guard let file = download.file, let url = url(for: file) else { return nil }
+    let id = download.id
+    if let running = validations[id] {
+      if running.session == nil, let sessionID { validations[id] = (running.task, sessionID) }
+      return running.task
+    }
+    let task = Task { [weak self] in
+      let ready = await Self.isPlayable(file, at: url)
+      guard !Task.isCancelled, let self else { return }
+      self.finishValidation(id: id, file: file, ready: ready)
+    }
+    validations[id] = (task, sessionID)
+    return task
+  }
+
+  private func finishValidation(id: UUID, file: DownloadFile, ready: Bool) {
+    guard let running = validations.removeValue(forKey: id) else { return }
+    defer { if let session = running.session { finishBackgroundEvents(for: session) } }
+    guard let download = download(id: id), download.file == file,
+      download.status == .transferring
+    else { return }
+    if ready {
+      download.status = .available
+      download.failureReason = nil
+      if download.isAutomatic { onAutomaticSlotReleased?() }
+      try? save()
+    } else {
+      fail(download, String(localized: "This download is unreadable. Download it again."))
+    }
+  }
+
+  private func cancelValidation(for id: UUID) {
+    guard let running = validations.removeValue(forKey: id) else { return }
+    running.task.cancel()
+    if let session = running.session { finishBackgroundEvents(for: session) }
+  }
+
+  private func fail(_ download: Download, _ reason: String) {
+    let releasesSlot = download.isAutomatic && download.status == .transferring
+    download.status = .failed
+    download.failureReason = reason
+    try? save()
+    if releasesSlot { onAutomaticSlotReleased?() }
+  }
+
+  // MARK: Storage
+
+  private func download(id: UUID) -> Download? {
+    var descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.id == id })
+    descriptor.fetchLimit = 1
+    return try? context.fetch(descriptor).first
+  }
+
+  private func save() throws {
+    do {
+      try context.save()
+    } catch {
+      Self.log.error("Could not save downloads: \(error.localizedDescription)")
+      throw DownloadError.couldNotSave
+    }
+  }
+
+  private func transferID(_ task: URLSessionTask) -> UUID? {
+    task.taskDescription.flatMap(UUID.init(uuidString:))
+  }
+
+  private func url(for file: DownloadFile) -> URL? {
+    switch file {
+    case .media(let filename):
+      guard !filename.contains("/"), !filename.hasPrefix(".") else { return nil }
+      return mediaDirectory.appending(path: filename)
+    case .stream(let path):
+      let url = URL(fileURLWithPath: NSHomeDirectory()).appending(path: path).standardizedFileURL
+      return Self.homeRelativePath(url) == path ? url : nil
+    }
+  }
+
+  private static func homeRelativePath(_ url: URL) -> String? {
+    let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.path + "/"
+    let path = url.standardizedFileURL.path
+    guard url.isFileURL, path.hasPrefix(home), url.pathExtension.lowercased() == "movpkg" else {
+      return nil
+    }
+    return String(path.dropFirst(home.count))
+  }
+
+  private static func configuration(_ identifier: String) -> URLSessionConfiguration {
+    let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
+    configuration.sessionSendsLaunchEvents = true
+    configuration.httpShouldSetCookies = false
+    configuration.httpCookieStorage = nil
+    configuration.urlCredentialStorage = nil
+    return configuration
+  }
+
+  @concurrent
+  private nonisolated static func isPlayable(_ file: DownloadFile, at url: URL) async -> Bool {
+    let asset = AVURLAsset(url: url)
+    switch file {
+    case .media: return (try? await asset.load(.isPlayable)) == true
+    case .stream: return asset.assetCache?.isPlayableOffline == true
+    }
+  }
+
+  @concurrent
+  private nonisolated static func missingFiles(_ locations: [(UUID, URL?)]) async -> Set<UUID> {
+    Set(
+      locations.compactMap { id, url in
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return id }
+        return nil
+      })
+  }
+
+  @concurrent
+  private nonisolated static func removeUnreferencedFiles(in directory: URL, keeping: Set<String>)
+    async
+  {
+    let files =
+      (try? FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: nil)) ?? []
+    for file in files where !keeping.contains(file.lastPathComponent) {
+      try? FileManager.default.removeItem(at: file)
+    }
+  }
+
+  private nonisolated static func removeFiles(_ urls: [URL]) {
+    Task.detached(priority: .utility) {
+      for url in urls { try? FileManager.default.removeItem(at: url) }
+    }
+  }
+}
+
+enum DownloadError: LocalizedError {
+  case couldNotSave
+  case insecureSource
+  case emptyFile
+  case inUse
+
+  var errorDescription: String? {
+    switch self {
+    case .couldNotSave: String(localized: "The download library could not be updated.")
+    case .insecureSource: String(localized: "This episode does not have a secure download URL.")
+    case .emptyFile: String(localized: "The publisher returned an empty file.")
+    case .inUse: String(localized: "Play another episode before removing this download.")
+    }
+  }
+}
+
+@MainActor
+private final class TransferDelegate: NSObject, URLSessionDownloadDelegate, AVAssetDownloadDelegate
+{
+  private weak var manager: DownloadManager?
+
+  init(manager: DownloadManager) {
+    self.manager = manager
+  }
+
+  // Both sessions deliver callbacks on the main queue. Handling them synchronously lets
+  // the manager move a finished file before URLSession removes it.
+  nonisolated func urlSession(
+    _ session: URLSession, downloadTask: URLSessionDownloadTask,
+    didFinishDownloadingTo location: URL
+  ) {
+    MainActor.assumeIsolated { manager?.stageMedia(downloadTask, temporaryURL: location) }
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL
+  ) {
+    MainActor.assumeIsolated { manager?.stageStream(assetDownloadTask, location: location) }
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
+  ) {
+    MainActor.assumeIsolated {
+      manager?.completed(task, sessionID: session.configuration.identifier, error: error)
+    }
+  }
+
+  nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+    MainActor.assumeIsolated { manager?.finishedEvents(session) }
+  }
+}

@@ -16,9 +16,7 @@ enum PodvelinStyle {
     })
   static let background = Color(uiColor: .systemGroupedBackground)
   static let surface = Color(uiColor: .secondarySystemGroupedBackground)
-  static let forest = Color(red: 0.055, green: 0.20, blue: 0.18)
   static let mint = Color(red: 0.78, green: 0.99, blue: 0.87)
-  static let peach = Color(red: 1, green: 0.77, blue: 0.57)
   static let inset: CGFloat = 20
 
   static func time(_ seconds: TimeInterval) -> String {
@@ -92,7 +90,7 @@ struct WaveMark: Shape {
 }
 
 struct EpisodeMetadata: View {
-  var episode: PodcastEpisode
+  var episode: Episode
   var showTitle = false
 
   var body: some View {

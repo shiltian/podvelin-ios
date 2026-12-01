@@ -46,16 +46,29 @@ enum AutomaticDownloadPolicy: String, CaseIterable, Codable, Identifiable, Senda
   }
 }
 
+/// The publisher fields automatic downloads depend on, shared by feed values and stored
+/// episodes.
+protocol ReleasedEpisode {
+  var id: String { get }
+  var audioURL: URL { get }
+  var publishedAt: Date? { get }
+}
+
+extension PodcastEpisode: ReleasedEpisode {}
+extension Episode: ReleasedEpisode {}
+
 struct AutomaticDownloadRule: Codable, Equatable, Sendable {
   let policy: AutomaticDownloadPolicy
   let enabledAt: Date
 
   static let off = Self(policy: .off, enabledAt: .distantPast)
 
-  func episodes(in feed: PodcastFeed, at date: Date) -> [PodcastEpisode] {
+  /// The released episodes this rule keeps downloaded, newest first.
+  func episodes<Element: ReleasedEpisode>(in episodes: [Element], at date: Date) -> [Element] {
     guard policy != .off else { return [] }
     let began = policy == .allNew ? enabledAt : policy.cutoff(at: date)
-    let eligible = feed.episodes(in: .newest).lazy.filter { episode in
+    let newest = EpisodeOrder.newest.arrange(episodes, date: \.publishedAt, identifier: \.id)
+    let eligible = newest.lazy.filter { episode in
       guard episode.audioURL.scheme?.lowercased() == "https", episode.audioURL.host != nil else {
         return false
       }
@@ -63,7 +76,7 @@ struct AutomaticDownloadRule: Codable, Equatable, Sendable {
       if let began { return episode.publishedAt.map { $0 >= began } == true }
       return true
     }
-    return Array(eligible.prefix(policy.episodeLimit ?? feed.episodes.count))
+    return Array(eligible.prefix(policy.episodeLimit ?? episodes.count))
   }
 }
 
@@ -72,51 +85,9 @@ struct DownloadDefaults: Codable, Equatable, Sendable {
   var removePlayed = true
 }
 
-struct ShowDownloadSettings: Codable, Equatable, Sendable {
-  var automatic: AutomaticDownloadRule?
-  var removePlayed: Bool?
-  var notifyAfter: Date?
-}
-
 struct ShowFeedPreferences: Equatable, Sendable {
   let downloads: AutomaticDownloadRule
   let notifyAfter: Date?
 
   var checksForUpdates: Bool { downloads.policy != .off || notifyAfter != nil }
-}
-
-struct ShowFeedUpdate: Sendable {
-  struct NewReleases: Sendable {
-    let count: Int
-    let newest: PodcastEpisode
-    let publishedAt: Date
-  }
-
-  let show: PodcastShow
-  let preferences: ShowFeedPreferences
-  let fetchedAt: Date
-  let downloads: [PodcastEpisode]
-  let downloadIDs: Set<PodcastEpisode.ID>
-  let newReleases: NewReleases?
-
-  init(feed: PodcastFeed, preferences: ShowFeedPreferences, fetchedAt: Date, now: Date) {
-    show = feed.show
-    self.preferences = preferences
-    self.fetchedAt = fetchedAt
-    downloads = preferences.downloads.episodes(in: feed, at: now)
-    downloadIDs = Set(downloads.map(\.id))
-    guard let after = preferences.notifyAfter else {
-      newReleases = nil
-      return
-    }
-
-    var count = 0
-    var newest: (PodcastEpisode, Date)?
-    for episode in feed.episodes {
-      guard let date = episode.publishedAt, date > after, date <= now else { continue }
-      count += 1
-      if newest.map({ $0.1 < date }) != false { newest = (episode, date) }
-    }
-    newReleases = newest.map { NewReleases(count: count, newest: $0.0, publishedAt: $0.1) }
-  }
 }

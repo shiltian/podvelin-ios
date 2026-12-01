@@ -1,13 +1,15 @@
+import SwiftData
 import SwiftUI
 
 struct SearchScreen: View {
   @Environment(PodvelinModel.self) private var model
+  @Environment(\.modelContext) private var modelContext
   @State private var path: [PodvelinRoute] = []
   @State private var query = ""
   @State private var scope = Scope.all
   @State private var submittedTerm: String?
   @State private var shows: [PodcastShow] = []
-  @State private var episodes: [PodcastEpisode] = []
+  @State private var episodes: [Episode] = []
   @State private var loading = false
   @State private var showsError: String?
   @State private var episodesError: String?
@@ -47,7 +49,7 @@ struct SearchScreen: View {
     }
     .sheet(isPresented: $addFeed) {
       FeedAddressSheet { show in
-        path.append(.show(show))
+        path.append(.show(show.metadata))
       }
     }
     .task(id: request) {
@@ -113,20 +115,8 @@ struct SearchScreen: View {
       do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
     }
     let catalog = model.catalog
-    if request.scope != .episodes {
-      let cached = await catalog.searchCachedShows(term, followed: model.library.followedShows)
-      guard !Task.isCancelled else { return }
-      shows = cached
-    }
-    if request.scope != .shows {
-      let cached = await model.searchCachedEpisodes(term)
-      guard !Task.isCancelled else { return }
-      let local = model.library.savedEpisodes + model.downloads.all.map(\.episode)
-      mergeEpisodes(
-        local.filter {
-          $0.title.localizedStandardContains(term) || $0.showTitle.localizedStandardContains(term)
-        } + cached)
-    }
+    if request.scope != .episodes { shows = storedShows(matching: term) }
+    if request.scope != .shows { mergeEpisodes(storedEpisodes(matching: term)) }
 
     await withTaskGroup(of: DirectoryOutcome.self) { group in
       if request.scope != .episodes {
@@ -138,7 +128,7 @@ struct SearchScreen: View {
       }
       if request.scope == .episodes || (request.scope == .all && request.submitted) {
         group.addTask {
-          do { return .episodes(try await model.searchEpisodes(term)) } catch {
+          do { return .episodes(try await catalog.searchEpisodes(term)) } catch {
             return .episodesFailed(error.localizedDescription)
           }
         }
@@ -148,7 +138,7 @@ struct SearchScreen: View {
         case .shows(let result):
           var seen = Set<PodcastShow.ID>()
           shows = (result + shows).filter { seen.insert($0.id).inserted }
-        case .episodes(let result): mergeEpisodes(result)
+        case .episodes(let ids): mergeEpisodes(storedEpisodes(ids: ids))
         case .showsFailed(let message): showsError = message
         case .episodesFailed(let message): episodesError = message
         }
@@ -156,7 +146,37 @@ struct SearchScreen: View {
     }
   }
 
-  private func mergeEpisodes(_ results: [PodcastEpisode]) {
+  /// Shows already in the library or catalog, followed shows first.
+  private func storedShows(matching term: String) -> [PodcastShow] {
+    var descriptor = FetchDescriptor<Show>(
+      predicate: #Predicate {
+        $0.title.localizedStandardContains(term) || $0.author.localizedStandardContains(term)
+      },
+      sortBy: [
+        SortDescriptor(\.followedAt, order: .reverse),
+        SortDescriptor(\.lastOpenedAt, order: .reverse),
+      ])
+    descriptor.fetchLimit = 35
+    return ((try? modelContext.fetch(descriptor)) ?? []).map(\.metadata)
+  }
+
+  /// Stored episodes whose title matches, most recent first.
+  private func storedEpisodes(matching term: String) -> [Episode] {
+    var descriptor = FetchDescriptor<Episode>(
+      predicate: #Predicate { $0.title.localizedStandardContains(term) },
+      sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
+    descriptor.fetchLimit = 24
+    return (try? modelContext.fetch(descriptor)) ?? []
+  }
+
+  private func storedEpisodes(ids: [String]) -> [Episode] {
+    let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) })
+    let found = (try? modelContext.fetch(descriptor)) ?? []
+    let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return ids.compactMap { byID[$0] }
+  }
+
+  private func mergeEpisodes(_ results: [Episode]) {
     var merged = episodes
     var positions = Dictionary(uniqueKeysWithValues: merged.enumerated().map { ($1.id, $0) })
     for episode in results {
@@ -193,7 +213,7 @@ struct SearchScreen: View {
 
   private enum DirectoryOutcome: Sendable {
     case shows([PodcastShow])
-    case episodes([PodcastEpisode])
+    case episodes([String])
     case showsFailed(String)
     case episodesFailed(String)
   }
@@ -206,7 +226,7 @@ private struct FeedAddressSheet: View {
   @State private var loading = false
   @State private var error: String?
   @State private var request: Task<Void, Never>?
-  let open: (PodcastShow) -> Void
+  let open: (Show) -> Void
 
   var body: some View {
     NavigationStack {
@@ -263,10 +283,10 @@ private struct FeedAddressSheet: View {
     request = Task {
       defer { loading = false }
       do {
-        let feed = try await model.feed(at: url)
+        let show = try await model.openFeed(at: url)
         try Task.checkCancellation()
         dismiss()
-        open(feed.show)
+        open(show)
       } catch  where !Task.isCancelled {
         self.error = error.localizedDescription
       } catch {}

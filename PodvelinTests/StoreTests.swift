@@ -1,0 +1,168 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import Podvelin
+
+@MainActor
+struct StoreTests {
+  private func episode(_ id: String, in show: Show, context: ModelContext) -> Episode {
+    let episode = Episode(Fixtures.episode(id, published: .now), show: show)
+    context.insert(episode)
+    return episode
+  }
+
+  @Test func roundTripsEveryStoredValueType() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = ModelContext(container)
+    let show = Show(Fixtures.show)
+    show.displayOrder = .oldest
+    show.automaticDownloads = AutomaticDownloadRule(policy: .latestTwo, enabledAt: .distantPast)
+    context.insert(show)
+    let metadata = Fixtures.episode("e1", published: .now)
+    let episode = Episode(
+      PodcastEpisode(
+        id: metadata.id, showID: metadata.showID, showTitle: metadata.showTitle,
+        title: metadata.title, summary: "", audioURL: metadata.audioURL, artworkURL: nil,
+        publishedAt: metadata.publishedAt, duration: 60,
+        transcriptSources: [
+          EpisodeTranscriptSource(
+            url: URL(string: "https://example.com/t.vtt")!, mediaType: "text/vtt", language: "en")
+        ]), show: show)
+    context.insert(episode)
+    let download = Download(episode: episode, isAutomatic: true)
+    download.file = .stream("Library/a.movpkg")
+    download.status = .failed
+    context.insert(download)
+    var playback = try #require(
+      ContextPlayback(
+        entries: [
+          PlaybackReference(id: "e1", episodeID: "e1"),
+          PlaybackReference(id: "e2", episodeID: "e2"),
+        ], startingAt: "e1", position: 12, now: .now))
+    playback.omitted = ["e3"]
+    context.insert(PlaybackContextRecord(context: .show(show.id), state: playback))
+    try context.save()
+
+    let fresh = ModelContext(container)
+    let storedShow = try #require(try fresh.fetch(FetchDescriptor<Show>()).first)
+    #expect(storedShow.displayOrder == .oldest)
+    #expect(storedShow.automaticDownloads?.policy == .latestTwo)
+    let storedEpisode = try #require(storedShow.episodes.first)
+    #expect(storedEpisode.transcriptSources.first?.language == "en")
+    #expect(storedEpisode.download?.file == .stream("Library/a.movpkg"))
+    #expect(storedEpisode.download?.status == .failed)
+    let record = try #require(try fresh.fetch(FetchDescriptor<PlaybackContextRecord>()).first)
+    #expect(PlaybackContextID(key: record.key) == .show(show.id))
+    #expect(record.state.upcoming.map(\.episodeID) == ["e2"])
+    #expect(record.state.omitted == ["e3"])
+  }
+
+  @Test func contextsKeepIndependentPositionsAndShareEpisodeProgress() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...3).map { episode("e\($0)", in: show, context: context) }
+    let entries = episodes.map { PlaybackEntry(episode: $0) }
+    let queue = PlaybackQueue(context: context)
+    let playlist = UUID()
+
+    queue.start(.show(show.id), entries: entries, startingAt: "e2", position: 0)
+    queue.checkpoint(1_422, duration: 3_600)
+    queue.start(.playlist(playlist), entries: entries, startingAt: "e2", position: 0)
+    queue.checkpoint(495, duration: 3_600)
+    try queue.save()
+
+    let reopened = PlaybackQueue(context: ModelContext(container))
+    #expect(reopened.activeContext == .playlist(playlist))
+    #expect(reopened.resumePoint(for: .show(show.id))?.position == 1_422)
+    #expect(reopened.resumePoint(for: .playlist(playlist))?.position == 495)
+    #expect(reopened.current?.episode.progress == 495)
+    #expect(reopened.items.map(\.entry.episode.id) == ["e3"])
+  }
+
+  @Test func continuePlayingListsEachContextAndStrayProgress() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...3).map { episode("e\($0)", in: show, context: context) }
+    let queue = PlaybackQueue(context: context)
+    queue.start(
+      .show(show.id), entries: episodes.map { PlaybackEntry(episode: $0) }, startingAt: "e1",
+      position: 0)
+    queue.checkpoint(30, duration: nil)
+    episodes[2].recordProgress(90, duration: nil, at: .distantPast)
+    episodes[1].recordProgress(10, duration: nil, at: .now)
+    episodes[1].setPlayed(true, at: .now, addingToHistory: true)
+
+    let continuations = queue.continuations
+    #expect(continuations.map(\.episode.id) == ["e1", "e3"])
+    #expect(continuations.first?.context == .show(show.id))
+    #expect(continuations.last?.context == nil)
+  }
+
+  @Test func feedRefreshKeepsIdentityProgressAndReferencedEpisodes() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(modelContainer: container)
+    let first = PodcastFeed(
+      show: Fixtures.show,
+      episodes: [
+        Fixtures.episode("kept", published: .now, audio: "https://cdn.example.com/a.mp3?t=1"),
+        Fixtures.episode("saved", published: .now),
+        Fixtures.episode("dropped", published: .now),
+      ])
+    try await catalog.store(
+      first, fetchedAt: .now, etag: "1", lastModified: nil, requestedURL: Fixtures.feedURL,
+      referenced: [])
+
+    let context = container.mainContext
+    let stored = try context.fetch(FetchDescriptor<Episode>())
+    try #require(stored.count == 3)
+    stored.first { $0.id == "kept" }?.recordProgress(120, duration: nil, at: .now)
+    stored.first { $0.id == "saved" }?.savedAt = .now
+    try context.save()
+
+    let refreshed = PodcastFeed(
+      show: Fixtures.show,
+      episodes: [
+        Fixtures.episode("kept", published: .now, audio: "https://cdn.example.com/a.mp3?t=2")
+      ])
+    try await catalog.store(
+      refreshed, fetchedAt: .now, etag: "2", lastModified: nil, requestedURL: Fixtures.feedURL,
+      referenced: [])
+
+    let after = try ModelContext(container).fetch(FetchDescriptor<Episode>())
+    let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0) })
+    #expect(byID["kept"]?.audioURL.query == "t=2")
+    #expect(byID["kept"]?.progress == 120)
+    #expect(byID["saved"]?.isListedInFeed == false)
+    #expect(byID["dropped"] == nil)
+    #expect(await catalog.validators(for: Fixtures.show.id)?.etag == "2")
+  }
+
+  @Test func playlistsKeepManualOrderAndDuplicates() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let a = episode("a", in: show, context: context)
+    let b = episode("b", in: show, context: context)
+    let library = Library(context: context, preferences: AppPreferences(defaults: isolated()))
+    let playlist = try library.createPlaylist(named: " Mix ", containing: a)
+    try library.add(b, to: playlist)
+    try library.add(a, to: playlist)
+    try library.moveItems(in: playlist, fromOffsets: [2], toOffset: 0)
+
+    #expect(playlist.name == "Mix")
+    #expect(
+      library.items(in: playlist, order: .manual).compactMap(\.episode?.id) == ["a", "a", "b"])
+    #expect(throws: LibraryError.self) { try library.createPlaylist(named: "  ") }
+  }
+
+  private func isolated() -> UserDefaults {
+    let name = "PodvelinTests.\(UUID().uuidString)"
+    return UserDefaults(suiteName: name)!
+  }
+}

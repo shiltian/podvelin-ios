@@ -1,13 +1,12 @@
 import SwiftUI
 
 struct ShowRow: View {
-  @Environment(PodvelinModel.self) private var model
   let show: PodcastShow
 
   var body: some View {
     NavigationLink(value: PodvelinRoute.show(show)) {
       HStack(spacing: 12) {
-        ShowArtwork(show: show, size: 48, corner: 9)
+        PodcastArtwork(url: show.artworkURL, title: show.title, size: 48, corner: 9)
         VStack(alignment: .leading, spacing: 3) {
           Text(show.title).font(.headline)
           if !show.author.isEmpty {
@@ -17,15 +16,12 @@ struct ShowRow: View {
       }
       .padding(.vertical, 3)
     }
-    .contextMenu {
-      Button("Show Settings", systemImage: "gearshape") { model.sheet = .showSettings(show) }
-    }
   }
 }
 
 struct EpisodeRow: View {
   @Environment(PodvelinModel.self) private var model
-  var episode: PodcastEpisode
+  var episode: Episode
   var occurrence: PlaybackOccurrence? = nil
   var play: (() -> Void)? = nil
 
@@ -58,8 +54,7 @@ struct EpisodeRow: View {
       }
       .tint(PodvelinStyle.accent)
       .buttonStyle(.borderless)
-      .disabled(!model.playbackRestored)
-      .accessibilityLabel(state.actionTitle(for: episode))
+      .accessibilityLabel(state.actionTitle(for: episode.title))
     }
     .contextMenu {
       EpisodeActions(episode: episode)
@@ -70,7 +65,7 @@ struct EpisodeRow: View {
 
 struct EpisodeActions: View {
   @Environment(PodvelinModel.self) private var model
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
     SaveEpisodeAction(episode: episode)
@@ -85,10 +80,9 @@ struct EpisodeActions: View {
     Button("Add to Queue", systemImage: "text.append") {
       model.playback.addToQueue(episode)
     }
-    .disabled(!model.playbackRestored)
     DownloadAction(episode: episode)
     PlayedEpisodeAction(episode: episode)
-    if !episode.transcriptSources.isEmpty || model.downloads.isDownloaded(episode.id) {
+    if !episode.transcriptSources.isEmpty || episode.isDownloaded {
       Button("Transcript", systemImage: "text.quote") {
         model.sheet = .transcript(episode)
       }
@@ -98,53 +92,51 @@ struct EpisodeActions: View {
 
 struct SaveEpisodeAction: View {
   @Environment(PodvelinModel.self) private var model
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
-    let saved = model.library.isSaved(episode)
     Button(
-      saved ? "Remove from Saved" : "Save Episode",
-      systemImage: saved ? "bookmark.slash" : "bookmark"
+      episode.isSaved ? "Remove from Saved" : "Save Episode",
+      systemImage: episode.isSaved ? "bookmark.slash" : "bookmark"
     ) {
-      model.editLibrary { try await model.library.toggleSave(episode) }
+      model.perform { try model.library.toggleSave(episode) }
     }
   }
 }
 
 struct PlayedEpisodeAction: View {
   @Environment(PodvelinModel.self) private var model
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
-    let played = model.playback.isPlayed(episode)
+    let played = episode.isPlayed
     Button(
       played ? "Mark Unplayed" : "Mark Played", systemImage: played ? "circle" : "checkmark.circle"
     ) {
-      model.playback.setPlayed(!played, for: episode)
+      model.playback.setPlayed(!played, for: [episode], addingToHistory: true)
     }
-    .disabled(!model.playbackRestored)
   }
 }
 
 struct DownloadAction: View {
   @Environment(PodvelinModel.self) private var model
-  let episode: PodcastEpisode
+  let episode: Episode
   var swipe = false
 
   var body: some View {
-    if let download = model.downloads.download(for: episode) {
+    if let download = episode.download {
       switch download.status {
       case .transferring:
         Button("Cancel Download", systemImage: "xmark.circle", role: swipe ? nil : .destructive) {
           model.removeDownload(download)
         }
         .tint(.red)
-      case .available where model.downloads.isDownloaded(episode.id):
+      case .available:
         Button("Remove Download", systemImage: "trash", role: swipe ? nil : .destructive) {
           model.removeDownload(download)
         }
         .tint(.red)
-      case .available, .failed:
+      case .failed:
         Button("Download Again", systemImage: "arrow.clockwise") {
           model.download(episode)
         }

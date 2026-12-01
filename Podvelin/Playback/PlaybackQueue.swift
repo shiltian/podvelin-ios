@@ -1,0 +1,210 @@
+import Foundation
+import Observation
+import SwiftData
+
+/// Owns every context's saved place, continuation, and Play Next items, and which context
+/// is active. It is the only writer of `PlaybackContextRecord`.
+@MainActor
+@Observable
+final class PlaybackQueue {
+  private let context: ModelContext
+  private(set) var records: [PlaybackContextRecord]
+
+  init(context: ModelContext) {
+    self.context = context
+    records = (try? context.fetch(FetchDescriptor<PlaybackContextRecord>())) ?? []
+  }
+
+  var active: PlaybackContextRecord? { records.first(where: \.isActive) }
+  var activeContext: PlaybackContextID? { active.flatMap { PlaybackContextID(key: $0.key) } }
+
+  /// The current occurrence of the active context.
+  var current: PlaybackEntry? {
+    guard let reference = active?.state.current else { return nil }
+    return entry(for: reference)
+  }
+
+  /// Play Next items, then the continuation of the active context.
+  var items: [PlaybackQueueItem] {
+    guard let state = active?.state else { return [] }
+    let references = state.inserted + state.upcoming
+    let episodes = self.episodes(ids: Set(references.map(\.episodeID)))
+    let manual = state.inserted.compactMap { reference in
+      episodes[reference.episodeID].map {
+        PlaybackQueueItem(entry: PlaybackEntry(episode: $0, id: reference.id), isManual: true)
+      }
+    }
+    let continuation = state.upcoming.compactMap { reference in
+      episodes[reference.episodeID].map {
+        PlaybackQueueItem(entry: PlaybackEntry(episode: $0, id: reference.id), isManual: false)
+      }
+    }
+    return manual + continuation
+  }
+
+  func record(for id: PlaybackContextID) -> PlaybackContextRecord? {
+    let key = id.key
+    return records.first { $0.key == key }
+  }
+
+  func resumePoint(for id: PlaybackContextID) -> PlaybackResumePoint? {
+    guard let record = record(for: id), let reference = record.state.current,
+      let entry = entry(for: reference)
+    else { return nil }
+    return PlaybackResumePoint(
+      context: id, entry: entry, position: record.state.position,
+      updatedAt: record.state.updatedAt)
+  }
+
+  /// Unfinished episodes, newest activity first: each context's current occurrence, and
+  /// episodes with listening progress that no context currently holds.
+  var continuations: [PlaybackContinuation] {
+    let activeKey = active?.key
+    var items: [PlaybackContinuation] = records.compactMap { record in
+      guard let id = PlaybackContextID(key: record.key), let reference = record.state.current,
+        let episode = episode(id: reference.episodeID), !episode.isMarkedPlayed,
+        record.state.position > 0 || record.key == activeKey
+      else { return nil }
+      return PlaybackContinuation(
+        entry: PlaybackEntry(episode: episode, id: reference.id), position: record.state.position,
+        updatedAt: record.state.updatedAt, context: id)
+    }
+    // A show or playlist can move on while earlier episodes still have listening progress.
+    let represented = Set(items.map(\.episode.id))
+    let inProgress = FetchDescriptor<Episode>(
+      predicate: #Predicate { $0.progress > 0 && $0.playedAt == nil })
+    for episode in (try? context.fetch(inProgress)) ?? [] where !represented.contains(episode.id) {
+      items.append(
+        PlaybackContinuation(
+          entry: PlaybackEntry(episode: episode), position: episode.progress,
+          updatedAt: episode.lastListenedAt ?? .distantPast, context: nil))
+    }
+    return items.sorted { $0.updatedAt > $1.updatedAt }
+  }
+
+  /// Whether a context other than a finished one still holds the episode partway through.
+  func hasUnfinishedContext(for episode: Episode) -> Bool {
+    guard !episode.isMarkedPlayed else { return false }
+    return records.contains { $0.state.current?.episodeID == episode.id && $0.state.position > 0 }
+  }
+
+  /// Every episode a context refers to, so the catalog keeps them.
+  var referencedEpisodeIDs: Set<String> {
+    records.reduce(into: []) { $0.formUnion($1.state.referencedEpisodeIDs) }
+  }
+
+  // MARK: Changes
+
+  @discardableResult
+  func start(
+    _ id: PlaybackContextID, entries: [PlaybackEntry], startingAt entryID: String,
+    position: Double, now: Date = .now
+  ) -> Bool {
+    let existing = record(for: id)
+    guard
+      let state = ContextPlayback(
+        entries: entries.map(\.reference), startingAt: entryID, position: position, now: now,
+        keeping: existing?.state.inserted ?? [])
+    else { return false }
+    if let existing {
+      existing.state = state
+      activate(existing)
+    } else {
+      let record = PlaybackContextRecord(context: id, state: state)
+      context.insert(record)
+      records.append(record)
+      activate(record)
+    }
+    return true
+  }
+
+  func resume(_ id: PlaybackContextID, now: Date = .now) -> Bool {
+    guard let record = record(for: id), record.state.current != nil else { return false }
+    record.state.updatedAt = now
+    activate(record)
+    return true
+  }
+
+  @discardableResult
+  func updateContinuation(for id: PlaybackContextID, entries: [PlaybackEntry]) -> Bool {
+    guard let record = record(for: id) else { return false }
+    var state = record.state
+    guard state.updateContinuation(entries.map(\.reference)) else { return false }
+    record.state = state
+    return true
+  }
+
+  func enqueue(_ episode: Episode, first: Bool) -> Bool {
+    guard let active, active.state.current != nil else { return false }
+    active.state.enqueue(
+      PlaybackReference(id: UUID().uuidString, episodeID: episode.id), first: first)
+    return true
+  }
+
+  func removeQueueItem(_ id: String) -> Bool {
+    guard let active else { return false }
+    var state = active.state
+    guard state.removeQueueItem(id) else { return false }
+    active.state = state
+    return true
+  }
+
+  func moveQueueItems(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
+    guard let active else { return false }
+    var state = active.state
+    guard state.moveQueueItems(fromOffsets: offsets, toOffset: destination) else { return false }
+    active.state = state
+    return true
+  }
+
+  func advance(to id: String? = nil, now: Date = .now) -> Bool {
+    guard let active, active.state.current != nil else { return false }
+    var state = active.state
+    guard state.advance(to: id, now: now) else { return false }
+    active.state = state
+    return true
+  }
+
+  /// Records a position in the active context and on the episode itself.
+  func checkpoint(_ position: Double, duration: TimeInterval?, now: Date = .now) {
+    guard let active, let reference = active.state.current, position.isFinite, position >= 0
+    else { return }
+    active.state.position = position
+    active.state.updatedAt = now
+    episode(id: reference.episodeID)?.recordProgress(position, duration: duration, at: now)
+  }
+
+  func removeContext(_ id: PlaybackContextID) {
+    guard let record = record(for: id) else { return }
+    records.removeAll { $0 === record }
+    context.delete(record)
+  }
+
+  func save() throws {
+    try context.save()
+  }
+
+  // MARK: Lookup
+
+  func episode(id: String) -> Episode? {
+    var descriptor = FetchDescriptor<Episode>(predicate: #Predicate { $0.id == id })
+    descriptor.fetchLimit = 1
+    return try? context.fetch(descriptor).first
+  }
+
+  private func episodes(ids: Set<String>) -> [String: Episode] {
+    guard !ids.isEmpty else { return [:] }
+    let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) })
+    let found = (try? context.fetch(descriptor)) ?? []
+    return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  private func entry(for reference: PlaybackReference) -> PlaybackEntry? {
+    episode(id: reference.episodeID).map { PlaybackEntry(episode: $0, id: reference.id) }
+  }
+
+  private func activate(_ record: PlaybackContextRecord) {
+    for other in records where other.isActive && other !== record { other.isActive = false }
+    if !record.isActive { record.isActive = true }
+  }
+}

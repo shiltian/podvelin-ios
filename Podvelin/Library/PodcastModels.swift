@@ -64,7 +64,9 @@ enum EpisodeOrder: String, CaseIterable, Codable, Identifiable, Sendable {
     }
   }
 
-  fileprivate func arrange<Element>(
+  /// Orders by publication date. Undated items follow dated ones in both directions, and
+  /// ties keep a stable order by identifier. Manual order keeps the given order.
+  func arrange<Element>(
     _ elements: [Element], date: (Element) -> Date?, identifier: (Element) -> String
   ) -> [Element] {
     guard self != .manual else { return elements }
@@ -80,10 +82,6 @@ enum EpisodeOrder: String, CaseIterable, Codable, Identifiable, Sendable {
         return identifier(lhs) < identifier(rhs)
       }
     }
-  }
-
-  func arrange(_ entries: [PlaylistEntry]) -> [PlaylistEntry] {
-    arrange(entries, date: \.episode.publishedAt, identifier: { $0.id.uuidString })
   }
 }
 
@@ -105,23 +103,4 @@ struct EpisodeOrders: Codable, Hashable, Sendable {
   static let episodic = Self(display: .newest, playback: .newest)
   static let serial = Self(display: .newest, playback: .oldest)
   static let manual = Self(display: .manual, playback: .manual)
-}
-
-struct PlaylistItem: Codable, Hashable, Identifiable, Sendable {
-  let id: UUID
-  let episodeID: PodcastEpisode.ID
-}
-
-struct PodcastPlaylist: Codable, Hashable, Identifiable, Sendable {
-  let id: UUID
-  var name: String
-  var items: [PlaylistItem]
-  var orders: EpisodeOrders
-}
-
-struct PlaylistEntry: Hashable, Identifiable, Sendable {
-  let item: PlaylistItem
-  let episode: PodcastEpisode
-
-  var id: PlaylistItem.ID { item.id }
 }

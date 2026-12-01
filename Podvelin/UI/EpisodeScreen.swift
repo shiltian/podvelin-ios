@@ -3,12 +3,12 @@ import SwiftUI
 struct EpisodeScreen: View {
   @Environment(PodvelinModel.self) private var model
   @State private var hasDeviceTranscript = false
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
     let current = model.playback.isCurrent(episode.id)
     let state = current ? model.playback.controlState : .play
-    let saved = model.library.isSaved(episode)
+    let saved = episode.isSaved
     ScrollView {
       VStack(alignment: .leading, spacing: 19) {
         PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 150, corner: 18)
@@ -25,10 +25,10 @@ struct EpisodeScreen: View {
           VStack(alignment: .leading, spacing: 10) { actions(state: state, saved: saved) }
         }
 
-        if let download = model.downloads.download(for: episode) {
+        if let download = episode.download {
           DownloadStatusLabel(download: download)
         }
-        if !episode.transcriptSources.isEmpty || model.downloads.isDownloaded(episode.id)
+        if !episode.transcriptSources.isEmpty || episode.isDownloaded
           || hasDeviceTranscript
         {
           Button {
@@ -62,7 +62,7 @@ struct EpisodeScreen: View {
     .navigationTitle("Episode")
     .navigationBarTitleDisplayMode(.inline)
     .task(id: model.sheet?.id) {
-      let found = await TranscriptStore.shared.hasDeviceCopy(for: episode)
+      let found = await TranscriptStore.shared.hasDeviceCopy(for: episode.metadata)
       if !Task.isCancelled { hasDeviceTranscript = found }
     }
     .toolbar {
@@ -87,11 +87,10 @@ struct EpisodeScreen: View {
       .foregroundStyle(PodvelinStyle.onAccent)
     }
     .buttonStyle(.borderedProminent)
-    .disabled(!model.playbackRestored)
     .controlSize(.large)
 
     Button {
-      model.editLibrary { try await model.library.toggleSave(episode) }
+      model.perform { try model.library.toggleSave(episode) }
     } label: {
       Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
     }

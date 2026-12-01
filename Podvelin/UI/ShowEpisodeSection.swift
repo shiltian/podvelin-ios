@@ -19,8 +19,8 @@ struct ShowEpisodeSection: View {
   private static let previewCount = 8
 
   @Environment(PodvelinModel.self) private var model
-  let feed: PodcastFeed
-  let orderedEpisodes: [PodcastEpisode]
+  let show: Show
+  let orderedEpisodes: [Episode]
   let filter: ShowEpisodeFilter
   let query: String
   let preview: Bool
@@ -28,7 +28,7 @@ struct ShowEpisodeSection: View {
   var body: some View {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let episodes = visibleEpisodes(matching: term)
-    let destination = PodvelinRoute.showEpisodes(feed.show)
+    let destination = PodvelinRoute.showEpisodes(show)
 
     Section {
       if preview {
@@ -50,7 +50,7 @@ struct ShowEpisodeSection: View {
       if episodes.isEmpty {
         if !term.isEmpty {
           ContentUnavailableView.search(text: term)
-        } else if feed.episodes.isEmpty {
+        } else if orderedEpisodes.isEmpty {
           ContentUnavailableView("No Playable Episodes", systemImage: "waveform")
         } else {
           ContentUnavailableView {
@@ -64,10 +64,10 @@ struct ShowEpisodeSection: View {
       ForEach(episodes) { episode in
         ShowEpisodeRow(
           episode: episode,
-          artwork: episode.artworkURL != nil && episode.artworkURL != feed.show.artworkURL,
-          playbackContext: .show(feed.show.id)
+          artwork: episode.artworkURL != nil && episode.artworkURL != show.artworkURL,
+          playbackContext: .show(show.id)
         ) {
-          model.playOrPause(episode, in: feed)
+          model.playOrPause(episode, in: show)
         }
         .listRowInsets(.bottom, 0)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -81,9 +81,9 @@ struct ShowEpisodeSection: View {
         }
       }
 
-      if preview, feed.episodes.count > episodes.count {
+      if preview, orderedEpisodes.count > episodes.count {
         NavigationLink(value: destination) {
-          Text("See All (\(feed.episodes.count.formatted()))")
+          Text("See All (\(orderedEpisodes.count.formatted()))")
             .foregroundStyle(PodvelinStyle.accent)
             .frame(minHeight: 44, alignment: .leading)
         }
@@ -93,23 +93,17 @@ struct ShowEpisodeSection: View {
     .listRowBackground(PodvelinStyle.surface)
   }
 
-  private func visibleEpisodes(matching term: String) -> ArraySlice<PodcastEpisode> {
+  private func visibleEpisodes(matching term: String) -> ArraySlice<Episode> {
     let episodes = orderedEpisodes
     let limit = preview ? Self.previewCount : episodes.count
     if filter == .all, term.isEmpty { return episodes.prefix(limit) }
 
-    let matches: (PodcastEpisode) -> Bool
+    let matches: (Episode) -> Bool
     switch filter {
-    case .all:
-      matches = { _ in true }
-    case .unplayed:
-      let played = model.playback.playedEpisodeIDs
-      matches = { !played.contains($0.id) }
-    case .saved:
-      let saved = Set(model.library.savedEpisodes.map(\.id))
-      matches = { saved.contains($0.id) }
-    case .downloaded:
-      matches = { model.downloads.isDownloaded($0.id) }
+    case .all: matches = { _ in true }
+    case .unplayed: matches = { !$0.isPlayed }
+    case .saved: matches = \.isSaved
+    case .downloaded: matches = \.isDownloaded
     }
     return Array(
       episodes.lazy.filter {

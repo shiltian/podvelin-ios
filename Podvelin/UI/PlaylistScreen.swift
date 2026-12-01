@@ -1,21 +1,24 @@
+import SwiftData
 import SwiftUI
 
 struct PlaylistScreen: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dismiss) private var dismiss
-  let id: UUID
+  let playlist: Playlist
   @State private var rename = false
   @State private var confirmDeletion = false
 
   var body: some View {
     Group {
-      if let playlist = model.library.playlist(id: id) {
-        details(playlist)
+      if playlist.isDeleted {
+        ContentUnavailableView("Playlist Unavailable", systemImage: "music.note.list")
+      } else {
+        details
           .sheet(isPresented: $rename) {
             PlaylistNameSheet(
               title: "Rename Playlist", confirmation: "Save", initialName: playlist.name
             ) {
-              try await model.library.renamePlaylist(id, to: $0)
+              try model.library.renamePlaylist(playlist, to: $0)
             }
           }
           .confirmationDialog(
@@ -23,7 +26,7 @@ struct PlaylistScreen: View {
             isPresented: $confirmDeletion,
             titleVisibility: .visible
           ) {
-            if model.playback.context == .playlist(id) {
+            if model.playback.context == .playlist(playlist.id) {
               Button("Delete and Keep Listening", role: .destructive) {
                 delete(continueEpisode: true)
               }
@@ -31,53 +34,53 @@ struct PlaylistScreen: View {
             Button("Delete Playlist", role: .destructive) { delete(continueEpisode: false) }
             Button("Cancel", role: .cancel) {}
           }
-      } else {
-        ContentUnavailableView("Playlist Unavailable", systemImage: "music.note.list")
       }
     }
     .background(PodvelinStyle.background.ignoresSafeArea())
   }
 
-  private func details(_ playlist: PodcastPlaylist) -> some View {
-    let entries = model.library.entries(in: playlist, order: playlist.orders.display)
-    let context = PlaybackContextID.playlist(id)
-    let resumePoint = model.playback.resumePoint(for: context)
+  private var details: some View {
+    let items = model.library.items(in: playlist, order: playlist.displayOrder)
+    let context = PlaybackContextID.playlist(playlist.id)
+    let resumePoint = model.playback.queue.resumePoint(for: context)
 
     return List {
-      if entries.isEmpty && resumePoint == nil {
+      if items.isEmpty && resumePoint == nil {
         ContentUnavailableView(
           "No Episodes", systemImage: "text.badge.plus",
           description: Text("Use Add to Playlist from an episode’s menu.")
         )
         .listRowBackground(Color.clear)
       } else {
-        resumeRow(playlist, point: resumePoint)
+        resumeRow(point: resumePoint)
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
 
         Section("Episodes") {
-          ForEach(entries) { entry in
-            EpisodeRow(
-              episode: entry.episode,
-              occurrence: PlaybackOccurrence(context: context, entryID: entry.id.uuidString)
-            ) {
-              model.playOrPause(entry, in: playlist)
-            }
-          }
-          .onDelete { offsets in
-            let ids = Set(offsets.map { entries[$0].id })
-            Task {
-              if await model.perform({ try await model.library.removeItems(ids, from: id) }) {
-                model.refreshQueue(for: id)
+          ForEach(items) { item in
+            if let episode = item.episode {
+              EpisodeRow(
+                episode: episode,
+                occurrence: PlaybackOccurrence(context: context, entryID: item.id.uuidString)
+              ) {
+                model.playOrPause(item, in: playlist)
               }
             }
           }
-          .onMove { offsets, destination in
-            if playlist.orders.display == .manual {
-              move(from: offsets, to: destination, expectedItems: playlist.items)
+          .onDelete { offsets in
+            let removed = offsets.map { items[$0] }
+            if model.perform({ try model.library.removeItems(removed, from: playlist) }) {
+              model.playlistChanged(playlist)
             }
           }
-          .moveDisabled(playlist.orders.display != .manual)
+          .onMove { offsets, destination in
+            if model.perform({
+              try model.library.moveItems(in: playlist, fromOffsets: offsets, toOffset: destination)
+            }) {
+              model.playlistChanged(playlist)
+            }
+          }
+          .moveDisabled(playlist.displayOrder != .manual)
         }
       }
     }
@@ -85,26 +88,27 @@ struct PlaylistScreen: View {
     .scrollContentBackground(.hidden)
     .navigationTitle(playlist.name)
     .toolbar {
-      if playlist.orders.display == .manual && !entries.isEmpty {
+      if playlist.displayOrder == .manual && !items.isEmpty {
         ToolbarItem(placement: .topBarTrailing) {
           EditButton()
         }
       }
       ToolbarItem(placement: .topBarTrailing) {
-        options(for: playlist)
+        options
       }
     }
   }
 
-  private func options(for playlist: PodcastPlaylist) -> some View {
+  private var options: some View {
     Menu {
-      OrderMenus(orders: playlist.orders, allowsManual: true) { field, order in
-        Task {
-          if await model.perform({
-            try await model.library.setOrder(order, field: field, forPlaylist: id)
-          }), field == .playback {
-            model.refreshQueue(for: id)
-          }
+      OrderMenus(
+        orders: EpisodeOrders(display: playlist.displayOrder, playback: playlist.playbackOrder),
+        allowsManual: true
+      ) { field, order in
+        if model.perform({ try model.library.setOrder(order, field: field, for: playlist) }),
+          field == .playback
+        {
+          model.playlistChanged(playlist)
         }
       }
       Button("Rename Playlist", systemImage: "pencil") { rename = true }
@@ -116,10 +120,9 @@ struct PlaylistScreen: View {
     }
   }
 
-  private func resumeRow(_ playlist: PodcastPlaylist, point: PlaybackResumePoint?) -> some View {
-    let current =
-      point.map { model.playback.isCurrent($0.entry.episode.id, as: $0.occurrence) } ?? false
-    let state = current ? model.playback.controlState : .play
+  private func resumeRow(point: PlaybackResumePoint?) -> some View {
+    let current = point.map { model.playback.isCurrent($0.entry.episode.id, as: $0.occurrence) }
+    let state = current == true ? model.playback.controlState : .play
     return VStack(alignment: .leading, spacing: 10) {
       if let point {
         Text(point.entry.episode.title).font(.headline)
@@ -128,14 +131,7 @@ struct PlaylistScreen: View {
           .foregroundStyle(.secondary)
       }
       Button {
-        if let point {
-          Task { await model.playOrPause(point) }
-        } else {
-          let entries = model.playbackEntries(for: playlist)
-          if let first = entries.first {
-            model.playback.play(context: .playlist(id), entries: entries, startingAt: first.id)
-          }
-        }
+        model.playOrPause(playlist)
       } label: {
         PlaybackActionLabel(
           state: state,
@@ -145,42 +141,25 @@ struct PlaylistScreen: View {
         .foregroundStyle(PodvelinStyle.onAccent)
       }
       .buttonStyle(.borderedProminent)
-      .disabled(!model.playbackRestored)
-      Text("Playback order: \(playlist.orders.playback.title)")
+      Text("Playback order: \(playlist.playbackOrder.title)")
         .font(.footnote)
         .foregroundStyle(.secondary)
     }
     .padding(.vertical, 8)
   }
 
-  private func move(from offsets: IndexSet, to destination: Int, expectedItems: [PlaylistItem]) {
-    Task {
-      if await model.perform({
-        try await model.library.moveItems(
-          in: id, fromOffsets: offsets, toOffset: destination, expectedItems: expectedItems)
-      }) {
-        model.refreshQueue(for: id)
-      }
-    }
-  }
-
   private func delete(continueEpisode: Bool) {
-    Task {
-      if await model.perform({ try await model.library.deletePlaylist(id) }) {
-        model.playback.removeContext(.playlist(id), continueEpisode: continueEpisode)
-        dismiss()
-      }
-    }
+    if model.deletePlaylist(playlist, continueEpisode: continueEpisode) { dismiss() }
   }
 }
 
 struct PlaylistPicker: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dismiss) private var dismiss
+  @Query(LibraryQuery.playlists) private var playlists: [Playlist]
   @State private var create = false
   @State private var error: String?
-  @State private var saving = false
-  let episode: PodcastEpisode
+  let episode: Episode
 
   var body: some View {
     NavigationStack {
@@ -189,22 +168,18 @@ struct PlaylistPicker: View {
           InlineIssue(title: "Couldn’t Add Episode", detail: error)
         }
         Section {
-          ForEach(model.library.playlists) { playlist in
+          ForEach(playlists) { playlist in
             Button {
-              saving = true
-              Task {
-                defer { saving = false }
-                do {
-                  try await model.add(episode, to: playlist.id)
-                  dismiss()
-                } catch {
-                  self.error = error.localizedDescription
-                }
+              do {
+                try model.library.add(episode, to: playlist)
+                model.playlistChanged(playlist)
+                dismiss()
+              } catch {
+                self.error = error.localizedDescription
               }
             } label: {
               Label(playlist.name, systemImage: "music.note.list")
             }
-            .disabled(saving)
           }
           Button("New Playlist", systemImage: "plus") { create = true }
         } header: {
@@ -220,7 +195,7 @@ struct PlaylistPicker: View {
       }
       .sheet(isPresented: $create) {
         PlaylistNameSheet(title: "New Playlist", confirmation: "Create and Add") { name in
-          try await model.library.createPlaylist(named: name, containing: episode)
+          try model.library.createPlaylist(named: name, containing: episode)
           dismiss()
         }
       }
@@ -232,16 +207,15 @@ struct PlaylistNameSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var name: String
   @State private var error: String?
-  @State private var saving = false
   let title: LocalizedStringKey
   let confirmation: LocalizedStringKey
-  let save: (String) async throws -> Void
+  let save: (String) throws -> Void
 
   init(
     title: LocalizedStringKey,
     confirmation: LocalizedStringKey,
     initialName: String = "",
-    save: @escaping (String) async throws -> Void
+    save: @escaping (String) throws -> Void
   ) {
     self.title = title
     self.confirmation = confirmation
@@ -268,7 +242,7 @@ struct PlaylistNameSheet: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           Button(confirmation, action: submit)
-            .disabled(trimmed.isEmpty || saving)
+            .disabled(trimmed.isEmpty)
         }
       }
     }
@@ -278,17 +252,12 @@ struct PlaylistNameSheet: View {
   private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private func submit() {
-    let name = trimmed
-    guard !name.isEmpty, !saving else { return }
-    saving = true
-    Task {
-      defer { saving = false }
-      do {
-        try await save(name)
-        dismiss()
-      } catch {
-        self.error = error.localizedDescription
-      }
+    guard !trimmed.isEmpty else { return }
+    do {
+      try save(trimmed)
+      dismiss()
+    } catch {
+      self.error = error.localizedDescription
     }
   }
 }

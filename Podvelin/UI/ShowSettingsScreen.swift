@@ -4,14 +4,14 @@ struct ShowSettingsScreen: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @State private var gainDraft: Double?
-  let show: PodcastShow
+  let show: Show
 
   var body: some View {
     NavigationStack {
       Form {
         Section {
           HStack(spacing: 12) {
-            ShowArtwork(show: show, size: 48, corner: 10)
+            PodcastArtwork(url: show.artworkURL, title: show.title, size: 48, corner: 10)
             VStack(alignment: .leading, spacing: 3) {
               Text(show.title).font(.headline)
               if !show.author.isEmpty {
@@ -25,7 +25,6 @@ struct ShowSettingsScreen: View {
         downloads
         playback
       }
-      .disabled(!model.library.isLoaded)
       .navigationTitle("Show Settings")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -38,15 +37,15 @@ struct ShowSettingsScreen: View {
   }
 
   private var notifications: some View {
-    let following = model.library.isFollowing(show)
+    let following = show.isFollowed
     return Section {
       Toggle(
         "New Episode Notifications",
         isOn: Binding(
-          get: { model.library.downloadSettings(for: show.id).notifyAfter != nil },
+          get: { show.notifiesAfter != nil },
           set: { enabled in
-            model.editDownloadSettings(for: show) {
-              try await model.showAutomation.setNotifications(enabled, for: show.id)
+            model.editFeedSettings(for: show) {
+              try await model.automation.setNotifications(enabled, for: show)
             }
           })
       )
@@ -60,12 +59,12 @@ struct ShowSettingsScreen: View {
     Section("Episode Order") {
       OrderMenus(orders: model.library.orders(for: show), allowsManual: false) { field, order in
         model.editShowOrders(for: show) {
-          try await model.library.setOrder(order, field: field, for: show)
+          try model.library.setOrder(order, field: field, for: show)
         }
       }
       if model.library.hasCustomOrders(for: show) {
         Button("Use Default Order") {
-          model.editShowOrders(for: show) { try await model.library.clearOrders(for: show) }
+          model.editShowOrders(for: show) { try model.library.clearOrders(for: show) }
         }
       }
     }
@@ -73,17 +72,16 @@ struct ShowSettingsScreen: View {
 
   private var downloads: some View {
     let library = model.library
-    let settings = library.downloadSettings(for: show.id)
-    let policy = settings.automatic?.policy ?? library.downloadDefaults.automatic.policy
-    let following = library.isFollowing(show)
+    let policy = show.automaticDownloads?.policy ?? library.downloadDefaults.automatic.policy
+    let following = show.isFollowed
     return Section {
       NavigationLink {
         AutomaticDownloadSettingsScreen(
           selection: Binding(
-            get: { library.downloadSettings(for: show.id).automatic?.policy },
+            get: { show.automaticDownloads?.policy },
             set: { policy in
-              model.editDownloadSettings(for: show) {
-                try await library.setAutomaticDownloadPolicy(policy, for: show.id)
+              model.editFeedSettings(for: show) {
+                try library.setAutomaticDownloadPolicy(policy, for: show)
               }
             }),
           appDefault: library.downloadDefaults.automatic.policy)
@@ -97,10 +95,10 @@ struct ShowSettingsScreen: View {
           Picker(
             "Remove Played Downloads",
             selection: Binding(
-              get: { library.downloadSettings(for: show.id).removePlayed },
+              get: { show.removesPlayedDownloads },
               set: { enabled in
-                model.editDownloadSettings(for: show) {
-                  try await library.setRemovePlayedDownloads(enabled, for: show.id)
+                model.editFeedSettings(for: show) {
+                  try library.setRemovePlayedDownloads(enabled, for: show)
                 }
               })
           ) {
@@ -114,7 +112,7 @@ struct ShowSettingsScreen: View {
         .navigationTitle("Remove Played Downloads")
       } label: {
         LabeledContent(
-          "Remove Played Downloads", value: onOff(library.removesPlayedDownloads(for: show.id)))
+          "Remove Played Downloads", value: onOff(library.removesPlayedDownloads(for: show)))
       }
     } header: {
       Text("Offline Listening")
@@ -131,13 +129,13 @@ struct ShowSettingsScreen: View {
 
   private var playback: some View {
     let playback = model.playback
-    let customGain = playback.showGain(for: show.id)
+    let customGain = show.gain
     return Section("Speed and Audio") {
       Picker(
         "Playback Speed",
         selection: Binding(
-          get: { playback.showRate(for: show.id) },
-          set: { playback.setShowRate($0, for: show.id) })
+          get: { show.playbackRate },
+          set: { playback.setShowRate($0, for: show) })
       ) {
         Text("App Default (\(PodvelinStyle.rate(playback.defaultRate)))").tag(nil as Double?)
         ForEach(PlaybackController.rates, id: \.self) { rate in
@@ -147,33 +145,32 @@ struct ShowSettingsScreen: View {
       Toggle(
         "Custom Gain",
         isOn: Binding(
-          get: { playback.showGain(for: show.id) != nil },
+          get: { show.gain != nil },
           set: { enabled in
             gainDraft = nil
-            playback.setShowGain(enabled ? playback.defaultGain : nil, for: show.id)
+            playback.setShowGain(enabled ? playback.defaultGain : nil, for: show)
           }))
       if customGain != nil {
         GainSlider(
           value: Binding(
-            get: { gainDraft ?? playback.showGain(for: show.id) ?? playback.defaultGain },
+            get: { gainDraft ?? show.gain ?? playback.defaultGain },
             set: { value in
               if gainDraft == nil {
-                playback.setShowGain(value, for: show.id)
+                playback.setShowGain(value, for: show)
               } else {
                 gainDraft = value
               }
             }),
           onEditingChanged: { editing in
             if editing {
-              gainDraft = playback.showGain(for: show.id) ?? playback.defaultGain
+              gainDraft = show.gain ?? playback.defaultGain
             } else if let gainDraft {
-              playback.setShowGain(gainDraft, for: show.id)
+              playback.setShowGain(gainDraft, for: show)
               self.gainDraft = nil
             }
           })
       }
     }
-    .disabled(!model.playbackRestored)
   }
 
   private func onOff(_ enabled: Bool) -> String {
