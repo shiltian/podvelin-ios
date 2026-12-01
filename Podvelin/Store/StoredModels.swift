@@ -26,6 +26,20 @@ struct EpisodeListing {
   }
 }
 
+extension Episode {
+  /// A show's listed episodes published after one date and up to another, newest first.
+  static func releases(of showID: String, after start: Date, through end: Date)
+    -> FetchDescriptor<Episode>
+  {
+    FetchDescriptor(
+      predicate: #Predicate {
+        $0.show?.id == showID && $0.isListedInFeed && ($0.publishedAt ?? start) > start
+          && ($0.publishedAt ?? end) <= end
+      },
+      sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
+  }
+}
+
 extension Download {
   /// Every download of a show's episodes, listed or not.
   static func ofShow(_ showID: String) -> FetchDescriptor<Download> {

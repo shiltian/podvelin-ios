@@ -285,6 +285,22 @@ struct StoreTests {
     #expect(reread["queued"]?.isListedInFeed == false)
   }
 
+  @Test func releasesSkipUndatedAndFutureEpisodes() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    for (id, days) in [("older", 5.0), ("newer", 2.0), ("newest", 1.0), ("future", -1.0)] {
+      let published = Fixtures.date(daysAgo: days)
+      context.insert(Episode(Fixtures.episode(id, published: published), show: show))
+    }
+    context.insert(Episode(Fixtures.episode("undated"), show: show))
+    try context.save()
+
+    let releases = Episode.releases(of: show.id, after: Fixtures.date(daysAgo: 3), through: .now)
+    #expect(try context.fetch(releases).map(\.id) == ["newest", "newer"])
+  }
+
   @Test func showListsStoredEpisodesInEitherOrder() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let catalog = CatalogStore(context: container.mainContext)

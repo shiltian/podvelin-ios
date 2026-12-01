@@ -56,9 +56,12 @@ final class ShowAutomation {
     await maintenance?.value
   }
 
-  /// The episodes a followed show's rule keeps downloaded right now.
+  /// The episodes a followed show's rule keeps downloaded right now. A show that doesn't
+  /// download automatically reads none of its episodes.
   func plannedDownloads(for show: Show, at date: Date = .now) -> [Episode] {
-    library.feedPreferences(for: show).downloads.episodes(in: show.listedEpisodes, at: date)
+    let rule = library.feedPreferences(for: show).downloads
+    guard rule.policy != .off else { return [] }
+    return rule.episodes(in: show.listedEpisodes, at: date)
   }
 
   func setNotifications(_ enabled: Bool, for show: Show) async throws {
@@ -76,17 +79,18 @@ final class ShowAutomation {
       needsMaintenance = false
       let now = Date.now
       let shows = followedShows
-      let planned = Dictionary(
-        shows.map { ($0.id, Set(plannedDownloads(for: $0, at: now).map(\.id))) },
+      let planned = shows.map { (show: $0, episodes: plannedDownloads(for: $0, at: now)) }
+      let plannedIDs = Dictionary(
+        planned.map { ($0.show.id, Set($0.episodes.map(\.id))) },
         uniquingKeysWith: { first, _ in first })
       do {
         try downloads.pruneAutomatic(pinned: playback.activeLocalURL) {
-          shouldRemove($0, planned: planned, at: now)
+          shouldRemove($0, planned: plannedIDs, at: now)
         }
       } catch {
         Self.log.error("Could not update automatic downloads: \(error.localizedDescription)")
       }
-      queueDownloads(for: shows, at: now)
+      queueDownloads(planned.flatMap(\.episodes))
       for show in shows { await notifyAboutReleases(in: show, at: now) }
     }
   }
@@ -114,16 +118,14 @@ final class ShowAutomation {
     return false
   }
 
-  private func queueDownloads(for shows: [Show], at date: Date) {
-    for show in shows {
-      for episode in plannedDownloads(for: show, at: date) where !episode.isPlayed {
-        guard downloads.hasAutomaticCapacity, !Task.isCancelled else { return }
-        do {
-          try downloads.startAutomatically(episode)
-        } catch {
-          Self.log.error("Could not start an automatic download: \(error.localizedDescription)")
-          return
-        }
+  private func queueDownloads(_ episodes: [Episode]) {
+    for episode in episodes where !episode.isPlayed {
+      guard downloads.hasAutomaticCapacity, !Task.isCancelled else { return }
+      do {
+        try downloads.startAutomatically(episode)
+      } catch {
+        Self.log.error("Could not start an automatic download: \(error.localizedDescription)")
+        return
       }
     }
   }
@@ -131,14 +133,9 @@ final class ShowAutomation {
   private func notifyAboutReleases(in show: Show, at now: Date) async {
     guard let after = show.notifiesAfter, notifying.insert(show.id).inserted else { return }
     defer { notifying.remove(show.id) }
-    let releases = show.listedEpisodes.filter {
-      guard let published = $0.publishedAt else { return false }
-      return published > after && published <= now
-    }
     guard
-      let newest = releases.max(by: {
-        ($0.publishedAt ?? .distantPast) < ($1.publishedAt ?? .distantPast)
-      }),
+      let releases = try? context.fetch(Episode.releases(of: show.id, after: after, through: now)),
+      let newest = releases.first,
       let published = newest.publishedAt
     else { return }
 
