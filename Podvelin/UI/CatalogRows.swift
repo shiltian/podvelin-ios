@@ -1,12 +1,26 @@
+import SwiftData
 import SwiftUI
 
+/// A show from the library or a directory search. Once the show is stored, the row shows
+/// what its feed provided, such as artwork the directory didn't have.
 struct ShowRow: View {
-  let show: PodcastShow
+  let listing: PodcastShow
+  @Query private var stored: [Show]
+
+  init(show: PodcastShow) {
+    listing = show
+    let id = show.id
+    var descriptor = FetchDescriptor<Show>(predicate: #Predicate { $0.id == id })
+    descriptor.fetchLimit = 1
+    _stored = Query(descriptor)
+  }
 
   var body: some View {
-    NavigationLink(value: PodvelinRoute.show(show)) {
+    let show = stored.first?.metadata ?? listing
+    NavigationLink(value: PodvelinRoute.show(listing)) {
       HStack(spacing: 12) {
-        PodcastArtwork(url: show.artworkURL, title: show.title, size: 48, corner: 9)
+        PodcastArtwork(
+          url: show.artworkURL ?? listing.artworkURL, title: show.title, size: 48, corner: 9)
         VStack(alignment: .leading, spacing: 3) {
           Text(show.title).font(.headline)
           if !show.author.isEmpty {
