@@ -8,20 +8,20 @@ actor PodcastService {
   private static let refreshConcurrency = 4
 
   private let http: PodcastHTTPClient
-  private let catalog: CatalogStore
-  private let referencedEpisodeIDs: @MainActor @Sendable () -> Set<String>
+  private let reader: CatalogReader
+  private let store: CatalogStore
   private let storefront: String
   private var searchResults: [String: SearchResult] = [:]
   private var episodeSearchResults: [String: EpisodeSearchResult] = [:]
   private var feedsInFlight: [String: Task<String, Error>] = [:]
 
   init(
-    container: ModelContainer, storefront: String? = nil, session: URLSession? = nil,
-    referencedEpisodeIDs: @escaping @MainActor @Sendable () -> Set<String> = { [] }
+    container: ModelContainer, store: CatalogStore, storefront: String? = nil,
+    session: URLSession? = nil
   ) {
     http = PodcastHTTPClient(session: session)
-    catalog = CatalogStore(modelContainer: container)
-    self.referencedEpisodeIDs = referencedEpisodeIDs
+    reader = CatalogReader(modelContainer: container)
+    self.store = store
     let code = (storefront ?? Locale.current.region?.identifier ?? "US").uppercased()
     self.storefront =
       code.utf8.count == 2 && code.utf8.allSatisfy { (65...90).contains($0) } ? code : "US"
@@ -51,14 +51,14 @@ actor PodcastService {
   /// Stores a show opened from search or an address so it can be shown before its feed
   /// loads. Returns the stored identifier.
   func open(_ show: PodcastShow) async throws -> String {
-    try await catalog.open(show)
+    try await store.open(show)
   }
 
   /// Loads a show's feed into the store unless it was fetched recently.
   @discardableResult
   func refresh(_ show: PodcastShow, force: Bool = false) async throws -> String {
-    let resolved = await catalog.resolved(show)
-    if !force, let fetchedAt = await catalog.validators(for: resolved.id)?.fetchedAt,
+    let resolved = await reader.resolved(show)
+    if !force, let fetchedAt = await reader.validators(for: resolved.id)?.fetchedAt,
       fetchedAt.timeIntervalSinceNow > -Self.feedLifetime
     {
       return resolved.id
@@ -90,7 +90,7 @@ actor PodcastService {
         group.addTask { _ = try? await self.refresh(show, force: force) }
       }
     }
-    try? await catalog.prune(keeping: await referencedEpisodeIDs())
+    try? await store.prune()
   }
 
   /// Searches the directory for episodes and loads their shows so the results can be
@@ -111,7 +111,7 @@ actor PodcastService {
     var shows: [String: PodcastShow] = [:]
     for record in response.results where record.kind == "podcast-episode" {
       guard let show = record.show else { continue }
-      let id = await catalog.identifier(for: show)
+      let id = await reader.identifier(for: show)
       guard shows[id] != nil || shows.count < 4 else { continue }
       shows[id] = show
       candidates.append((record, id))
@@ -129,7 +129,7 @@ actor PodcastService {
     var ids: [String] = []
     for (record, showID) in candidates {
       guard let stored = loaded[showID] ?? nil,
-        let episode = record.match(in: await catalog.knownEpisodes(for: stored)),
+        let episode = record.match(in: await reader.archive(of: stored).episodes),
         seen.insert(episode.id).inserted
       else { continue }
       ids.append(episode.id)
@@ -147,7 +147,7 @@ actor PodcastService {
     var seen = Set<String>()
     var result: [PodcastShow] = []
     for show in shows {
-      let known = await catalog.resolved(show)
+      let known = await reader.resolved(show)
       if seen.insert(known.id).inserted { result.append(known) }
     }
     return result
@@ -157,7 +157,7 @@ actor PodcastService {
     guard let url = PodcastURL.https(show.feedURL.absoluteString) else {
       throw PodcastServiceError.invalidURL
     }
-    let validators = await catalog.validators(for: show.id)
+    let validators = await reader.validators(for: show.id)
     var request = URLRequest(url: url)
     request.setValue(
       "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.3",
@@ -169,34 +169,37 @@ actor PodcastService {
     let response = try await http.fetch(request, limit: 16 * 1_024 * 1_024)
     try Task.checkCancellation()
     if response.http.statusCode == 304, validators?.fetchedAt != nil {
-      try await catalog.recordValidation(
+      try await store.recordValidation(
         for: show.id, at: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
         lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"))
       return show.id
     }
     let canonical = response.canonicalURL
-    let id = await catalog.identifier(for: show, resolvedURL: canonical)
+    let id = await reader.identifier(for: show, resolvedURL: canonical)
     let basis = PodcastShow(
       id: id, title: show.title, author: show.author, summary: show.summary, feedURL: canonical,
       artworkURL: show.artworkURL, websiteURL: show.websiteURL, directoryID: show.directoryID,
       isSerial: show.isSerial)
-    let known = await catalog.knownEpisodes(for: id)
-    let feed = try await Self.parse(
-      response.data, baseURL: response.http.url ?? canonical, source: basis, known: known)
+    let validation = FeedValidation(
+      fetchedAt: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
+      lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"), requestedURL: url)
+    let update = try await Self.update(
+      parsing: response.data, baseURL: response.http.url ?? canonical, source: basis,
+      archive: await reader.archive(of: id), validation: validation)
     try Task.checkCancellation()
-    try await catalog.store(
-      feed, fetchedAt: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
-      lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"), requestedURL: url,
-      referenced: await referencedEpisodeIDs())
+    try await store.apply(update)
     return id
   }
 
+  /// Parses a feed and compares it with the stored episodes, off the main thread.
   @concurrent
-  private static func parse(
-    _ data: Data, baseURL: URL, source: PodcastShow, known: [PodcastEpisode]
-  ) async throws -> PodcastFeed {
-    try PodcastFeedParser.parse(
-      data, baseURL: baseURL, source: source, previous: nil, referenced: known)
+  private static func update(
+    parsing data: Data, baseURL: URL, source: PodcastShow, archive: EpisodeArchive,
+    validation: FeedValidation
+  ) async throws -> FeedUpdate {
+    let feed = try PodcastFeedParser.parse(
+      data, baseURL: baseURL, source: source, previous: nil, referenced: archive.episodes)
+    return FeedUpdate(feed, comparedWith: archive, validation: validation)
   }
 
   private func searchDirectory(_ parameters: [URLQueryItem]) async throws -> DirectoryResponse {

@@ -86,7 +86,9 @@ final class PodvelinModel {
     self.library = library
     self.downloads = downloads
     self.playback = playback
-    catalog = PodcastService(container: container) { [queue] in queue.referencedEpisodeIDs }
+    catalog = PodcastService(
+      container: container,
+      store: CatalogStore(context: context) { [queue] in queue.referencedEpisodeIDs })
     automation = ShowAutomation(
       context: context, library: library, downloads: downloads, playback: playback)
     preferenceUpdates = Task { [weak self, preferences] in

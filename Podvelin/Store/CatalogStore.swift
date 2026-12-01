@@ -1,22 +1,55 @@
 import Foundation
 import SwiftData
 
-/// Writes publisher metadata into the store off the main thread. User state on the same
-/// records, such as follows, saves, and progress, is edited on the main context; the two
-/// touch different properties.
-///
-/// Each call works in a context of its own on this actor, so it reads what the main context
-/// saved since the previous call. A `@ModelActor` would run its work on the thread that
-/// calls it, which can be the main thread.
-actor CatalogStore {
+/// A show's stored episodes, as a feed refresh compares them.
+struct EpisodeArchive: Sendable {
+  var episodes: [PodcastEpisode] = []
+  /// Stored episodes the publisher stopped listing.
+  var unlisted: Set<String> = []
+}
+
+/// A feed response's validators and the address it was requested at.
+struct FeedValidation: Sendable {
+  let fetchedAt: Date
+  let etag: String?
+  let lastModified: String?
+  let requestedURL: URL
+}
+
+/// What a parsed feed changes in its stored show, worked out off the main thread against
+/// the episodes stored when the feed was requested.
+struct FeedUpdate: Sendable {
+  let show: PodcastShow
+  let added: [PodcastEpisode]
+  let changed: [PodcastEpisode]
+  /// Stored episodes the feed no longer lists.
+  let missing: [String]
+  let validation: FeedValidation
+
+  init(_ feed: PodcastFeed, comparedWith archive: EpisodeArchive, validation: FeedValidation) {
+    let stored = Dictionary(
+      archive.episodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    show = feed.show
+    added = feed.episodes.filter { stored[$0.id] == nil }
+    changed = feed.episodes.filter { episode in
+      guard let previous = stored[episode.id] else { return false }
+      return previous != episode || archive.unlisted.contains(episode.id)
+    }
+    let listed = Set(feed.episodes.map(\.id))
+    missing = stored.keys.filter { !listed.contains($0) }
+    self.validation = validation
+  }
+}
+
+/// Reads the catalog off the main thread. Each call reads in a context of its own, so it
+/// sees what the main context saved before it. A `@ModelActor` would run its work on the
+/// thread that calls it, which can be the main thread.
+actor CatalogReader {
   struct Validators: Sendable {
     let fetchedAt: Date?
     let etag: String?
     let lastModified: String?
   }
-
-  /// Unfollowed shows that were opened recently stay available offline.
-  private static let retainedShows = 96
 
   private let container: ModelContainer
 
@@ -24,112 +57,160 @@ actor CatalogStore {
     container = modelContainer
   }
 
+  private var records: CatalogRecords { CatalogRecords(ModelContext(container)) }
+
   /// The stored identity for a show found in the directory or entered by address. A show
   /// opened at an address the publisher moved belongs to the show already stored at the
   /// address it moved to.
   func identifier(for show: PodcastShow, resolvedURL: URL? = nil) -> String {
-    Writer(container).identifier(for: show, resolvedURL: resolvedURL)
+    records.identifier(for: show, resolvedURL: resolvedURL)
   }
 
   /// Directory metadata combined with what the show's feed provided.
   func resolved(_ source: PodcastShow) -> PodcastShow {
-    Writer(container).resolved(source)
+    records.resolved(source)
   }
 
   func validators(for id: String) -> Validators? {
-    Writer(container).show(id: id).map {
+    records.show(id: id).map {
       Validators(fetchedAt: $0.fetchedAt, etag: $0.etag, lastModified: $0.lastModified)
     }
   }
 
   /// Every stored episode of a show, so a refresh keeps their identities.
-  func knownEpisodes(for id: String) -> [PodcastEpisode] {
-    Writer(container).show(id: id)?.episodes.map(\.metadata) ?? []
+  func archive(of id: String) -> EpisodeArchive {
+    guard let episodes = records.show(id: id)?.episodes else { return EpisodeArchive() }
+    return EpisodeArchive(
+      episodes: episodes.map(\.metadata),
+      unlisted: Set(episodes.lazy.filter { !$0.isListedInFeed }.map(\.id)))
+  }
+}
+
+/// Writes publisher metadata in the main context, where the library, player, and downloads
+/// record follows, saves, and progress. A second context saving the same records would
+/// write back every value it had read, undoing a change made meanwhile, and would decide
+/// which episodes to keep from what it read earlier. Feeds are fetched, parsed, and compared
+/// off the main thread; only their changes are applied here, a batch at a time.
+@MainActor
+final class CatalogStore {
+  /// Unfollowed shows that were opened recently stay available offline.
+  private static let retainedShows = 96
+  /// Episodes written per step, so a large feed doesn't hold up the main thread.
+  private static let batchSize = 50
+
+  private let context: ModelContext
+  private let referencedEpisodeIDs: () -> Set<String>
+
+  init(context: ModelContext, referencedEpisodeIDs: @escaping () -> Set<String> = { [] }) {
+    self.context = context
+    self.referencedEpisodeIDs = referencedEpisodeIDs
   }
 
   /// Makes sure a show opened from search exists before its feed loads.
   func open(_ source: PodcastShow) throws -> String {
-    let writer = Writer(container)
-    let show = writer.resolved(source)
-    let stored = writer.show(id: show.id) ?? writer.insert(show)
+    let records = CatalogRecords(context)
+    let show = records.resolved(source)
+    let stored = records.show(id: show.id) ?? records.insert(show)
     stored.lastOpenedAt = .now
     if stored.directoryID == nil, let directory = show.directoryID {
       stored.directoryID = directory
     }
     if stored.artworkURL == nil, let artwork = show.artworkURL { stored.artworkURL = artwork }
-    try writer.context.save()
+    try context.save()
     return show.id
   }
 
   func recordValidation(for id: String, at date: Date, etag: String?, lastModified: String?) throws
   {
-    let writer = Writer(container)
-    guard let show = writer.show(id: id) else { return }
+    guard let show = CatalogRecords(context).show(id: id) else { return }
     show.fetchedAt = date
     if let etag { show.etag = etag }
     if let lastModified { show.lastModified = lastModified }
-    try writer.context.save()
+    try context.save()
   }
 
-  /// Applies a parsed feed. Episodes the publisher no longer lists are kept while anything
-  /// refers to them and removed otherwise.
-  func store(
-    _ feed: PodcastFeed, fetchedAt: Date, etag: String?, lastModified: String?,
-    requestedURL: URL, referenced: Set<String>
-  ) throws {
-    let writer = Writer(container)
-    let show = writer.show(id: feed.show.id) ?? writer.insert(feed.show)
-    show.update(from: feed.show)
-    show.fetchedAt = fetchedAt
-    show.etag = etag
-    show.lastModified = lastModified
-    writer.addAlias(PodcastURL.digest(requestedURL.absoluteString), for: show.id, replacing: true)
-    writer.addAlias(PodcastURL.digest(show.feedURL.absoluteString), for: show.id, replacing: false)
+  /// Applies a parsed feed's changes and saves them together. Episodes the publisher no
+  /// longer lists are kept while anything refers to them and removed otherwise, judged when
+  /// each batch is written.
+  func apply(_ update: FeedUpdate) async throws {
+    let records = CatalogRecords(context)
+    let show = records.show(id: update.show.id) ?? records.insert(update.show)
+    show.update(from: update.show)
+    records.addAlias(for: update.validation.requestedURL, to: show.id, replacing: true)
+    records.addAlias(for: show.feedURL, to: show.id, replacing: false)
+    try context.save()
 
-    var existing = Dictionary(
-      show.episodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    for metadata in feed.episodes {
-      if let episode = existing.removeValue(forKey: metadata.id) {
-        episode.update(from: metadata)
-      } else {
-        writer.context.insert(Episode(metadata, show: show))
+    try await inBatches(update.added) { batch in
+      let stored = Set(try episodes(batch.map(\.id)).map(\.id))
+      for metadata in batch where !stored.contains(metadata.id) {
+        context.insert(Episode(metadata, show: show))
       }
     }
-    for episode in existing.values {
-      if episode.hasUserState || referenced.contains(episode.id) {
-        if episode.isListedInFeed { episode.isListedInFeed = false }
-      } else {
-        writer.context.delete(episode)
+    try await inBatches(update.changed) { batch in
+      let metadata = Dictionary(batch.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      for episode in try episodes(metadata.keys) {
+        if let latest = metadata[episode.id] { episode.update(from: latest) }
       }
     }
-    try writer.context.save()
+    try await inBatches(update.missing) { batch in
+      let referenced = referencedEpisodeIDs()
+      for episode in try episodes(batch) {
+        if episode.hasUserState || referenced.contains(episode.id) {
+          if episode.isListedInFeed { episode.isListedInFeed = false }
+        } else {
+          context.delete(episode)
+        }
+      }
+    }
+    // Last, so a refresh that stops part way requests the whole feed again.
+    show.fetchedAt = update.validation.fetchedAt
+    show.etag = update.validation.etag
+    show.lastModified = update.validation.lastModified
+    try context.save()
   }
 
   /// Removes unfollowed shows beyond the most recently opened ones, unless one of their
   /// episodes is still in use.
-  func prune(keeping referenced: Set<String>) throws {
-    let writer = Writer(container)
-    let unfollowed = FetchDescriptor<Show>(
+  func prune() throws {
+    var unfollowed = FetchDescriptor<Show>(
       predicate: #Predicate { $0.followedAt == nil },
       sortBy: [SortDescriptor(\.lastOpenedAt, order: .reverse)])
-    let shows = try writer.context.fetch(unfollowed)
+    unfollowed.fetchOffset = Self.retainedShows
+    let referenced = referencedEpisodeIDs()
     var removed = false
-    for show in shows.dropFirst(Self.retainedShows)
+    for show in try context.fetch(unfollowed)
     where !show.episodes.contains(where: { $0.hasUserState || referenced.contains($0.id) }) {
-      writer.context.delete(show)
+      context.delete(show)
       removed = true
     }
-    if removed { try writer.context.save() }
+    if removed { try context.save() }
+  }
+
+  /// Writes a batch at a time, letting other work on the main thread run between them. A
+  /// save per batch would cost more than the batch itself.
+  private func inBatches<Element>(
+    _ elements: [Element], _ write: (ArraySlice<Element>) throws -> Void
+  ) async throws {
+    for start in stride(from: 0, to: elements.count, by: Self.batchSize) {
+      try Task.checkCancellation()
+      try write(elements[start..<min(start + Self.batchSize, elements.count)])
+      await Task.yield()
+    }
+  }
+
+  private func episodes(_ ids: some Sequence<String>) throws -> [Episode] {
+    let ids = Set(ids)
+    return try context.fetch(
+      FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) }))
   }
 }
 
-/// One call's view of the store. It lives only for the call that made it.
-private struct Writer {
+/// Show and feed address lookups in one context.
+private struct CatalogRecords {
   let context: ModelContext
 
-  init(_ container: ModelContainer) {
-    context = ModelContext(container)
-    context.autosaveEnabled = false
+  init(_ context: ModelContext) {
+    self.context = context
   }
 
   func show(id: String) -> Show? {
@@ -154,13 +235,6 @@ private struct Writer {
     return show.id
   }
 
-  private func alias(for url: URL) -> String? {
-    let digest = PodcastURL.digest(url.absoluteString)
-    var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
-    descriptor.fetchLimit = 1
-    return try? context.fetch(descriptor).first?.showID
-  }
-
   func resolved(_ source: PodcastShow) -> PodcastShow {
     let id = identifier(for: source, resolvedURL: nil)
     guard let stored = show(id: id) else {
@@ -176,7 +250,8 @@ private struct Writer {
       directoryID: stored.directoryID ?? source.directoryID, isSerial: stored.isSerial)
   }
 
-  func addAlias(_ digest: String, for id: String, replacing: Bool) {
+  func addAlias(for url: URL, to id: String, replacing: Bool) {
+    let digest = PodcastURL.digest(url.absoluteString)
     var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
     descriptor.fetchLimit = 1
     if let alias = try? context.fetch(descriptor).first {
@@ -184,5 +259,12 @@ private struct Writer {
     } else {
       context.insert(FeedAlias(digest: digest, showID: id))
     }
+  }
+
+  private func alias(for url: URL) -> String? {
+    let digest = PodcastURL.digest(url.absoluteString)
+    var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
+    descriptor.fetchLimit = 1
+    return try? context.fetch(descriptor).first?.showID
   }
 }

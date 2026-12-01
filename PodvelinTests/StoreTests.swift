@@ -135,9 +135,22 @@ struct StoreTests {
     #expect(continuations.last?.context == nil)
   }
 
+  /// A feed compared with the stored episodes off the main thread, as a refresh does.
+  private func update(
+    _ feed: PodcastFeed, reading container: ModelContainer,
+    requestedURL: URL = Fixtures.feedURL, etag: String? = nil
+  ) async -> FeedUpdate {
+    let archive = await CatalogReader(modelContainer: container).archive(of: feed.show.id)
+    return FeedUpdate(
+      feed, comparedWith: archive,
+      validation: FeedValidation(
+        fetchedAt: .now, etag: etag, lastModified: nil, requestedURL: requestedURL))
+  }
+
   @Test func feedRefreshKeepsIdentityProgressAndReferencedEpisodes() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
-    let catalog = CatalogStore(modelContainer: container)
+    let context = container.mainContext
+    let catalog = CatalogStore(context: context)
     let first = PodcastFeed(
       show: Fixtures.show,
       episodes: [
@@ -145,11 +158,8 @@ struct StoreTests {
         Fixtures.episode("saved", published: .now),
         Fixtures.episode("dropped", published: .now),
       ])
-    try await catalog.store(
-      first, fetchedAt: .now, etag: "1", lastModified: nil, requestedURL: Fixtures.feedURL,
-      referenced: [])
+    try await catalog.apply(await update(first, reading: container, etag: "1"))
 
-    let context = container.mainContext
     let stored = try context.fetch(FetchDescriptor<Episode>())
     try #require(stored.count == 3)
     stored.first { $0.id == "kept" }?.recordProgress(120, duration: nil, at: .now)
@@ -161,9 +171,7 @@ struct StoreTests {
       episodes: [
         Fixtures.episode("kept", published: .now, audio: "https://cdn.example.com/a.mp3?t=2")
       ])
-    try await catalog.store(
-      refreshed, fetchedAt: .now, etag: "2", lastModified: nil, requestedURL: Fixtures.feedURL,
-      referenced: [])
+    try await catalog.apply(await update(refreshed, reading: container, etag: "2"))
 
     let after = try ModelContext(container).fetch(FetchDescriptor<Episode>())
     let byID = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0) })
@@ -171,13 +179,57 @@ struct StoreTests {
     #expect(byID["kept"]?.progress == 120)
     #expect(byID["saved"]?.isListedInFeed == false)
     #expect(byID["dropped"] == nil)
-    #expect(await catalog.validators(for: Fixtures.show.id)?.etag == "2")
+    let reader = CatalogReader(modelContainer: container)
+    #expect(await reader.validators(for: Fixtures.show.id)?.etag == "2")
   }
 
-  @Test func showListsEpisodesTheCatalogSavesFromItsOwnContext() async throws {
+  /// A Save, listening progress, or Play Next can land between comparing a feed and
+  /// applying it. Each survives, and an episode the feed dropped meanwhile stays while
+  /// anything refers to it.
+  @Test func refreshKeepsChangesMadeWhileTheFeedWasCompared() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
-    let catalog = CatalogStore(modelContainer: container)
-    let id = try await catalog.open(Fixtures.show)
+    let context = container.mainContext
+    var queued = Set<String>()
+    let catalog = CatalogStore(context: context) { queued }
+    let first = PodcastFeed(
+      show: Fixtures.show,
+      episodes: [
+        Fixtures.episode("updated", published: .now, audio: "https://cdn.example.com/a.mp3?t=1"),
+        Fixtures.episode("saved", published: .now),
+        Fixtures.episode("queued", published: .now),
+      ])
+    try await catalog.apply(await update(first, reading: container))
+
+    // The publisher changes one enclosure and drops the other two episodes.
+    let refresh = await update(
+      PodcastFeed(
+        show: Fixtures.show,
+        episodes: [
+          Fixtures.episode("updated", published: .now, audio: "https://cdn.example.com/a.mp3?t=2")
+        ]), reading: container)
+    let stored = try context.fetch(FetchDescriptor<Episode>())
+    let byID = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0) })
+    byID["updated"]?.savedAt = .now
+    byID["updated"]?.recordProgress(123, duration: nil, at: .now)
+    byID["saved"]?.savedAt = .now
+    try context.save()
+    queued.insert("queued")
+    try await catalog.apply(refresh)
+
+    let after = try ModelContext(container).fetch(FetchDescriptor<Episode>())
+    let reread = Dictionary(uniqueKeysWithValues: after.map { ($0.id, $0) })
+    #expect(reread["updated"]?.audioURL.query == "t=2")
+    #expect(reread["updated"]?.isSaved == true)
+    #expect(reread["updated"]?.progress == 123)
+    #expect(reread["saved"]?.isSaved == true)
+    #expect(reread["saved"]?.isListedInFeed == false)
+    #expect(reread["queued"]?.isListedInFeed == false)
+  }
+
+  @Test func showListsStoredEpisodesInEitherOrder() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(context: container.mainContext)
+    let id = try catalog.open(Fixtures.show)
     let show = try #require(
       try container.mainContext.fetch(FetchDescriptor<Show>(predicate: #Predicate { $0.id == id }))
         .first)
@@ -190,9 +242,7 @@ struct StoreTests {
         Fixtures.episode("old", published: Fixtures.date(daysAgo: 2)),
         Fixtures.episode("new", published: Fixtures.date(daysAgo: 1)),
       ])
-    try await catalog.store(
-      feed, fetchedAt: .now, etag: nil, lastModified: nil, requestedURL: Fixtures.feedURL,
-      referenced: [])
+    try await catalog.apply(await update(feed, reading: container))
 
     #expect(show.episodes(in: .newest).map(\.id) == ["new", "old", "undated"])
     #expect(show.episodes(in: .oldest).map(\.id) == ["old", "new", "undated"])
@@ -205,7 +255,8 @@ struct StoreTests {
   @Test(arguments: [false, true])
   func movedFeedStaysOneShow(newAddressFirst: Bool) async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
-    let catalog = CatalogStore(modelContainer: container)
+    let catalog = CatalogStore(context: container.mainContext)
+    let reader = CatalogReader(modelContainer: container)
     let oldURL = URL(string: "https://old.example.com/feed.xml")!
     let newURL = URL(string: "https://new.example.com/feed.xml")!
     func listing(_ url: URL) -> PodcastShow {
@@ -215,16 +266,14 @@ struct StoreTests {
     }
     // Opens a listing and stores its feed, which always ends at the new address.
     func load(_ source: PodcastShow) async throws -> String {
-      _ = try await catalog.open(source)
-      let id = await catalog.identifier(
-        for: await catalog.resolved(source), resolvedURL: newURL)
+      _ = try catalog.open(source)
+      let id = await reader.identifier(for: await reader.resolved(source), resolvedURL: newURL)
       let feed = PodcastFeed(
         show: PodcastShow(
           id: id, title: "Moved", author: "", summary: "", feedURL: newURL, artworkURL: nil),
         episodes: [Fixtures.episode("e1", published: .now)])
-      try await catalog.store(
-        feed, fetchedAt: .now, etag: nil, lastModified: nil, requestedURL: source.feedURL,
-        referenced: [])
+      try await catalog.apply(
+        await update(feed, reading: container, requestedURL: source.feedURL))
       return id
     }
 
@@ -235,7 +284,7 @@ struct StoreTests {
     #expect(first == second)
     let shows = try ModelContext(container).fetch(FetchDescriptor<Show>())
     #expect(shows.filter { !$0.isPlaceholder }.map(\.id) == [first])
-    #expect(await catalog.resolved(listing(oldURL)).id == first)
+    #expect(await reader.resolved(listing(oldURL)).id == first)
   }
 
   /// The same episode with a place in a show and in a playlist: only the active context's

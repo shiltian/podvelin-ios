@@ -25,7 +25,7 @@ The PodvelinTests target uses Swift Testing. It covers playback contexts and que
 
 | Folder | Responsibility |
 | --- | --- |
-| `Store` | The SwiftData schema (`Show`, `Episode`, `Playlist`, `PlaylistItem`, `PlaybackContextRecord`, `Download`, `FeedAlias`), the container, and feed ingestion on a model actor. Every screen, the player, CarPlay, and downloads read the same records. |
+| `Store` | The SwiftData schema (`Show`, `Episode`, `Playlist`, `PlaylistItem`, `PlaybackContextRecord`, `Download`, `FeedAlias`), the container, and feed ingestion, which parses and compares feeds off the main thread and applies the changes in the main context. Every screen, the player, CarPlay, and downloads read the same records. |
 | `Discovery` | Apple directory search, the HTTPS feed client and parser, and HTML-to-text conversion. |
 | `Library` | Follows, saves, playlists, played state, and per-show settings resolved against the app's settings. |
 | `Playback` | `PlaybackQueue` owns each context's saved place and continuation. `PlaybackController` loads and plays the current episode through `PodcastAudioEngine` and the gain tap. |
