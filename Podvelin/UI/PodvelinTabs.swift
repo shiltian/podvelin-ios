@@ -55,8 +55,6 @@ struct PodvelinTabs: View {
         PlaylistPicker(episode: episode)
       case .transcript(let episode):
         EpisodeTranscript(episode: episode)
-      case .settings:
-        SettingsScreen()
       case .showSettings(let show):
         ShowSettingsScreen(show: show)
       }

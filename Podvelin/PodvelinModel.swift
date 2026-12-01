@@ -18,14 +18,12 @@ enum PodvelinRoute: Hashable {
 enum PodvelinSheet: Identifiable {
   case addToPlaylist(PodcastEpisode)
   case transcript(PodcastEpisode)
-  case settings
   case showSettings(PodcastShow)
 
   var id: String {
     switch self {
     case .addToPlaylist(let episode): "playlist-" + episode.id
     case .transcript(let episode): "transcript-" + episode.id
-    case .settings: "settings"
     case .showSettings(let show): "show-settings-" + show.id
     }
   }
@@ -50,6 +48,7 @@ final class PodvelinModel {
   @ObservationIgnored private var newEpisodeRequest = UUID()
   @ObservationIgnored private var ingestedFeeds: [PodcastShow.ID: Date] = [:]
   @ObservationIgnored private var resumeRequest = UUID()
+  @ObservationIgnored private var preferenceUpdates: Task<Void, Never>?
 
   init() {
     let preferences = AppPreferences()
@@ -76,6 +75,17 @@ final class PodvelinModel {
         + downloads.episodeReferences(for: showID)
     }
     showAutomation = ShowAutomation(library: library, downloads: downloads, playback: playback)
+    preferenceUpdates = Task { [weak self, preferences] in
+      var previous = preferences.values
+      for await values in Observations({ preferences.values }) where values != previous {
+        self?.applyPreferenceChanges(from: previous)
+        previous = values
+      }
+    }
+  }
+
+  isolated deinit {
+    preferenceUpdates?.cancel()
   }
 
   func restorePlayback() async {
@@ -178,11 +188,7 @@ final class PodvelinModel {
 
   func loadNewEpisodes(refresh: Bool = false, automationOnly: Bool = false) async {
     await restorePlayback()
-    guard !Task.isCancelled else { return }
-    let previous = preferences.values
-    preferences.reload()
-    applyPreferenceChanges(from: previous)
-    guard library.loadError == nil else { return }
+    guard !Task.isCancelled, library.loadError == nil else { return }
     let request = UUID()
     if !automationOnly { newEpisodeRequest = request }
     let followed = library.followedShows
@@ -237,20 +243,14 @@ final class PodvelinModel {
     }
   }
 
-  func editGlobalPreferences(_ edit: (AppPreferences) -> Void) {
-    let previous = preferences.values
-    edit(preferences)
-    applyPreferenceChanges(from: previous)
-    if previous.downloads.automatic != preferences.values.downloads.automatic {
-      Task { await loadNewEpisodes(automationOnly: true) }
-    }
-  }
-
   private func applyPreferenceChanges(from previous: AppPreferences.Values) {
     let current = preferences.values
     guard current != previous else { return }
     playback.applyAudioPreferences(from: previous)
     if current.downloads != previous.downloads { showAutomation.scheduleMaintenance() }
+    if current.downloads.automatic != previous.downloads.automatic {
+      Task { await loadNewEpisodes(automationOnly: true) }
+    }
     if current.showOrders.playback != previous.showOrders.playback,
       case .show(let id) = playback.context
     {

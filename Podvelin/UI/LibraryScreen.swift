@@ -11,6 +11,10 @@ struct LibraryScreen: View {
         InlineIssue(title: "Library Unavailable", detail: error)
           .listRowBackground(Color.clear)
       }
+      if let error = model.playback.persistenceError {
+        InlineIssue(title: "Playback Storage Unavailable", detail: error)
+          .listRowBackground(Color.clear)
+      }
 
       Section {
         link("Shows", icon: "waveform", count: model.library.followedShows.count, route: .shows)
@@ -35,11 +39,8 @@ struct LibraryScreen: View {
     .background(PodvelinStyle.background.ignoresSafeArea())
     .navigationTitle("Library")
     .toolbar {
-      ToolbarItemGroup(placement: .topBarTrailing) {
-        if model.library.followedShows.isEmpty {
-          Button("Find Podcasts", systemImage: "plus", action: openSearch)
-        }
-        Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+      if model.library.followedShows.isEmpty {
+        Button("Find Podcasts", systemImage: "plus", action: openSearch)
       }
     }
     .sheet(isPresented: $create) {

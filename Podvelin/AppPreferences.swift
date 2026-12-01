@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 @MainActor
 @Observable
@@ -35,13 +36,25 @@ final class AppPreferences {
 
   private let defaults: UserDefaults
   private(set) var values = Values()
+  @ObservationIgnored private var observer: NSObjectProtocol?
 
+  /// Settings → Apps → Podvelin edits these defaults while Podvelin is in the background,
+  /// so they are read again whenever the app becomes active.
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     reload()
+    observer = NotificationCenter.default.addObserver(
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.reload() }
+    }
   }
 
-  func reload() {
+  isolated deinit {
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+  }
+
+  private func reload() {
     let policy =
       defaults.string(forKey: Key.automaticDownloads.rawValue)
       .flatMap(AutomaticDownloadPolicy.init(rawValue:)) ?? .off
@@ -63,47 +76,9 @@ final class AppPreferences {
     if updated != values { values = updated }
   }
 
-  func setAutomaticDownloads(_ policy: AutomaticDownloadPolicy) {
-    guard values.downloads.automatic.policy != policy else { return }
-    defaults.set(policy.rawValue, forKey: Key.automaticDownloads.rawValue)
-    values.downloads.automatic = AutomaticDownloadRule(
-      policy: policy, enabledAt: activationDate(for: policy))
-  }
-
-  func setRemovePlayedDownloads(_ enabled: Bool) {
-    guard values.downloads.removePlayed != enabled else { return }
-    defaults.set(enabled, forKey: Key.removePlayedDownloads.rawValue)
-    values.downloads.removePlayed = enabled
-  }
-
   func setPlaybackRate(_ rate: Double) {
     defaults.set(rate, forKey: Key.playbackSpeed.rawValue)
     values.playbackRate = rate
-  }
-
-  func setPlaybackGain(_ gain: Double) {
-    defaults.set(gain, forKey: Key.playbackGain.rawValue)
-    values.playbackGain = gain
-  }
-
-  func setShowOrders(_ orders: ShowOrders) {
-    if orders.display != values.showOrders.display {
-      defaults.set(orders.display?.rawValue ?? "showType", forKey: Key.showDisplayOrder.rawValue)
-    }
-    if orders.playback != values.showOrders.playback {
-      defaults.set(orders.playback?.rawValue ?? "showType", forKey: Key.showPlaybackOrder.rawValue)
-    }
-    if orders != values.showOrders { values.showOrders = orders }
-  }
-
-  func setPlaylistOrders(_ orders: EpisodeOrders) {
-    if orders.display != values.playlistOrders.display {
-      defaults.set(orders.display.rawValue, forKey: Key.playlistDisplayOrder.rawValue)
-    }
-    if orders.playback != values.playlistOrders.playback {
-      defaults.set(orders.playback.rawValue, forKey: Key.playlistPlaybackOrder.rawValue)
-    }
-    if orders != values.playlistOrders { values.playlistOrders = orders }
   }
 
   func migrateLibrary(

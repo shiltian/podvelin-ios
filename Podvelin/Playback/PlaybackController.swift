@@ -526,13 +526,6 @@ final class PlaybackController {
     applyGain()
   }
 
-  func setDefaultGain(_ decibels: Double) {
-    let bounded = Self.boundedGain(decibels)
-    guard restored, bounded != defaultGain else { return }
-    preferences.setPlaybackGain(bounded)
-    if !hasShowGainOverride { setGain(bounded) }
-  }
-
   func applyAudioPreferences(from previous: AppPreferences.Values) {
     guard restored else { return }
     if previous.playbackRate != defaultRate { refreshRate() }

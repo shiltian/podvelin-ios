@@ -106,17 +106,14 @@ struct PlaybackTransport: View {
 struct RateMenu: View {
   @Environment(PodvelinModel.self) private var model
   var showsIcon = false
-  var usesDefault = false
 
   var body: some View {
     let playback = model.playback
-    let rate = usesDefault ? playback.defaultRate : playback.rate
+    let rate = playback.rate
     Menu {
       Picker(
         "Playback Speed",
-        selection: Binding(
-          get: { usesDefault ? playback.defaultRate : playback.rate },
-          set: { usesDefault ? playback.setDefaultRate($0) : playback.setRate($0) })
+        selection: Binding(get: { playback.rate }, set: { playback.setRate($0) })
       ) {
         ForEach(PlaybackController.rates, id: \.self) { rate in
           Text(PodvelinStyle.rate(rate)).tag(rate)
