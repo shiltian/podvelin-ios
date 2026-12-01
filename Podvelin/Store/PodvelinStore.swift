@@ -6,8 +6,8 @@ enum PodvelinStore {
     URL.applicationSupportDirectory.appending(path: "Podvelin/Podvelin.store")
   }
 
-  static func makeContainer(inMemory: Bool = false) throws -> ModelContainer {
-    let schema = Schema(versionedSchema: PodvelinSchemaV1.self)
+  static func makeContainer(inMemory: Bool = false, at url: URL = url) throws -> ModelContainer {
+    let schema = Schema(versionedSchema: PodvelinSchemaV2.self)
     let configuration: ModelConfiguration
     if inMemory {
       configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -22,6 +22,10 @@ enum PodvelinStore {
 }
 
 enum PodvelinMigrationPlan: SchemaMigrationPlan {
-  static var schemas: [any VersionedSchema.Type] { [PodvelinSchemaV1.self] }
-  static var stages: [MigrationStage] { [] }
+  static var schemas: [any VersionedSchema.Type] {
+    [PodvelinSchemaV1.self, PodvelinSchemaV2.self]
+  }
+  static var stages: [MigrationStage] {
+    [.lightweight(fromVersion: PodvelinSchemaV1.self, toVersion: PodvelinSchemaV2.self)]
+  }
 }

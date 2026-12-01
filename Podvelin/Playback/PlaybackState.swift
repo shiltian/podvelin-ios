@@ -93,6 +93,13 @@ struct PlaybackReference: Codable, Hashable, Sendable {
   let episodeID: String
 }
 
+/// A position a context recorded while playing one of its occurrences.
+struct PlaybackCheckpoint: Codable, Equatable, Sendable {
+  let entryID: String
+  let position: Double
+  let recordedAt: Date
+}
+
 /// The stored state of one context: the current occurrence and position, Play Next items,
 /// and the continuation built from the context's playback order.
 struct ContextPlayback: Codable, Equatable, Sendable {

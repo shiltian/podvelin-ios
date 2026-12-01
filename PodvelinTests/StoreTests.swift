@@ -114,6 +114,65 @@ struct StoreTests {
     #expect(reopened.items(limit: 1).map(\.entry.episode.id) == ["e2"])
   }
 
+  /// After a relaunch a context resumes from its own last checkpoint, whatever happened to
+  /// the episode's progress: a replay of a played episode keeps its position, and marking the
+  /// episode played and unplayed leaves the place alone.
+  @Test func relaunchResumesEachContextFromItsOwnCheckpoint() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let entries = (1...2).map {
+      PlaybackEntry(episode: episode("e\($0)", in: show, context: context))
+    }
+    let place = PlaybackContextID.show(show.id)
+    let start = Date(timeIntervalSinceReferenceDate: 0)
+    func minutes(_ count: Double) -> Date { start.addingTimeInterval(count * 60) }
+    let queue = PlaybackQueue(context: context)
+    queue.start(place, entries: entries, startingAt: "e1", position: 0, now: start)
+    let replayed = try #require(queue.current?.episode)
+    replayed.finish(at: start)
+    queue.checkpoint(120, duration: nil, now: minutes(1))
+    queue.recordProgress(540, duration: nil, now: minutes(8))
+    try queue.save()
+
+    let reopened = PlaybackQueue(context: ModelContext(container))
+    #expect(reopened.resumePoint(for: place)?.position == 540)
+
+    reopened.checkpoint(540, duration: nil, now: minutes(9))
+    let marked = try #require(reopened.current?.episode)
+    marked.setPlayed(true, at: minutes(10), addingToHistory: true)
+    marked.setPlayed(false, at: minutes(11), addingToHistory: true)
+    try reopened.save()
+    #expect(
+      PlaybackQueue(context: ModelContext(container)).resumePoint(for: place)?.position == 540)
+  }
+
+  /// A store saved before contexts recorded checkpoints opens with its places intact.
+  @Test func storeFromTheFirstSchemaOpens() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    let state = try #require(
+      ContextPlayback(
+        entries: [PlaybackReference(id: "e1", episodeID: "e1")], startingAt: "e1", position: 12,
+        now: .now))
+    do {
+      let schema = Schema(versionedSchema: PodvelinSchemaV1.self)
+      let first = try ModelContainer(
+        for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+      let context = ModelContext(first)
+      context.insert(PodvelinSchemaV1.PlaybackContextRecord(context: .show("s1"), state: state))
+      try context.save()
+    }
+
+    let container = try PodvelinStore.makeContainer(at: url)
+    let records = try ModelContext(container).fetch(FetchDescriptor<PlaybackContextRecord>())
+    #expect(records.map(\.state) == [state])
+    #expect(records.first?.checkpoint == nil)
+  }
+
   @Test func continuePlayingListsEachContextAndStrayProgress() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext

@@ -5,12 +5,14 @@ typealias Show = PodvelinSchemaV1.Show
 typealias Episode = PodvelinSchemaV1.Episode
 typealias Playlist = PodvelinSchemaV1.Playlist
 typealias PlaylistItem = PodvelinSchemaV1.PlaylistItem
-typealias PlaybackContextRecord = PodvelinSchemaV1.PlaybackContextRecord
+typealias PlaybackContextRecord = PodvelinSchemaV2.PlaybackContextRecord
 typealias Download = PodvelinSchemaV1.Download
 typealias FeedAlias = PodvelinSchemaV1.FeedAlias
 
 /// Every show, episode, playlist, listening position, and download lives in this one store.
 /// Feed refreshes update the same records the library, player, and downloads use.
+///
+/// Each later version redeclares only the models it changes.
 enum PodvelinSchemaV1: VersionedSchema {
   static let versionIdentifier = Schema.Version(1, 0, 0)
 
@@ -224,6 +226,35 @@ enum PodvelinSchemaV1: VersionedSchema {
     init(digest: String, showID: String) {
       self.digest = digest
       self.showID = showID
+    }
+  }
+}
+
+/// Contexts record their place while they play, apart from the state the queue shows.
+enum PodvelinSchemaV2: VersionedSchema {
+  static let versionIdentifier = Schema.Version(2, 0, 0)
+
+  static var models: [any PersistentModel.Type] {
+    [
+      Show.self, Episode.self, Playlist.self, PlaylistItem.self, PlaybackContextRecord.self,
+      Download.self, FeedAlias.self,
+    ]
+  }
+
+  /// The saved place, continuation, and Play Next items of one show, playlist, or episode.
+  @Model
+  final class PlaybackContextRecord {
+    @Attribute(.unique) var key: String
+    var state: ContextPlayback
+    var isActive: Bool
+    /// The position recorded while the context plays. It's kept out of `state`, which
+    /// everything showing the queue reads, so steady listening doesn't rewrite the queue.
+    var checkpoint: PlaybackCheckpoint?
+
+    init(context: PlaybackContextID, state: ContextPlayback) {
+      key = context.key
+      self.state = state
+      isActive = false
     }
   }
 }

@@ -13,7 +13,7 @@ final class PlaybackQueue {
   init(context: ModelContext) {
     self.context = context
     records = (try? context.fetch(FetchDescriptor<PlaybackContextRecord>())) ?? []
-    catchUpActivePlace()
+    restoreCheckpoints()
   }
 
   var active: PlaybackContextRecord? { records.first(where: \.isActive) }
@@ -174,26 +174,40 @@ final class PlaybackQueue {
     guard let active, position.isFinite, position >= 0 else { return }
     active.state.position = position
     active.state.updatedAt = now
-    recordProgress(position, duration: duration, now: now)
+    if active.checkpoint != nil { active.checkpoint = nil }
+    recordEpisodeProgress(position, duration: duration, now: now)
   }
 
-  /// Records a position on the playing episode only. The active context's place, which
-  /// shares its stored value with the queue, is saved when playback pauses or moves, so
-  /// steady listening doesn't rewrite the queue.
+  /// Records a position while playing, on the episode and as the active context's
+  /// checkpoint. The context's place, which shares its stored value with the queue, is
+  /// saved when playback pauses or moves, so steady listening doesn't rewrite the queue.
   func recordProgress(_ position: Double, duration: TimeInterval?, now: Date = .now) {
-    guard let reference = active?.state.current, position.isFinite, position >= 0 else { return }
+    guard let active, let reference = active.state.current, position.isFinite, position >= 0
+    else { return }
+    active.checkpoint = PlaybackCheckpoint(
+      entryID: reference.id, position: position, recordedAt: now)
+    recordEpisodeProgress(position, duration: duration, now: now)
+  }
+
+  private func recordEpisodeProgress(_ position: Double, duration: TimeInterval?, now: Date) {
+    guard let reference = active?.state.current else { return }
     episode(id: reference.episodeID)?.recordProgress(position, duration: duration, at: now)
   }
 
-  /// If the app ended while playing, the episode's progress is newer than the active
-  /// context's place. Only the active context records progress while it plays.
-  private func catchUpActivePlace() {
-    guard let active, let reference = active.state.current,
-      let episode = episode(id: reference.episodeID), !episode.isPlayed,
-      let listened = episode.lastListenedAt, listened > active.state.updatedAt
-    else { return }
-    active.state.position = episode.progress
-    active.state.updatedAt = listened
+  /// If the app ended while playing, a context's checkpoint is newer than its place. It
+  /// counts only for the occurrence it was recorded for, so a played episode's replay keeps
+  /// its position and marking an episode played elsewhere doesn't move the place.
+  private func restoreCheckpoints() {
+    for record in records {
+      guard let checkpoint = record.checkpoint else { continue }
+      if checkpoint.entryID == record.state.current?.id,
+        checkpoint.recordedAt > record.state.updatedAt
+      {
+        record.state.position = checkpoint.position
+        record.state.updatedAt = checkpoint.recordedAt
+      }
+      record.checkpoint = nil
+    }
   }
 
   func removeContext(_ id: PlaybackContextID) {
