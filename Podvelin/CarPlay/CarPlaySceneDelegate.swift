@@ -39,32 +39,42 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  private struct Home: Equatable {
-    struct ResumeItem: Equatable {
-      let point: PlaybackContinuation
-      let detail: String
-      let isPlaying: Bool
+  /// A row's visible content and what selecting it does.
+  private struct ListRow {
+    struct Content: Equatable {
+      /// What the row stands for, such as an episode, or a continuation with its place.
+      let id: AnyHashable
+      let title: String
+      var detail: String? = nil
+      var symbol: String? = nil
+      var artwork: URL? = nil
+      var disclosure = false
+      var isPlaying = false
     }
 
-    let continuing: [ResumeItem]
-    let newEpisodes: [Episode]
-    let playingID: String?
+    let content: Content
+    let action: (CarPlaySceneDelegate, @escaping () -> Void) -> Void
+  }
 
-    @MainActor init(model: PodvelinModel, limit: Int) {
-      let playback = model.playback
-      let latest =
-        (try? model.container.mainContext.fetch(HomeEpisodeScope.newEpisodes(limit: limit))) ?? []
-      let resumeLimit = latest.isEmpty ? limit : (limit + 1) / 2
-      continuing = playback.queue.continuations.prefix(resumeLimit).map { point in
-        ResumeItem(
-          point: point, detail: model.contextName(point.context) ?? point.episode.showTitle,
-          isPlaying: playback.isPlaying && playback.isCurrent(point))
-      }
-      let resumed = Set(continuing.map(\.point.episode.id))
-      newEpisodes = Array(
-        latest.lazy.filter { !resumed.contains($0.id) }.prefix(limit - continuing.count))
-      playingID = playback.isPlaying ? playback.currentEpisode?.id : nil
+  private struct RowGroup {
+    var header: String? = nil
+    let rows: [ListRow]
+
+    var shown: Shown { Shown(header: header, rows: rows.map(\.content)) }
+
+    struct Shown: Equatable {
+      let header: String?
+      let rows: [ListRow.Content]
     }
+  }
+
+  /// A list that follows the store and playback. Its rows are worked out again after each
+  /// change, and it's redrawn only when what they show changed, such as a finished download
+  /// or a title the publisher edited.
+  private struct LiveList {
+    weak var template: CPListTemplate?
+    let groups: (CarPlaySceneDelegate) -> [RowGroup]
+    var shown: [RowGroup.Shown]?
   }
 
   private struct Selection: Equatable, Sendable {
@@ -93,9 +103,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private var pendingPlayback: Task<Void, Never>?
   private var playbackRequest: UUID?
   private var deferredSections: [ObjectIdentifier: (CPListTemplate, [CPListSection])] = [:]
-  private weak var queueTemplate: CPListTemplate?
-  private weak var homeTemplate: CPListTemplate?
-  private var displayedHome: Home?
+  private var liveLists: [LiveList] = []
   private var listLimit = 0
 
   func templateApplicationScene(
@@ -121,7 +129,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       library.updateSections(
         self.sections(
           LibraryPage.allCases.prefix(self.listLimit).map { page in
-            self.row(page.title, symbol: page.symbol, disclosure: true) { $0.open(page) }
+            self.row(
+              ListRow.Content(
+                id: page.title, title: page.title, symbol: page.symbol, disclosure: true)
+            ) { $0.open(page) }
           }))
       home.showsSpinnerWhileEmpty = false
       home.emptyViewTitleVariants = [String(localized: "No Recent Episodes")]
@@ -152,23 +163,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     pendingPlayback = nil
     playbackRequest = nil
     deferredSections.removeAll()
-    queueTemplate = nil
-    homeTemplate = nil
-    displayedHome = nil
+    liveLists.removeAll()
     interfaceController = nil
     CPNowPlayingTemplate.shared.remove(self)
     CPNowPlayingTemplate.shared.isUpNextButtonEnabled = false
   }
 
-  /// Rebuilds Home when playback changes or a feed refresh saves new episodes, and Up Next
-  /// when the queue changes.
+  /// Keeps Home and the other followed lists current as playback and the store change, and
+  /// the Up Next button enabled while the queue has episodes.
   private func observePlayback(in home: CPListTemplate) {
-    homeTemplate = home
-    displayedHome = nil
+    follow(home, groups: { $0.homeGroups() })
     storeChanges = Task { [weak self] in
       for await _ in NotificationCenter.default.notifications(named: ModelContext.didSave) {
         guard let self, !Task.isCancelled else { return }
-        self.refreshHome()
+        self.refreshLists()
       }
     }
     let limit = listLimit
@@ -179,72 +187,111 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
           model.playback.queue.items(limit: limit).map(\.id)
         )
       }
-      var previousQueue: [String] = []
       for await (_, _, queue) in updates {
         guard let self, !Task.isCancelled else { return }
-        self.refreshHome()
-        guard queue != previousQueue else { continue }
-        if queue.isEmpty != previousQueue.isEmpty {
-          CPNowPlayingTemplate.shared.isUpNextButtonEnabled = !queue.isEmpty
+        self.refreshLists()
+        let hasQueue = !queue.isEmpty
+        if CPNowPlayingTemplate.shared.isUpNextButtonEnabled != hasQueue {
+          CPNowPlayingTemplate.shared.isUpNextButtonEnabled = hasQueue
         }
-        if let template = self.queueTemplate {
-          let items = model.playback.queue.items(limit: limit)
-          self.update(template, sections: self.sections(self.queueRows(items)))
-        }
-        previousQueue = queue
       }
     }
   }
 
-  private func refreshHome() {
-    guard let template = homeTemplate else { return }
-    let contents = Home(model: model, limit: min(16, listLimit))
-    guard contents != displayedHome else { return }
-    updateHome(template, with: contents)
-    displayedHome = contents
+  /// Makes a list that follows the store and playback.
+  private func liveList(
+    _ title: String, empty: String, groups: @escaping (CarPlaySceneDelegate) -> [RowGroup]
+  ) -> CPListTemplate {
+    let current = groups(self)
+    let template = CPListTemplate(title: title, sections: sections(current))
+    template.emptyViewTitleVariants = [empty]
+    // Lists popped since the last push stop following; this one is pushed next.
+    let presented = presentedTemplates
+    liveLists.removeAll { list in !presented.contains { $0 === list.template } }
+    liveLists.append(LiveList(template: template, groups: groups, shown: current.map(\.shown)))
+    return template
   }
 
-  private func updateHome(_ template: CPListTemplate, with home: Home) {
-    let resume = home.continuing.map { entry in
-      let item = playbackRow(
-        entry.point.episode.title, detail: entry.detail, artwork: entry.point.episode.artworkURL,
-        matching: { $0.isCurrent(entry.point) },
-        select: { $0.model.playOrPause(entry.point) })
-      item.isPlaying = entry.isPlaying
-      return item
+  /// The tabs and the templates pushed over them.
+  private var presentedTemplates: [CPTemplate] {
+    guard let controller = interfaceController else { return [] }
+    let tabs = (controller.rootTemplate as? CPTabBarTemplate)?.templates ?? []
+    return tabs + controller.templates
+  }
+
+  private func follow(
+    _ template: CPListTemplate, groups: @escaping (CarPlaySceneDelegate) -> [RowGroup]
+  ) {
+    liveLists.append(LiveList(template: template, groups: groups))
+    refreshLists()
+  }
+
+  /// Redraws each followed list whose rows show something new.
+  private func refreshLists() {
+    liveLists.removeAll { $0.template == nil }
+    for index in liveLists.indices {
+      guard let template = liveLists[index].template else { continue }
+      let current = liveLists[index].groups(self)
+      let shown = current.map(\.shown)
+      guard shown != liveLists[index].shown else { continue }
+      liveLists[index].shown = shown
+      update(template, sections: sections(current))
     }
-    let latest = home.newEpisodes.map { episode in
-      let item = episodeRow(episode)
-      item.isPlaying = episode.id == home.playingID
-      return item
+  }
+
+  private func homeGroups() -> [RowGroup] {
+    let limit = min(16, listLimit)
+    let playback = model.playback
+    let latest = fetch(HomeEpisodeScope.newEpisodes(limit: limit))
+    let resumeLimit = latest.isEmpty ? limit : (limit + 1) / 2
+    let continuing = playback.queue.continuations.prefix(resumeLimit)
+    let resume = continuing.map { point in
+      playbackRow(
+        ListRow.Content(
+          id: point, title: point.episode.title,
+          detail: model.contextName(point.context) ?? point.episode.showTitle,
+          artwork: point.episode.artworkURL,
+          isPlaying: playback.isPlaying && playback.isCurrent(point)),
+        matching: { $0.isCurrent(point) },
+        select: { $0.model.playOrPause(point) })
     }
-    update(
-      template,
-      sections: sections(resume, header: String(localized: "Continue Playing"))
-        + sections(latest, header: String(localized: "New Episodes")))
+    let resumed = Set(continuing.map(\.episode.id))
+    let playingID = playback.isPlaying ? playback.currentEpisode?.id : nil
+    let new = latest.lazy.filter { !resumed.contains($0.id) }.prefix(limit - resume.count)
+      .map { self.episodeRow($0, isPlaying: $0.id == playingID) }
+    return [
+      RowGroup(header: String(localized: "Continue Playing"), rows: resume),
+      RowGroup(header: String(localized: "New Episodes"), rows: Array(new)),
+    ]
   }
 
   private func open(_ page: LibraryPage) {
-    let rows: [CPListItem]
+    show(liveList(page.title, empty: page.emptyTitle) { [RowGroup(rows: $0.rows(of: page))] })
+  }
+
+  private func rows(of page: LibraryPage) -> [ListRow] {
     switch page {
     case .downloads:
-      rows = fetch(LibraryQuery.downloads).lazy
+      fetch(LibraryQuery.downloads).lazy
         .compactMap { $0.status == .available ? $0.episode : nil }
         .prefix(listLimit).map { self.episodeRow($0) }
     case .saved:
-      rows = fetch(LibraryQuery.savedEpisodes).prefix(listLimit).map { episodeRow($0) }
+      fetch(LibraryQuery.savedEpisodes).prefix(listLimit).map { episodeRow($0) }
     case .shows:
-      rows = fetch(LibraryQuery.followedShows).prefix(listLimit).map { show in
-        row(show.title, detail: show.author, artwork: show.artworkURL, disclosure: true) {
-          $0.open(show)
-        }
+      fetch(LibraryQuery.followedShows).prefix(listLimit).map { show in
+        row(
+          ListRow.Content(
+            id: show.id, title: show.title, detail: show.author, artwork: show.artworkURL,
+            disclosure: true)
+        ) { $0.open(show) }
       }
     case .playlists:
-      rows = fetch(LibraryQuery.playlists).prefix(listLimit).map { playlist in
-        row(playlist.name, disclosure: true) { $0.open(playlist) }
+      fetch(LibraryQuery.playlists).prefix(listLimit).map { playlist in
+        row(ListRow.Content(id: playlist.id, title: playlist.name, disclosure: true)) {
+          $0.open(playlist)
+        }
       }
     }
-    show(list(page.title, empty: page.emptyTitle, rows: rows))
   }
 
   private func open(_ show: Show) {
@@ -272,7 +319,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let episodes = show.episodes(in: model.library.orders(for: show).display, limit: listLimit)
     let rows = episodes.map { episode in
       playbackRow(
-        episode.title, artwork: episode.artworkURL,
+        ListRow.Content(id: episode.id, title: episode.title, artwork: episode.artworkURL),
         matching: {
           $0.isCurrent(episode.id, as: PlaybackOccurrence(context: context, entryID: episode.id))
         },
@@ -281,32 +328,43 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     guard loaded || !rows.isEmpty else { return }
     template.showsSpinnerWhileEmpty = false
     template.emptyViewTitleVariants = [String(localized: "No Episodes")]
-    update(template, sections: sections(Array(rows)))
+    update(template, sections: sections(rows))
   }
 
   private func open(_ playlist: Playlist) {
+    show(
+      liveList(playlist.name, empty: String(localized: "No Episodes")) {
+        [RowGroup(rows: $0.rows(of: playlist))]
+      })
+  }
+
+  private func rows(of playlist: Playlist) -> [ListRow] {
+    guard playlist.modelContext != nil, !playlist.isDeleted else { return [] }
     let context = PlaybackContextID.playlist(playlist.id)
     let items = model.library.items(in: playlist, order: playlist.displayOrder).prefix(listLimit)
-    let rows = items.compactMap { item -> CPListItem? in
+    return items.compactMap { item in
       guard let episode = item.episode else { return nil }
       return playbackRow(
-        episode.title, detail: episode.showTitle, artwork: episode.artworkURL,
+        ListRow.Content(
+          id: item.id, title: episode.title, detail: episode.showTitle,
+          artwork: episode.artworkURL),
         matching: {
           $0.isCurrent(
             episode.id, as: PlaybackOccurrence(context: context, entryID: item.id.uuidString))
         },
         select: { $0.model.playOrPause(item, in: playlist) })
     }
-    show(list(playlist.name, empty: String(localized: "No Episodes"), rows: rows))
   }
 
   private func fetch<Model: PersistentModel>(_ descriptor: FetchDescriptor<Model>) -> [Model] {
     (try? model.container.mainContext.fetch(descriptor)) ?? []
   }
 
-  private func episodeRow(_ episode: Episode) -> CPListItem {
+  private func episodeRow(_ episode: Episode, isPlaying: Bool = false) -> ListRow {
     playbackRow(
-      episode.title, detail: episode.showTitle, artwork: episode.artworkURL,
+      ListRow.Content(
+        id: episode.id, title: episode.title, detail: episode.showTitle,
+        artwork: episode.artworkURL, isPlaying: isPlaying),
       matching: { $0.isCurrent(episode.id) },
       select: { $0.model.playOrPause(episode, resumingLatestProgress: true) })
   }
@@ -318,18 +376,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func showQueue() {
     guard interfaceController != nil else { return }
-    let rows = queueRows(model.playback.queue.items(limit: listLimit))
-    let template = list(
-      String(localized: "Up Next"), empty: String(localized: "Queue Is Empty"), rows: rows)
-    queueTemplate = template
-    show(template)
+    show(
+      liveList(String(localized: "Up Next"), empty: String(localized: "Queue Is Empty")) {
+        [RowGroup(rows: $0.queueRows())]
+      })
   }
 
-  private func queueRows(_ queue: [PlaybackQueueItem]) -> [CPListItem] {
-    queue.map { queued in
-      playbackRow(
-        queued.entry.episode.title, detail: queued.entry.episode.showTitle,
-        artwork: queued.entry.episode.artworkURL, matching: { $0.currentEntryID == queued.id },
+  private func queueRows() -> [ListRow] {
+    model.playback.queue.items(limit: listLimit).map { queued in
+      let episode = queued.entry.episode
+      return playbackRow(
+        ListRow.Content(
+          id: queued.id, title: episode.title, detail: episode.showTitle,
+          artwork: episode.artworkURL),
+        matching: { $0.currentEntryID == queued.id },
         select: { scene in
           guard scene.model.playback.queue.items.contains(where: { $0.id == queued.id }) else {
             return
@@ -457,14 +517,21 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  private func list(_ title: String, empty: String, rows: [CPListItem] = []) -> CPListTemplate {
-    let template = CPListTemplate(title: title, sections: sections(rows))
+  private func list(_ title: String, empty: String) -> CPListTemplate {
+    let template = CPListTemplate(title: title, sections: [])
     template.emptyViewTitleVariants = [empty]
     return template
   }
 
-  private func sections(_ rows: [CPListItem], header: String? = nil) -> [CPListSection] {
-    rows.isEmpty ? [] : [CPListSection(items: rows, header: header, sectionIndexTitle: nil)]
+  private func sections(_ rows: [ListRow]) -> [CPListSection] {
+    sections([RowGroup(rows: rows)])
+  }
+
+  private func sections(_ groups: [RowGroup]) -> [CPListSection] {
+    groups.filter { !$0.rows.isEmpty }.map { group in
+      CPListSection(
+        items: group.rows.map(item(for:)), header: group.header, sectionIndexTitle: nil)
+    }
   }
 
   private func update(_ template: CPListTemplate, sections: [CPListSection]) {
@@ -477,36 +544,32 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   private func row(
-    _ title: String, detail: String? = nil, symbol: String? = nil, artwork: URL? = nil,
-    disclosure: Bool = false, action: @escaping (CarPlaySceneDelegate) -> Void
-  ) -> CPListItem {
-    selectableRow(
-      title, detail: detail, symbol: symbol, artwork: artwork, disclosure: disclosure
-    ) { scene, complete in
+    _ content: ListRow.Content, action: @escaping (CarPlaySceneDelegate) -> Void
+  ) -> ListRow {
+    ListRow(content: content) { scene, complete in
       action(scene)
       complete()
     }
   }
 
   private func playbackRow(
-    _ title: String, detail: String? = nil, artwork: URL?,
-    matching: @escaping (PlaybackController) -> Bool,
+    _ content: ListRow.Content, matching: @escaping (PlaybackController) -> Bool,
     select: @escaping (CarPlaySceneDelegate) async -> Void
-  ) -> CPListItem {
-    selectableRow(title, detail: detail, artwork: artwork) { scene, complete in
+  ) -> ListRow {
+    ListRow(content: content) { scene, complete in
       scene.startPlayback(matching: matching, select: select, complete: complete)
     }
   }
 
-  private func selectableRow(
-    _ title: String, detail: String?, symbol: String? = nil, artwork: URL? = nil,
-    disclosure: Bool = false,
-    action: @escaping (CarPlaySceneDelegate, @escaping () -> Void) -> Void
-  ) -> CPListItem {
+  private func item(for row: ListRow) -> CPListItem {
+    let content = row.content
     let item = CPListItem(
-      text: title, detailText: detail, image: symbol.flatMap(UIImage.init(systemName:)))
-    item.accessoryType = disclosure ? .disclosureIndicator : .none
-    if let artwork { loadArtwork(artwork, into: item) }
+      text: content.title, detailText: content.detail,
+      image: content.symbol.flatMap(UIImage.init(systemName:)))
+    item.accessoryType = content.disclosure ? .disclosureIndicator : .none
+    item.isPlaying = content.isPlaying
+    if let artwork = content.artwork { loadArtwork(artwork, into: item) }
+    let action = row.action
     item.handler = { [weak self] _, complete in
       guard let self, self.interfaceController != nil else {
         complete()
