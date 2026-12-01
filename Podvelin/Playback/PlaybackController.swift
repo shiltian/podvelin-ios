@@ -227,22 +227,6 @@ final class PlaybackController {
     }
   }
 
-  // MARK: Listening state
-
-  func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) {
-    let now = Date.now
-    for episode in episodes where episode.isPlayed != played {
-      episode.setPlayed(played, at: now, addingToHistory: addingToHistory)
-    }
-    save()
-  }
-
-  func removeFromHistory(_ episode: Episode) {
-    guard !episode.isHiddenFromHistory else { return }
-    episode.isHiddenFromHistory = true
-    save()
-  }
-
   // MARK: Transport
 
   func togglePlayback() {

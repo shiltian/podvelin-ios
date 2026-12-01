@@ -69,7 +69,9 @@ struct PlayedEpisodeAction: View {
     Button(
       played ? "Mark Unplayed" : "Mark Played", systemImage: played ? "circle" : "checkmark.circle"
     ) {
-      model.playback.setPlayed(!played, for: [episode], addingToHistory: true)
+      model.perform {
+        try model.library.setPlayed(!played, for: [episode], addingToHistory: true)
+      }
     }
   }
 }

@@ -159,7 +159,7 @@ struct HistoryScreen: View {
           EpisodeCell(episode: episode)
             .swipeActions {
               Button("Delete", systemImage: "trash", role: .destructive) {
-                model.playback.removeFromHistory(episode)
+                model.perform { try model.library.removeFromHistory(episode) }
               }
             }
         }

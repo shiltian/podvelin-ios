@@ -98,6 +98,24 @@ final class Library {
     try save()
   }
 
+  /// Marks episodes played or unplayed. A single episode marked from its menu also enters
+  /// listening history; marking a whole show doesn't.
+  func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) throws {
+    let now = Date.now
+    for episode in episodes where episode.isPlayed != played {
+      episode.setPlayed(played, at: now, addingToHistory: addingToHistory)
+    }
+    try save()
+  }
+
+  /// Hides an episode from history. Its listening progress is kept, and playing it again
+  /// brings it back.
+  func removeFromHistory(_ episode: Episode) throws {
+    guard !episode.isHiddenFromHistory else { return }
+    episode.isHiddenFromHistory = true
+    try save()
+  }
+
   // MARK: Playlists
 
   @discardableResult
