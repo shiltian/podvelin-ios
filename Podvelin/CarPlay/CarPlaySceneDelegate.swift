@@ -208,7 +208,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func updateHome(_ template: CPListTemplate, with home: Home) {
     let resume = home.continuing.map { entry in
       let item = playbackRow(
-        entry.point.episode.title, detail: entry.detail,
+        entry.point.episode.title, detail: entry.detail, artwork: entry.point.episode.artworkURL,
         matching: { $0.isCurrent(entry.point.episode.id, as: entry.point.occurrence) },
         select: { $0.model.playOrPause(entry.point) })
       item.isPlaying = entry.isPlaying
@@ -236,7 +236,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       rows = fetch(LibraryQuery.savedEpisodes).prefix(listLimit).map { episodeRow($0) }
     case .shows:
       rows = fetch(LibraryQuery.followedShows).prefix(listLimit).map { show in
-        row(show.title, detail: show.author, disclosure: true) { $0.open(show) }
+        row(show.title, detail: show.author, artwork: show.artworkURL, disclosure: true) {
+          $0.open(show)
+        }
       }
     case .playlists:
       rows = fetch(LibraryQuery.playlists).prefix(listLimit).map { playlist in
@@ -270,7 +272,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let episodes = show.episodes(in: model.library.orders(for: show).display).prefix(listLimit)
     let rows = episodes.map { episode in
       playbackRow(
-        episode.title,
+        episode.title, artwork: episode.artworkURL,
         matching: {
           $0.isCurrent(episode.id, as: PlaybackOccurrence(context: context, entryID: episode.id))
         },
@@ -288,7 +290,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let rows = items.compactMap { item -> CPListItem? in
       guard let episode = item.episode else { return nil }
       return playbackRow(
-        episode.title, detail: episode.showTitle,
+        episode.title, detail: episode.showTitle, artwork: episode.artworkURL,
         matching: {
           $0.isCurrent(
             episode.id, as: PlaybackOccurrence(context: context, entryID: item.id.uuidString))
@@ -304,7 +306,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func episodeRow(_ episode: Episode) -> CPListItem {
     playbackRow(
-      episode.title, detail: episode.showTitle, matching: { $0.isCurrent(episode.id) },
+      episode.title, detail: episode.showTitle, artwork: episode.artworkURL,
+      matching: { $0.isCurrent(episode.id) },
       select: { $0.model.playOrPause(episode, resumingLatestProgress: true) })
   }
 
@@ -326,7 +329,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     queue.map { queued in
       playbackRow(
         queued.entry.episode.title, detail: queued.entry.episode.showTitle,
-        matching: { $0.currentEntryID == queued.id },
+        artwork: queued.entry.episode.artworkURL, matching: { $0.currentEntryID == queued.id },
         select: { scene in
           guard scene.model.playback.queue.items.contains(where: { $0.id == queued.id }) else {
             return
@@ -474,32 +477,36 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   private func row(
-    _ title: String, detail: String? = nil, symbol: String? = nil, disclosure: Bool = false,
-    action: @escaping (CarPlaySceneDelegate) -> Void
+    _ title: String, detail: String? = nil, symbol: String? = nil, artwork: URL? = nil,
+    disclosure: Bool = false, action: @escaping (CarPlaySceneDelegate) -> Void
   ) -> CPListItem {
-    selectableRow(title, detail: detail, symbol: symbol, disclosure: disclosure) {
-      scene, complete in
+    selectableRow(
+      title, detail: detail, symbol: symbol, artwork: artwork, disclosure: disclosure
+    ) { scene, complete in
       action(scene)
       complete()
     }
   }
 
   private func playbackRow(
-    _ title: String, detail: String? = nil, matching: @escaping (PlaybackController) -> Bool,
+    _ title: String, detail: String? = nil, artwork: URL?,
+    matching: @escaping (PlaybackController) -> Bool,
     select: @escaping (CarPlaySceneDelegate) async -> Void
   ) -> CPListItem {
-    selectableRow(title, detail: detail) { scene, complete in
+    selectableRow(title, detail: detail, artwork: artwork) { scene, complete in
       scene.startPlayback(matching: matching, select: select, complete: complete)
     }
   }
 
   private func selectableRow(
-    _ title: String, detail: String?, symbol: String? = nil, disclosure: Bool = false,
+    _ title: String, detail: String?, symbol: String? = nil, artwork: URL? = nil,
+    disclosure: Bool = false,
     action: @escaping (CarPlaySceneDelegate, @escaping () -> Void) -> Void
   ) -> CPListItem {
     let item = CPListItem(
       text: title, detailText: detail, image: symbol.flatMap(UIImage.init(systemName:)))
     item.accessoryType = disclosure ? .disclosureIndicator : .none
+    if let artwork { loadArtwork(artwork, into: item) }
     item.handler = { [weak self] _, complete in
       guard let self, self.interfaceController != nil else {
         complete()
@@ -508,6 +515,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       action(self, complete)
     }
     return item
+  }
+
+  /// Fills in a row's artwork from the shared artwork cache.
+  private func loadArtwork(_ url: URL, into item: CPListItem) {
+    let side = CPListItem.maximumImageSize
+    let pixels = Int(max(side.width, side.height) * 3)
+    Task { [weak item] in
+      guard let image = await ArtworkStore.shared.image(for: .init(url: url, maximumPixels: pixels))
+      else { return }
+      item?.setImage(UIImage(cgImage: image))
+    }
   }
 
   private func show(_ template: CPTemplate) {
