@@ -86,12 +86,10 @@ private struct ShowPage: View {
   @ScaledMetric(relativeTo: .body) private var followGlyphWidth = 16.0
   let show: Show
   let scope: Scope
+  let order: EpisodeOrder
   /// Called when the feed turns out to belong to another stored show.
   let moved: (Show) -> Void
-  // Queries see episodes a feed refresh saves from the catalog's context as soon as it
-  // saves; the show's `episodes` relationship can miss them.
-  @Query private var datedEpisodes: [Episode]
-  @Query private var undatedEpisodes: [Episode]
+  @Query private var firstEpisode: [Episode]
   @Query private var downloads: [Download]
 
   @State private var failure: String?
@@ -99,7 +97,7 @@ private struct ShowPage: View {
   @State private var artworkTint: Color?
   @State private var scrolledPastHeader = false
   @State private var expandsSummary = false
-  @State private var filter = ShowEpisodeFilter.all
+  @State private var filter = EpisodeFilter.all
   @State private var query = ""
   @State private var bulkAction: BulkAction?
 
@@ -108,10 +106,11 @@ private struct ShowPage: View {
   ) {
     self.show = show
     self.scope = scope
+    self.order = order
     self.moved = moved
-    let listing = EpisodeListing(showID: show.id, order: order)
-    _datedEpisodes = Query(listing.dated)
-    _undatedEpisodes = Query(listing.undated)
+    var first = Episode.listed(in: show.id)
+    first.fetchLimit = 1
+    _firstEpisode = Query(first)
     _downloads = Query(Download.ofShow(show.id))
   }
 
@@ -126,15 +125,12 @@ private struct ShowPage: View {
     }
   }
 
-  /// The listed episodes in display order.
-  private var episodes: [Episode] {
-    undatedEpisodes.isEmpty ? datedEpisodes : datedEpisodes + undatedEpisodes
-  }
-
-  private var hasEpisodes: Bool { !datedEpisodes.isEmpty || !undatedEpisodes.isEmpty }
+  private var hasEpisodes: Bool { !firstEpisode.isEmpty }
 
   private var content: some View {
-    List {
+    // A refresh ends by recording when the feed was fetched, which updates the count.
+    let episodeCount = scope == .overview && hasEpisodes ? show.listedEpisodeCount : 0
+    return List {
       if scope == .overview {
         header
           .listRowSeparator(.hidden)
@@ -155,12 +151,12 @@ private struct ShowPage: View {
 
       if hasEpisodes || show.fetchedAt != nil {
         ShowEpisodeSection(
-          show: show, orderedEpisodes: episodes, filter: filter,
-          query: query, preview: scope == .overview)
+          show: show, order: order, filter: filter, query: query, preview: scope == .overview,
+          episodeCount: episodeCount)
       }
 
       if scope == .overview {
-        ShowInformation(show: show, episodeCount: hasEpisodes ? episodes.count : nil)
+        ShowInformation(show: show, episodeCount: hasEpisodes ? episodeCount : nil)
           .listRowSeparator(.hidden)
           .listRowBackground(Color.clear)
       }
@@ -207,7 +203,7 @@ private struct ShowPage: View {
         switch action {
         case .markPlayed, .markUnplayed:
           model.perform {
-            try model.library.setPlayed(action == .markPlayed, for: episodes)
+            try model.library.setPlayed(action == .markPlayed, for: show.listedEpisodes)
           }
         case .removeDownloads:
           model.removeDownloads(for: show)
@@ -318,7 +314,7 @@ private struct ShowPage: View {
 
   private var filterPicker: some View {
     Picker(selection: $filter) {
-      ForEach(ShowEpisodeFilter.allCases) { option in
+      ForEach(EpisodeFilter.allCases) { option in
         Text(option.title).tag(option)
       }
     } label: {

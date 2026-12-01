@@ -1,10 +1,7 @@
+import SwiftData
 import SwiftUI
 
-enum ShowEpisodeFilter: CaseIterable, Identifiable {
-  case all, unplayed, saved, downloaded
-
-  var id: Self { self }
-
+extension EpisodeFilter {
   var title: LocalizedStringKey {
     switch self {
     case .all: "All Episodes"
@@ -15,15 +12,40 @@ enum ShowEpisodeFilter: CaseIterable, Identifiable {
   }
 }
 
+/// A show's episodes, or the first few of them as a preview. The filter applies in the
+/// store, so a preview fetches only the rows it shows.
 struct ShowEpisodeSection: View {
   private static let previewCount = 8
 
   @Environment(PodvelinModel.self) private var model
   let show: Show
-  let orderedEpisodes: [Episode]
-  let filter: ShowEpisodeFilter
+  let filter: EpisodeFilter
   let query: String
   let preview: Bool
+  /// Every episode the show lists, for See All.
+  let episodeCount: Int
+  @Query private var dated: [Episode]
+  @Query private var undated: [Episode]
+
+  init(
+    show: Show, order: EpisodeOrder, filter: EpisodeFilter, query: String, preview: Bool,
+    episodeCount: Int
+  ) {
+    self.show = show
+    self.filter = filter
+    self.query = query
+    self.preview = preview
+    self.episodeCount = episodeCount
+    let listing = EpisodeListing(showID: show.id, order: order, filter: filter)
+    var dated = listing.dated
+    var undated = listing.undated
+    if preview {
+      dated.fetchLimit = Self.previewCount
+      undated.fetchLimit = Self.previewCount
+    }
+    _dated = Query(dated)
+    _undated = Query(undated)
+  }
 
   var body: some View {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,7 +72,7 @@ struct ShowEpisodeSection: View {
       if episodes.isEmpty {
         if !term.isEmpty {
           ContentUnavailableView.search(text: term)
-        } else if orderedEpisodes.isEmpty {
+        } else if filter == .all {
           ContentUnavailableView("No Playable Episodes", systemImage: "waveform")
         } else {
           ContentUnavailableView {
@@ -81,9 +103,9 @@ struct ShowEpisodeSection: View {
         }
       }
 
-      if preview, orderedEpisodes.count > episodes.count {
+      if preview, episodeCount > episodes.count {
         NavigationLink(value: destination) {
-          Text("See All (\(orderedEpisodes.count.formatted()))")
+          Text("See All (\(episodeCount.formatted()))")
             .foregroundStyle(PodvelinStyle.accent)
             .frame(minHeight: 44, alignment: .leading)
         }
@@ -93,22 +115,10 @@ struct ShowEpisodeSection: View {
     .listRowBackground(Color.clear)
   }
 
-  private func visibleEpisodes(matching term: String) -> ArraySlice<Episode> {
-    let episodes = orderedEpisodes
-    let limit = preview ? Self.previewCount : episodes.count
-    if filter == .all, term.isEmpty { return episodes.prefix(limit) }
-
-    let matches: (Episode) -> Bool
-    switch filter {
-    case .all: matches = { _ in true }
-    case .unplayed: matches = { !$0.isPlayed }
-    case .saved: matches = \.isSaved
-    case .downloaded: matches = \.isDownloaded
-    }
-    return Array(
-      episodes.lazy.filter {
-        matches($0) && (term.isEmpty || $0.title.localizedStandardContains(term))
-      }.prefix(limit)
-    )[...]
+  private func visibleEpisodes(matching term: String) -> [Episode] {
+    let listed = undated.isEmpty ? dated : dated + undated
+    let matching =
+      term.isEmpty ? listed : listed.filter { $0.title.localizedStandardContains(term) }
+    return preview ? Array(matching.prefix(Self.previewCount)) : matching
   }
 }

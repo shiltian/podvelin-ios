@@ -285,6 +285,35 @@ struct StoreTests {
     #expect(reread["queued"]?.isListedInFeed == false)
   }
 
+  @Test func listingFiltersDatedAndUndatedEpisodes() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    func add(_ id: String, daysAgo: Double?) -> Episode {
+      let published = daysAgo.map { Fixtures.date(daysAgo: $0) }
+      let episode = Episode(Fixtures.episode(id, published: published), show: show)
+      context.insert(episode)
+      return episode
+    }
+    add("played", daysAgo: 1).setPlayed(true, at: .now, addingToHistory: false)
+    add("saved", daysAgo: 2).savedAt = .now
+    let failed = Download(episode: add("failed", daysAgo: 3), isAutomatic: false)
+    failed.status = .failed
+    let downloaded = Download(episode: add("downloaded", daysAgo: nil), isAutomatic: false)
+    downloaded.status = .available
+    add("unlisted", daysAgo: 4).isListedInFeed = false
+    for download in [failed, downloaded] { context.insert(download) }
+    try context.save()
+
+    #expect(show.episodes(in: .newest).map(\.id) == ["played", "saved", "failed", "downloaded"])
+    #expect(
+      show.episodes(in: .oldest, filter: .unplayed).map(\.id) == ["failed", "saved", "downloaded"])
+    #expect(show.episodes(in: .newest, filter: .saved).map(\.id) == ["saved"])
+    #expect(show.episodes(in: .newest, filter: .downloaded).map(\.id) == ["downloaded"])
+    #expect(show.listedEpisodeCount == 4)
+  }
+
   @Test func releasesSkipUndatedAndFutureEpisodes() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext

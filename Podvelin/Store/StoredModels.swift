@@ -1,6 +1,13 @@
 import Foundation
 import SwiftData
 
+/// Which of a show's episodes a list includes.
+enum EpisodeFilter: CaseIterable, Identifiable, Sendable {
+  case all, unplayed, saved, downloaded
+
+  var id: Self { self }
+}
+
 /// Fetches a show's listed episodes newest or oldest first, for views and model code alike.
 /// Undated episodes come after dated ones in both orders, as `EpisodeOrder` arranges them,
 /// so they are a separate fetch.
@@ -9,24 +16,38 @@ struct EpisodeListing {
   let undated: FetchDescriptor<Episode>
 
   /// Shows have no manual order; it lists newest first.
-  init(showID: String, order: EpisodeOrder, unplayedOnly: Bool = false) {
+  init(showID: String, order: EpisodeOrder, filter: EpisodeFilter = .all) {
     let direction: SortOrder = order == .oldest ? .forward : .reverse
-    dated = FetchDescriptor(
-      predicate: #Predicate {
-        $0.show?.id == showID && $0.isListedInFeed && $0.publishedAt != nil
-          && (!unplayedOnly || $0.playedAt == nil)
-      },
+    dated = Self.descriptor(
+      showID: showID, dated: true, filter: filter,
       sortBy: [SortDescriptor(\.publishedAt, order: direction), SortDescriptor(\.id)])
-    undated = FetchDescriptor(
+    undated = Self.descriptor(
+      showID: showID, dated: false, filter: filter, sortBy: [SortDescriptor(\.id)])
+  }
+
+  private static func descriptor(
+    showID: String, dated: Bool, filter: EpisodeFilter, sortBy: [SortDescriptor<Episode>]
+  ) -> FetchDescriptor<Episode> {
+    let unplayed = filter == .unplayed
+    let saved = filter == .saved
+    let downloaded = filter == .downloaded
+    let available = Download.Status.available
+    return FetchDescriptor(
       predicate: #Predicate {
-        $0.show?.id == showID && $0.isListedInFeed && $0.publishedAt == nil
-          && (!unplayedOnly || $0.playedAt == nil)
+        $0.show?.id == showID && $0.isListedInFeed && ($0.publishedAt != nil) == dated
+          && (!unplayed || $0.playedAt == nil) && (!saved || $0.savedAt != nil)
+          && (!downloaded || $0.download?.status == available)
       },
-      sortBy: [SortDescriptor(\.id)])
+      sortBy: sortBy)
   }
 }
 
 extension Episode {
+  /// A show's listed episodes in no particular order.
+  static func listed(in showID: String) -> FetchDescriptor<Episode> {
+    FetchDescriptor(predicate: #Predicate { $0.show?.id == showID && $0.isListedInFeed })
+  }
+
   /// A show's listed episodes published after one date and up to another, newest first.
   static func releases(of showID: String, after start: Date, through end: Date)
     -> FetchDescriptor<Episode>
@@ -61,18 +82,22 @@ extension Show {
   /// Episodes the publisher currently lists, newest first.
   var listedEpisodes: [Episode] { episodes(in: .newest) }
 
-  var hasListedEpisodes: Bool { !episodes(in: .newest, limit: 1).isEmpty }
+  var hasListedEpisodes: Bool { listedEpisodeCount > 0 }
+
+  var listedEpisodeCount: Int {
+    (try? modelContext?.fetchCount(Episode.listed(in: id))) ?? 0
+  }
 
   /// A record made for a show opened before its feed loaded, with nothing of its own yet.
   var isPlaceholder: Bool { fetchedAt == nil && followedAt == nil && !hasListedEpisodes }
 
   /// The listed episodes in an order. They are fetched rather than read through `episodes`,
   /// which can miss episodes a feed refresh just saved from the catalog's context.
-  func episodes(in order: EpisodeOrder, unplayedOnly: Bool = false, limit: Int? = nil)
+  func episodes(in order: EpisodeOrder, filter: EpisodeFilter = .all, limit: Int? = nil)
     -> [Episode]
   {
     guard let modelContext else { return [] }
-    let listing = EpisodeListing(showID: id, order: order, unplayedOnly: unplayedOnly)
+    let listing = EpisodeListing(showID: id, order: order, filter: filter)
     var dated = listing.dated
     dated.fetchLimit = limit
     let episodes = (try? modelContext.fetch(dated)) ?? []
