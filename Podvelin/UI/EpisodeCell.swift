@@ -155,8 +155,8 @@ private struct EpisodePlaybackControl: View {
 
   var body: some View {
     let playback = model.playback
-    let occurrence = continuation?.occurrence ?? self.occurrence
-    let current = playback.isCurrent(episode.id, as: occurrence)
+    let current =
+      continuation.map(playback.isCurrent) ?? playback.isCurrent(episode.id, as: occurrence)
     let state = current ? playback.controlState : .play
     let position =
       current

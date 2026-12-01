@@ -168,6 +168,33 @@ struct StoreTests {
     #expect(show.hasListedEpisodes)
   }
 
+  /// The same episode with a place in a show and in a playlist: only the active context's
+  /// place is loaded, while rows for the episode itself follow the player.
+  @Test func contextPlacesMatchTheirOwnContext() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...2).map { episode("e\($0)", in: show, context: context) }
+    let entries = episodes.map { PlaybackEntry(episode: $0) }
+    let queue = PlaybackQueue(context: context)
+    let playlist = PlaybackContextID.playlist(UUID())
+    queue.start(.show(show.id), entries: entries, startingAt: "e1", position: 120)
+    queue.start(playlist, entries: entries, startingAt: "e1", position: 600)
+    let playback = PlaybackController(
+      queue: queue, preferences: AppPreferences(defaults: isolated()))
+
+    let showPlace = try #require(queue.resumePoint(for: .show(show.id)))
+    let playlistPlace = try #require(queue.resumePoint(for: playlist))
+    #expect(!playback.isCurrent(showPlace.occurrence))
+    #expect(playback.isCurrent(playlistPlace.occurrence))
+    let continuations = queue.continuations
+    #expect(continuations.filter(playback.isCurrent).map(\.context) == [playlist])
+    #expect(playback.isCurrent("e1"))
+    #expect(
+      playback.isCurrent("e1", as: PlaybackOccurrence(context: .show(show.id), entryID: "e1")))
+  }
+
   @Test func playlistsKeepManualOrderAndDuplicates() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext

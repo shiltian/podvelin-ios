@@ -121,7 +121,7 @@ struct PlaylistScreen: View {
   }
 
   private func resumeRow(point: PlaybackResumePoint?) -> some View {
-    let current = point.map { model.playback.isCurrent($0.entry.episode.id, as: $0.occurrence) }
+    let current = point.map { model.playback.isCurrent($0.occurrence) }
     let state = current == true ? model.playback.controlState : .play
     return VStack(alignment: .leading, spacing: 10) {
       if let point {

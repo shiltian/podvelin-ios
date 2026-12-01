@@ -147,31 +147,27 @@ final class PodvelinModel {
 
   // MARK: Playback
 
-  /// Pauses or resumes the player when the episode is already loaded. Every play control
-  /// uses this so a playing episode shows and behaves the same on every screen.
-  private func togglePlaybackIfCurrent(_ episode: Episode, as occurrence: PlaybackOccurrence? = nil)
-    -> Bool
-  {
-    guard playback.isCurrent(episode.id, as: occurrence) else { return false }
+  /// Pauses or resumes the player when the control's episode or place is already loaded,
+  /// so each control shows and does the same as the player.
+  private func togglePlayback(if loaded: Bool) -> Bool {
+    guard loaded else { return false }
     playback.togglePlayback()
     return true
   }
 
   func playOrPause(_ episode: Episode, resumingLatestProgress: Bool = false) {
-    guard !togglePlaybackIfCurrent(episode) else { return }
+    guard !togglePlayback(if: playback.isCurrent(episode.id)) else { return }
     let position = resumingLatestProgress ? playback.savedPosition(for: episode) : nil
     playback.play(episode, resumingAt: position)
   }
 
   func playOrPause(_ point: PlaybackResumePoint) {
-    guard !togglePlaybackIfCurrent(point.entry.episode, as: point.occurrence) else { return }
+    guard !togglePlayback(if: playback.isCurrent(point.occurrence)) else { return }
     resume(point.context)
   }
 
   func playOrPause(_ continuation: PlaybackContinuation) {
-    guard !togglePlaybackIfCurrent(continuation.episode, as: continuation.occurrence) else {
-      return
-    }
+    guard !togglePlayback(if: playback.isCurrent(continuation)) else { return }
     if let context = continuation.context {
       resume(context)
     } else {
@@ -182,7 +178,7 @@ final class PodvelinModel {
   func playOrPause(_ episode: Episode, in show: Show) {
     let context = PlaybackContextID.show(show.id)
     let occurrence = PlaybackOccurrence(context: context, entryID: episode.id)
-    guard !togglePlaybackIfCurrent(episode, as: occurrence) else { return }
+    guard !togglePlayback(if: playback.isCurrent(episode.id, as: occurrence)) else { return }
     playback.play(context: context, entries: playbackEntries(for: show), startingAt: episode.id)
   }
 
@@ -190,7 +186,7 @@ final class PodvelinModel {
     guard let episode = item.episode else { return }
     let context = PlaybackContextID.playlist(playlist.id)
     let occurrence = PlaybackOccurrence(context: context, entryID: item.id.uuidString)
-    guard !togglePlaybackIfCurrent(episode, as: occurrence) else { return }
+    guard !togglePlayback(if: playback.isCurrent(episode.id, as: occurrence)) else { return }
     playback.play(
       context: context, entries: playbackEntries(for: playlist), startingAt: item.id.uuidString)
   }
@@ -202,9 +198,14 @@ final class PodvelinModel {
       ?? show.episodes(in: library.orders(for: show).playback, limit: 1).first
   }
 
+  /// Whether the show's Play or Resume button controls what the player has loaded. A saved
+  /// place in the show is its own; without one, Play starts an episode the player may
+  /// already have loaded from elsewhere.
   func isShowPlaying(_ show: Show) -> Bool {
-    playback.context == .show(show.id)
-      || showPlaybackTarget(show).map { playback.isCurrent($0.id) } == true
+    let context = PlaybackContextID.show(show.id)
+    if playback.context == context { return true }
+    guard playback.queue.resumePoint(for: context) == nil else { return false }
+    return showPlaybackTarget(show).map { playback.isCurrent($0.id) } == true
   }
 
   func playOrPause(_ show: Show) {

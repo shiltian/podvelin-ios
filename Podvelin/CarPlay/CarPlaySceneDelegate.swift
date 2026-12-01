@@ -58,8 +58,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       continuing = playback.queue.continuations.prefix(resumeLimit).map { point in
         ResumeItem(
           point: point, detail: model.contextName(point.context) ?? point.episode.showTitle,
-          isPlaying: playback.isPlaying
-            && playback.isCurrent(point.episode.id, as: point.occurrence))
+          isPlaying: playback.isPlaying && playback.isCurrent(point))
       }
       let resumed = Set(continuing.map(\.point.episode.id))
       newEpisodes = Array(
@@ -209,7 +208,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let resume = home.continuing.map { entry in
       let item = playbackRow(
         entry.point.episode.title, detail: entry.detail, artwork: entry.point.episode.artworkURL,
-        matching: { $0.isCurrent(entry.point.episode.id, as: entry.point.occurrence) },
+        matching: { $0.isCurrent(entry.point) },
         select: { $0.model.playOrPause(entry.point) })
       item.isPlaying = entry.isPlaying
       return item

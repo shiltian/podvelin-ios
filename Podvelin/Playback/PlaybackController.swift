@@ -97,13 +97,26 @@ final class PlaybackController {
   var isGainAvailable: Bool { currentEpisode != nil && gainLimitation == nil }
   var hasShowGainOverride: Bool { currentEpisode?.show?.gain != nil }
 
-  /// Whether an episode is the one loaded in the player. Playback state belongs to the
-  /// episode wherever it appears. An occurrence only narrows the match inside the active
-  /// context, where a playlist can list the same episode more than once.
+  /// Whether an episode is the one loaded in the player, for rows that stand for the
+  /// episode. Its state is the same wherever it appears. An occurrence only narrows the
+  /// match inside the active context, where a playlist can list the same episode twice.
   func isCurrent(_ episodeID: String, as occurrence: PlaybackOccurrence? = nil) -> Bool {
     guard currentEpisode?.id == episodeID else { return false }
     guard let occurrence, occurrence.context == context else { return true }
     return occurrence.entryID == currentEntryID
+  }
+
+  /// Whether a context's saved place is the one loaded in the player, for controls that
+  /// resume a show or playlist. The same episode loaded from elsewhere is a different place,
+  /// with its own position and upcoming episodes.
+  func isCurrent(_ place: PlaybackOccurrence) -> Bool {
+    place.context == context && place.entryID == currentEntryID
+  }
+
+  /// Whether a Continue Playing item is loaded: its context's place, or the episode when no
+  /// context holds it.
+  func isCurrent(_ continuation: PlaybackContinuation) -> Bool {
+    continuation.occurrence.map(isCurrent) ?? isCurrent(continuation.episode.id)
   }
 
   /// The resume position for a row: the context's own place when it holds this episode,
