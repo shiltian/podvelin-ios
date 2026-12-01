@@ -334,15 +334,19 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func open(_ playlist: Playlist) {
     show(
       liveList(playlist.name, empty: String(localized: "No Episodes")) {
-        [RowGroup(rows: $0.rows(of: playlist))]
+        $0.groups(of: playlist)
       })
   }
 
-  private func rows(of playlist: Playlist) -> [ListRow] {
+  /// The playlist's Resume or Play row, as on iPhone, then its episodes.
+  private func groups(of playlist: Playlist) -> [RowGroup] {
     guard playlist.modelContext != nil, !playlist.isDeleted else { return [] }
     let context = PlaybackContextID.playlist(playlist.id)
-    let items = model.library.items(in: playlist, order: playlist.displayOrder).prefix(listLimit)
-    return items.compactMap { item in
+    let playback = model.playback
+    let point = playback.queue.resumePoint(for: context)
+    let items = model.library.items(in: playlist, order: playlist.displayOrder)
+      .prefix(listLimit - 1)
+    let episodes = items.compactMap { item -> ListRow? in
       guard let episode = item.episode else { return nil }
       return playbackRow(
         ListRow.Content(
@@ -354,6 +358,21 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         },
         select: { $0.model.playOrPause(item, in: playlist) })
     }
+    guard point != nil || !episodes.isEmpty else { return [] }
+    let resume = playbackRow(
+      ListRow.Content(
+        id: context,
+        title: point == nil ? String(localized: "Play Playlist") : String(localized: "Resume"),
+        detail: point.map {
+          String(localized: "\($0.entry.episode.title) · At \(PodvelinStyle.time($0.position))")
+        } ?? String(localized: "Playback order: \(playlist.playbackOrder.title)"),
+        symbol: "play.circle", isPlaying: playback.isPlaying && playback.context == context),
+      matching: { $0.context == context },
+      select: { $0.model.playOrPause(playlist) })
+    return [
+      RowGroup(rows: [resume]),
+      RowGroup(header: String(localized: "Episodes"), rows: episodes),
+    ]
   }
 
   private func fetch<Model: PersistentModel>(_ descriptor: FetchDescriptor<Model>) -> [Model] {
