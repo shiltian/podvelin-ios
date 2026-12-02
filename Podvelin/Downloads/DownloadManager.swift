@@ -100,7 +100,6 @@ final class DownloadManager {
       }
       try remove(existing, pinned: pinned, skippingAutomatic: false)
     }
-    let skipped = episode.skipsAutomaticDownload
     if !automatic { episode.skipsAutomaticDownload = false }
     let download = Download(episode: episode, isAutomatic: automatic)
     context.insert(download)
@@ -109,11 +108,8 @@ final class DownloadManager {
     do {
       try save()
     } catch {
-      // Nothing of the download stays, so it can be started again.
+      // The record is discarded with the failed save, so the transfer goes too.
       task.cancel()
-      episode.download = nil
-      context.delete(download)
-      episode.skipsAutomaticDownload = skipped
       throw error
     }
     tasks[download.id] = task
@@ -453,7 +449,7 @@ final class DownloadManager {
 
   private func save() throws {
     do {
-      try context.save()
+      try context.saveOrDiscard()
     } catch {
       Self.log.error("Could not save downloads: \(error.localizedDescription)")
       throw DownloadError.couldNotSave

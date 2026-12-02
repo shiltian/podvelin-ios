@@ -21,6 +21,19 @@ enum PodvelinStore {
   }
 }
 
+extension ModelContext {
+  /// Saves the changes made since the last save, or discards them when the store can't take
+  /// them, so what's shown stays what's stored.
+  func saveOrDiscard() throws {
+    do {
+      try save()
+    } catch {
+      rollback()
+      throw error
+    }
+  }
+}
+
 enum PodvelinMigrationPlan: SchemaMigrationPlan {
   static var schemas: [any VersionedSchema.Type] {
     [PodvelinSchemaV1.self, PodvelinSchemaV2.self]

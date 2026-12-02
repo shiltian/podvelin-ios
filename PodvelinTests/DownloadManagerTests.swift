@@ -126,6 +126,7 @@ extension DownloadManagerTests {
     }
     try await Task.sleep(for: .milliseconds(200))
     #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(downloaded.download?.status == .available)
 
     for _ in 0..<2 {
       #expect(throws: DownloadError.couldNotSave) { try downloads.start(other, pinned: nil) }

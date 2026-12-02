@@ -239,6 +239,39 @@ struct StoreTests {
       PlaybackQueue(context: ModelContext(container)).resumePoint(for: place)?.position == 540)
   }
 
+  /// A change the store can't save is undone, so the library shows what's stored and trying
+  /// again makes the same change.
+  @Test func failedLibrarySavesUndoTheChange() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    do {
+      let context = ModelContext(try PodvelinStore.makeContainer(at: url))
+      let show = Show(Fixtures.show)
+      context.insert(show)
+      _ = episode("e1", in: show, context: context)
+      try context.save()
+    }
+    let schema = Schema(versionedSchema: PodvelinSchemaV2.self)
+    let readOnly = try ModelContainer(
+      for: schema, configurations: ModelConfiguration(schema: schema, url: url, allowsSave: false))
+    let context = readOnly.mainContext
+    let stored = try #require(try context.fetch(FetchDescriptor<Episode>()).first)
+    let library = Library(
+      context: context,
+      preferences: AppPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+
+    for _ in 0..<2 {
+      #expect(throws: LibraryError.couldNotSave) { try library.toggleSave(stored) }
+      #expect(!stored.isSaved)
+    }
+    #expect(throws: LibraryError.couldNotSave) {
+      try library.setPlayed(true, for: [stored], addingToHistory: true)
+    }
+    #expect(!stored.isPlayed && stored.lastListenedAt == nil)
+  }
+
   /// A store saved before contexts recorded checkpoints opens with its places intact.
   @Test func storeFromTheFirstSchemaOpens() throws {
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)

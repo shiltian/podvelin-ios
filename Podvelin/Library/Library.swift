@@ -192,7 +192,7 @@ final class Library {
 
   private func save() throws {
     do {
-      try context.save()
+      try context.saveOrDiscard()
     } catch {
       throw LibraryError.couldNotSave
     }
