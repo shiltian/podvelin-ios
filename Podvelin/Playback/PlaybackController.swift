@@ -135,6 +135,13 @@ final class PlaybackController {
     continuation.occurrence.map(isCurrent) ?? isCurrent(continuation.episode.id)
   }
 
+  /// A context's place as it stands: at the playing position while the player has it.
+  func resumePoint(for context: PlaybackContextID) -> PlaybackResumePoint? {
+    guard var point = queue.resumePoint(for: context) else { return nil }
+    if isCurrent(point.occurrence) { point.position = position }
+    return point
+  }
+
   // MARK: Starting playback
 
   /// Plays an episode on its own, where you last listened to it.

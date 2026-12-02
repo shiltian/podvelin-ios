@@ -52,7 +52,7 @@ struct PlaybackEntry: Identifiable, Hashable {
 struct PlaybackResumePoint: Identifiable, Hashable {
   let context: PlaybackContextID
   let entry: PlaybackEntry
-  let position: Double
+  var position: Double
   let updatedAt: Date
 
   var id: PlaybackContextID { context }

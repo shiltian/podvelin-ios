@@ -462,7 +462,7 @@ private struct ShowPlaybackButton: View {
 
   var body: some View {
     let current = model.isShowPlaying(show)
-    let point = current ? nil : model.playback.queue.resumePoint(for: .show(show.id))
+    let point = current ? nil : model.playback.resumePoint(for: .show(show.id))
     let state = current ? model.playback.controlState : .play
     if current || point != nil || hasEpisodes {
       Button {

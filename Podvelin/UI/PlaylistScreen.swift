@@ -42,7 +42,7 @@ struct PlaylistScreen: View {
   private var details: some View {
     let items = model.library.items(in: playlist, order: playlist.displayOrder)
     let context = PlaybackContextID.playlist(playlist.id)
-    let resumePoint = model.playback.queue.resumePoint(for: context)
+    let resumePoint = model.playback.resumePoint(for: context)
 
     return List {
       if items.isEmpty && resumePoint == nil {

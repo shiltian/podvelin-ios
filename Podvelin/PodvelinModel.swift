@@ -207,7 +207,7 @@ final class PodvelinModel {
   /// The episode a show's Play or Resume button starts: its saved place, or else the first
   /// episode in the show's playback order.
   func showPlaybackTarget(_ show: Show) -> Episode? {
-    playback.queue.resumePoint(for: .show(show.id))?.entry.episode
+    playback.resumePoint(for: .show(show.id))?.entry.episode
       ?? show.episodes(in: library.orders(for: show).playback, limit: 1).first
   }
 
@@ -217,7 +217,7 @@ final class PodvelinModel {
   func isShowPlaying(_ show: Show) -> Bool {
     let context = PlaybackContextID.show(show.id)
     if playback.context == context { return true }
-    guard playback.queue.resumePoint(for: context) == nil else { return false }
+    guard playback.resumePoint(for: context) == nil else { return false }
     return showPlaybackTarget(show).map { playback.isCurrent($0.id) } == true
   }
 
@@ -228,7 +228,7 @@ final class PodvelinModel {
     }
     let context = PlaybackContextID.show(show.id)
     let entries = playbackEntries(for: show)
-    if playback.queue.resumePoint(for: context) != nil {
+    if playback.resumePoint(for: context) != nil {
       playback.resume(context: context, entries: entries)
     } else if let first = entries.first {
       playback.play(context: context, entries: entries, startingAt: first.id)
@@ -237,7 +237,7 @@ final class PodvelinModel {
 
   func playOrPause(_ playlist: Playlist) {
     let context = PlaybackContextID.playlist(playlist.id)
-    if let point = playback.queue.resumePoint(for: context) {
+    if let point = playback.resumePoint(for: context) {
       playOrPause(point)
     } else if let first = playbackEntries(for: playlist).first {
       playback.play(

@@ -343,7 +343,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     guard playlist.modelContext != nil, !playlist.isDeleted else { return [] }
     let context = PlaybackContextID.playlist(playlist.id)
     let playback = model.playback
-    let point = playback.queue.resumePoint(for: context)
+    let point = playback.resumePoint(for: context)
     let items = model.library.items(in: playlist, order: playlist.displayOrder)
       .prefix(listLimit - 1)
     let episodes = items.compactMap { item -> ListRow? in

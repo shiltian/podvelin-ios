@@ -290,7 +290,7 @@ private struct PlaylistRow: View {
         CollectionIcon(symbol: "music.note.list")
         VStack(alignment: .leading, spacing: 3) {
           Text(playlist.name).font(.body.weight(.medium))
-          if let point = model.playback.queue.resumePoint(for: .playlist(playlist.id)),
+          if let point = model.playback.resumePoint(for: .playlist(playlist.id)),
             point.position > 0
           {
             Text("\(point.entry.episode.title) · \(PodvelinStyle.time(point.position))")
