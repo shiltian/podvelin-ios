@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 enum TranscriptSourceSelection: Hashable, Sendable {
   case automatic
@@ -68,40 +67,31 @@ actor TranscriptStore {
     }
   }
 
-  private struct PublisherCopy: Codable {
-    let media: StoredTranscript
-    let storedAt: Date
-    let headers: [String: String]
-
-    var policy: HTTPResourcePolicy {
-      HTTPResourcePolicy(headers: headers, storedAt: storedAt, defaultFreshness: 7 * 86_400)
-    }
-  }
-
-  private enum PublisherReply {
-    case content(TranscriptDocument, headers: [String: String])
-    case notModified(HTTPURLResponse)
-    case temporarilyUnavailable
-  }
-
   static let shared = TranscriptStore()
 
   private static let responseLimit = 8 * 1_024 * 1_024
-  private static let publisherDiskLimit = 64 * 1_024 * 1_024
-  private static let log = Logger(category: "Transcript")
 
   private let directory: URL
-  private let session: URLSession
+  private let http: PodcastHTTPClient
   private var generating: URL?
 
+  /// Transcripts made on this iPhone are kept in `directory`, and publishers' in a cache
+  /// that keeps them as their HTTP headers allow.
   init(
     directory: URL = .applicationSupportDirectory.appending(path: "Podvelin/Transcripts/v1"),
-    session: URLSession? = nil
+    cache: URL = .cachesDirectory.appending(path: "Podvelin/Transcripts"),
+    configuration: URLSessionConfiguration = .ephemeral
   ) {
     self.directory = directory
-    self.session = session ?? Self.publisherSession()
+    http = PodcastHTTPClient(
+      configuration: configuration,
+      cache: URLCache(
+        memoryCapacity: 2 * 1_024 * 1_024, diskCapacity: 64 * 1_024 * 1_024, directory: cache))
   }
 
+  /// The transcript to read for the media that plays. Automatically, that's one made on this
+  /// iPhone for that media, then the publisher's in order of preference, then one made on
+  /// this iPhone for other media. Refreshing asks the publisher again first.
   func load(
     for episode: PodcastEpisode,
     publisherEpisode: PodcastEpisode? = nil,
@@ -123,43 +113,19 @@ actor TranscriptStore {
       return saved.copy(for: edition)
     }
 
-    let cached = sources.map { publisherCopy(for: publisher, source: $0) }
-    if !refresh {
-      for saved in cached.compactMap({ $0 }) where saved.policy.expires > .now {
-        return saved.media.copy(for: edition)
-      }
-    }
-
     let device = selection == .automatic ? deviceCopy(for: episode)?.1.copy(for: edition) : nil
     if !refresh, let device, device.canSeek { return device }
 
+    // A publisher's transcript follows the media its feed lists now.
+    let published = TranscriptMediaEdition(publisher)
     var failure: (any Error)?
-    for (source, previous) in zip(sources, cached) {
+    for source in sources {
       try Task.checkCancellation()
       do {
-        let reply = try await fetch(source, previous: previous)
-        let saved: PublisherCopy
-        switch reply {
-        case .content(let document, let headers):
-          let media = StoredTranscript(
-            edition: TranscriptMediaEdition(publisher), document: document)
-          saved = PublisherCopy(media: media, storedAt: .now, headers: headers)
-        case .notModified(let response):
-          guard let previous else { throw TranscriptError.downloadFailed }
-          saved = PublisherCopy(
-            media: previous.media, storedAt: .now,
-            headers: HTTPResourcePolicy.revalidatedHeaders(previous.headers, by: response))
-        case .temporarilyUnavailable:
-          if let previous, previous.policy.allowsStale { return previous.media.copy(for: edition) }
-          throw TranscriptError.downloadFailed
-        }
-        storePublisherCopy(saved, at: publisherURL(for: episode.id, source: source))
-        return saved.media.copy(for: edition)
+        let document = try await fetch(source, refresh: refresh)
+        return Copy(document: document, canSeek: published.matches(edition))
       } catch {
         try Task.checkCancellation()
-        if let previous, previous.policy.allowsStale, HTTPResourcePolicy.canReuseAfter(error) {
-          return previous.media.copy(for: edition)
-        }
         failure = failure ?? error
       }
     }
@@ -212,7 +178,7 @@ actor TranscriptStore {
     let languages = Locale.preferredLanguages
       .compactMap { Locale(identifier: $0).language.languageCode?.identifier }
     var seen: Set<URL> = []
-    return sources.filter { Self.isPublicHTTPS($0.url) && seen.insert($0.url).inserted }
+    return sources.filter { PodcastURL.isPublicHTTPS($0.url) && seen.insert($0.url).inserted }
       .enumerated()
       .map { index, source in
         let language = source.language.flatMap {
@@ -229,41 +195,27 @@ actor TranscriptStore {
       .map(\.0)
   }
 
-  private func fetch(_ source: EpisodeTranscriptSource, previous: PublisherCopy?) async throws
-    -> PublisherReply
+  private func fetch(_ source: EpisodeTranscriptSource, refresh: Bool) async throws
+    -> TranscriptDocument
   {
-    guard Self.isPublicHTTPS(source.url) else { throw TranscriptError.unsupported }
-    var request = URLRequest(url: source.url, cachePolicy: .reloadIgnoringLocalCacheData)
+    var request = URLRequest(url: source.url)
+    if refresh { request.cachePolicy = .reloadRevalidatingCacheData }
     request.setValue(
       "text/vtt, application/x-subrip, application/json, text/html, text/plain, */*;q=0.5",
       forHTTPHeaderField: "Accept"
     )
-    request.setValue(previous?.headers["etag"], forHTTPHeaderField: "If-None-Match")
-    request.setValue(previous?.headers["last-modified"], forHTTPHeaderField: "If-Modified-Since")
-    let (bytes, response) = try await session.bytes(for: request)
-    guard let response = response as? HTTPURLResponse, let url = response.url,
-      Self.isPublicHTTPS(url)
-    else { throw TranscriptError.downloadFailed }
-    if response.statusCode == 304 { return .notModified(response) }
-    if [500, 502, 503, 504].contains(response.statusCode) { return .temporarilyUnavailable }
-    guard (200..<300).contains(response.statusCode), response.statusCode != 206 else {
+    let response: PodcastHTTPClient.Response
+    do {
+      response = try await http.fetch(request, limit: Self.responseLimit)
+    } catch PodcastServiceError.invalidURL {
+      throw TranscriptError.unsupported
+    } catch PodcastServiceError.responseTooLarge {
+      throw TranscriptError.limitExceeded
+    } catch is PodcastServiceError {
       throw TranscriptError.downloadFailed
     }
-    guard response.expectedContentLength <= Self.responseLimit else {
-      throw TranscriptError.limitExceeded
-    }
-    var payload = Data()
-    if response.expectedContentLength > 0 {
-      payload.reserveCapacity(Int(response.expectedContentLength))
-    }
-    for try await byte in bytes {
-      guard payload.count < Self.responseLimit else { throw TranscriptError.limitExceeded }
-      payload.append(byte)
-    }
-    try Task.checkCancellation()
-    let document = try TranscriptParser.parse(
-      payload, source: source, responseType: response.mimeType)
-    return .content(document, headers: HTTPResourcePolicy.headers(from: response))
+    return try TranscriptParser.parse(
+      response.data, source: source, responseType: response.http.mimeType)
   }
 
   private func deviceCopy(for episode: PodcastEpisode) -> (URL, StoredTranscript)? {
@@ -277,52 +229,6 @@ actor TranscriptStore {
       if recent == nil { recent = (url, copy) }
     }
     return recent
-  }
-
-  private func publisherCopy(for episode: PodcastEpisode, source: EpisodeTranscriptSource)
-    -> PublisherCopy?
-  {
-    read(PublisherCopy.self, at: publisherURL(for: episode.id, source: source))
-  }
-
-  @discardableResult
-  private func storePublisherCopy(_ copy: PublisherCopy, at url: URL) -> Bool {
-    guard copy.policy.allowsStorage else {
-      try? FileManager.default.removeItem(at: url)
-      return false
-    }
-    do {
-      try save(copy, at: url)
-      prunePublisherCopies()
-      return true
-    } catch {
-      Self.log.error("Could not save the publisher transcript for offline reading.")
-      return false
-    }
-  }
-
-  private func prunePublisherCopies() {
-    let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-    let files = files(in: publisherDirectory, keys: keys).compactMap { url -> (URL, Int, Date)? in
-      guard let values = try? url.resourceValues(forKeys: keys), let size = values.fileSize else {
-        return nil
-      }
-      return (url, size, values.contentModificationDate ?? .distantPast)
-    }.sorted { $0.2 < $1.2 }
-    var bytes = files.reduce(0) { $0 + $1.1 }
-    for (url, size, _) in files where bytes > Self.publisherDiskLimit {
-      if (try? FileManager.default.removeItem(at: url)) != nil { bytes -= size }
-    }
-  }
-
-  private var publisherDirectory: URL {
-    directory.appending(path: "Publisher", directoryHint: .isDirectory)
-  }
-
-  private func publisherURL(for id: PodcastEpisode.ID, source: EpisodeTranscriptSource) -> URL {
-    let identity = [id, source.url.absoluteString, source.mediaType, source.language ?? ""]
-    return publisherDirectory.appending(
-      path: PodcastURL.digest(identity.joined(separator: "\n")) + ".json")
   }
 
   private func deviceDirectory(for id: PodcastEpisode.ID) -> URL {
@@ -357,30 +263,5 @@ actor TranscriptStore {
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONEncoder().encode(value).write(to: url, options: .atomic)
-  }
-
-  private static func publisherSession() -> URLSession {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.httpShouldSetCookies = false
-    configuration.httpCookieStorage = nil
-    configuration.urlCredentialStorage = nil
-    configuration.urlCache = nil
-    configuration.timeoutIntervalForRequest = 15
-    configuration.timeoutIntervalForResource = 25
-    return URLSession(configuration: configuration, delegate: HTTPSRedirects(), delegateQueue: nil)
-  }
-
-  fileprivate nonisolated static func isPublicHTTPS(_ url: URL) -> Bool {
-    url.scheme?.lowercased() == "https" && url.host != nil && url.user == nil && url.password == nil
-  }
-}
-
-private final class HTTPSRedirects: NSObject, URLSessionTaskDelegate {
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
-  ) async -> URLRequest? {
-    guard let url = request.url, TranscriptStore.isPublicHTTPS(url) else { return nil }
-    return request
   }
 }

@@ -26,7 +26,7 @@ struct PodcastServiceTests {
     configuration.protocolClasses = [SilentFeedServer.self]
     let service = PodcastService(
       container: container, store: CatalogStore(context: container.mainContext),
-      session: URLSession(configuration: configuration))
+      configuration: configuration)
     let url = URL(string: "https://example.com/silent.xml")!
 
     let first = Task { try await service.refreshFeed(at: url) }

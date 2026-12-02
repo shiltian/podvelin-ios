@@ -56,9 +56,7 @@ protocol ReleasedEpisode {
 
 extension ReleasedEpisode {
   /// Only audio served over HTTPS is downloaded.
-  var hasSecureAudio: Bool {
-    audioURL.scheme?.lowercased() == "https" && audioURL.host != nil
-  }
+  var hasSecureAudio: Bool { PodcastURL.isPublicHTTPS(audioURL) }
 }
 
 extension PodcastEpisode: ReleasedEpisode {}

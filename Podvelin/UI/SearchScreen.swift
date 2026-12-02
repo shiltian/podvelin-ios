@@ -273,9 +273,7 @@ private struct FeedAddressSheet: View {
     guard !loading else { return }
     let entered = address.trimmingCharacters(in: .whitespacesAndNewlines)
     let urlString = entered.contains("://") ? entered : "https://" + entered
-    guard let url = URL(string: urlString), url.scheme?.lowercased() == "https", url.host != nil,
-      url.user == nil, url.password == nil
-    else {
+    guard let url = PodcastURL.https(urlString, upgradingHTTP: false) else {
       error = String(localized: "Enter a valid public HTTPS feed URL.")
       return
     }

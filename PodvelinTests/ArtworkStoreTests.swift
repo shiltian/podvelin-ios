@@ -7,9 +7,8 @@ import UniformTypeIdentifiers
 
 @testable import Podvelin
 
-/// Serves one large uncompressed image and counts the requests that reach it.
+/// Serves one large uncompressed image.
 private final class LargeArtworkServer: URLProtocol {
-  static let requests = Mutex(0)
   static let image: Data = {
     let (width, height) = (2_400, 2_000)
     let context = CGContext(
@@ -29,11 +28,10 @@ private final class LargeArtworkServer: URLProtocol {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
-    Self.requests.withLock { $0 += 1 }
     let response = HTTPURLResponse(
       url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
       headerFields: ["Content-Type": "image/tiff", "Cache-Control": "max-age=3600"])!
-    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .allowed)
     client?.urlProtocol(self, didLoad: Self.image)
     client?.urlProtocolDidFinishLoading(self)
   }
@@ -42,22 +40,26 @@ private final class LargeArtworkServer: URLProtocol {
 }
 
 struct ArtworkStoreTests {
-  /// Artwork too large to keep as published is scaled down once, kept, and shown at any
-  /// size from then on without downloading it again.
-  @Test func oversizedArtworkIsScaledDownAndKept() async throws {
+  /// Artwork too large for the cache is kept scaled down, at a size beyond any it's shown
+  /// at, so it isn't downloaded each time it's shown.
+  @Test func oversizedArtworkIsKeptScaledDown() async throws {
     #expect(LargeArtworkServer.image.count > 12 * 1_024 * 1_024)
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let cache = URLCache(
+      memoryCapacity: 1_024 * 1_024, diskCapacity: 256 * 1_024 * 1_024, directory: directory)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [LargeArtworkServer.self]
-    let store = ArtworkStore(
-      directory: directory, session: URLSession(configuration: configuration))
+    let store = ArtworkStore(cache: cache, configuration: configuration)
     let url = URL(string: "https://example.com/artwork.tiff")!
 
-    let small = try #require(await store.image(for: .init(url: url, maximumPixels: 300)))
-    #expect(max(small.width, small.height) == 300)
-    let large = try #require(await store.image(for: .init(url: url, maximumPixels: 4_096)))
-    #expect(large.width == 2_048)
-    #expect(LargeArtworkServer.requests.withLock { $0 } == 1)
+    let shown = try #require(await store.image(for: .init(url: url, maximumPixels: 300)))
+    #expect(max(shown.width, shown.height) == 300)
+    let kept = try #require(cache.cachedResponse(for: URLRequest(url: url)))
+    #expect(kept.data.count < 1_024 * 1_024)
+    let source = try #require(CGImageSourceCreateWithData(kept.data as CFData, nil))
+    let properties = try #require(
+      CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    #expect(properties[kCGImagePropertyPixelWidth] as? Int == 2_048)
   }
 }

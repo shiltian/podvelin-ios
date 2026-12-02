@@ -25,9 +25,9 @@ actor PodcastService {
 
   init(
     container: ModelContainer, store: CatalogStore, storefront: String? = nil,
-    session: URLSession? = nil
+    configuration: URLSessionConfiguration = .ephemeral
   ) {
-    http = PodcastHTTPClient(session: session)
+    http = PodcastHTTPClient(configuration: configuration)
     reader = CatalogReader(modelContainer: container)
     self.store = store
     let code = (storefront ?? Locale.current.region?.identifier ?? "US").uppercased()
@@ -269,20 +269,31 @@ actor PodcastService {
   }
 }
 
-enum PodcastServiceError: LocalizedError {
+enum PodcastServiceError: LocalizedError, Equatable {
   case invalidURL
   case invalidFeed
   case feedTooLarge
+  case responseTooLarge
   case offline
   case unavailable
   case httpStatus(Int)
   case unexpectedDirectoryResponse
+
+  /// Whether the server couldn't be reached or couldn't answer for now.
+  var isUnreachable: Bool {
+    switch self {
+    case .offline, .unavailable: true
+    case .httpStatus(let status): (500...599).contains(status)
+    default: false
+    }
+  }
 
   var errorDescription: String? {
     switch self {
     case .invalidURL: "Enter a public HTTPS podcast feed URL."
     case .invalidFeed: "This address didn’t return a valid podcast feed."
     case .feedTooLarge: "The publisher feed is too large to load."
+    case .responseTooLarge: "The publisher’s file is too large to load."
     case .offline: "You’re offline. Connect to the internet and try again."
     case .unavailable: "The server couldn’t be reached. Try again in a moment."
     case .httpStatus(401), .httpStatus(403): "This address requires access from the publisher."

@@ -290,7 +290,7 @@ final class DownloadManager {
     guard let id = transferID(task), let download = transferringDownload(id: id) else { return }
     guard let response = task.response as? HTTPURLResponse,
       (200..<300).contains(response.statusCode), response.statusCode != 206,
-      response.url?.scheme?.lowercased() == "https"
+      response.url.map(PodcastURL.isPublicHTTPS) == true
     else {
       fail(download, String(localized: "The publisher could not provide the audio file."))
       return

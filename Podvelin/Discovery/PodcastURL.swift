@@ -23,6 +23,13 @@ enum PodcastURL {
     return components.url
   }
 
+  /// Whether a URL is HTTPS with a host and no credentials, as everything the app requests
+  /// must be.
+  static func isPublicHTTPS(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == "https" && url.host?.isEmpty == false && url.user == nil
+      && url.password == nil
+  }
+
   static func digest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
   }
