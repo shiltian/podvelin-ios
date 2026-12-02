@@ -143,7 +143,7 @@ final class PlaybackController {
     {
       return state.position
     }
-    return episode.isPlayed ? 0 : episode.progress
+    return episode.progress
   }
 
   // MARK: Starting playback

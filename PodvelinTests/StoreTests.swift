@@ -285,6 +285,28 @@ struct StoreTests {
     #expect(continuations.last?.context == nil)
   }
 
+  /// Listening again to an episode that finished or was marked played makes it unplayed
+  /// with a place to continue.
+  @Test func listeningAgainMakesAPlayedEpisodeUnplayed() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let finished = episode("e1", in: show, context: context)
+    let marked = episode("e2", in: show, context: context)
+    finished.finish(at: .distantPast)
+    marked.setPlayed(true, at: .distantPast, addingToHistory: false)
+
+    for episode in [finished, marked] {
+      episode.recordProgress(0, duration: nil, at: .now)
+      #expect(episode.isPlayed)
+      episode.recordProgress(600, duration: nil, at: .now)
+      #expect(!episode.isPlayed && !episode.isMarkedPlayed)
+    }
+    let queue = PlaybackQueue(context: context)
+    #expect(Set(queue.continuations.map(\.episode.id)) == ["e1", "e2"])
+  }
+
   /// A feed compared with the stored episodes off the main thread, as a refresh does.
   private func update(
     _ feed: PodcastFeed, reading container: ModelContainer,

@@ -191,8 +191,14 @@ extension Episode {
 
   // MARK: Listening
 
+  /// Records where you are. A played episode you listen to again becomes unplayed, so
+  /// progress always means an unfinished episode.
   func recordProgress(_ position: Double, duration: TimeInterval?, at date: Date) {
     progress = position
+    if position > 0, playedAt != nil {
+      playedAt = nil
+      isMarkedPlayed = false
+    }
     if let duration, measuredDuration != duration { measuredDuration = duration }
     lastListenedAt = date
   }
