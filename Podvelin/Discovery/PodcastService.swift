@@ -13,7 +13,15 @@ actor PodcastService {
   private let storefront: String
   private var searchResults: [String: SearchResult] = [:]
   private var episodeSearchResults: [String: EpisodeSearchResult] = [:]
-  private var feedsInFlight: [String: Task<String, Error>] = [:]
+  private var feedsInFlight: [String: FeedLoad] = [:]
+
+  /// A feed load shared by everyone asking for the same show. It stops once none of them
+  /// waits for it any longer, as when a sheet closes or background time runs out.
+  private struct FeedLoad {
+    let id = UUID()
+    let task: Task<String, Error>
+    var waiting = 1
+  }
 
   init(
     container: ModelContainer, store: CatalogStore, storefront: String? = nil,
@@ -63,11 +71,33 @@ actor PodcastService {
     {
       return resolved.id
     }
-    if let running = feedsInFlight[resolved.id] { return try await running.value }
-    let task = Task { try await fetchFeed(resolved) }
-    feedsInFlight[resolved.id] = task
-    defer { feedsInFlight[resolved.id] = nil }
-    return try await task.value
+    let load: FeedLoad
+    if let running = feedsInFlight[resolved.id] {
+      load = running
+      feedsInFlight[resolved.id]?.waiting += 1
+    } else {
+      load = FeedLoad(task: Task { try await fetchFeed(resolved) })
+      feedsInFlight[resolved.id] = load
+    }
+    defer {
+      if feedsInFlight[resolved.id]?.id == load.id { feedsInFlight[resolved.id] = nil }
+    }
+    return try await withTaskCancellationHandler {
+      try await load.task.value
+    } onCancel: {
+      Task { await self.stopWaiting(for: load.id, of: resolved.id) }
+    }
+  }
+
+  private func stopWaiting(for loadID: UUID, of showID: String) {
+    guard var load = feedsInFlight[showID], load.id == loadID else { return }
+    load.waiting -= 1
+    if load.waiting > 0 {
+      feedsInFlight[showID] = load
+    } else {
+      load.task.cancel()
+      feedsInFlight[showID] = nil
+    }
   }
 
   /// Opens a publisher feed by address. Returns the stored show identifier.
