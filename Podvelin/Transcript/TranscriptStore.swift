@@ -353,12 +353,9 @@ actor TranscriptStore {
   }
 
   private func save(_ value: some Encodable, at url: URL) throws {
+    try directory.createDirectoryExcludedFromBackup()
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    var cacheDirectory = directory
-    var settings = URLResourceValues()
-    settings.isExcludedFromBackup = true
-    try cacheDirectory.setResourceValues(settings)
     try JSONEncoder().encode(value).write(to: url, options: .atomic)
   }
 

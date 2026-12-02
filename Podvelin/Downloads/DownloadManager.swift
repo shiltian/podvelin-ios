@@ -318,8 +318,7 @@ final class DownloadManager {
       // URLSession deletes the temporary file when this callback returns.
       let size = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
       guard size > 0 else { throw DownloadError.emptyFile }
-      try FileManager.default.createDirectory(
-        at: mediaDirectory, withIntermediateDirectories: true)
+      try mediaDirectory.createDirectoryExcludedFromBackup()
       try FileManager.default.moveItem(at: temporaryURL, to: destination)
       download.file = .media(filename)
       try save()

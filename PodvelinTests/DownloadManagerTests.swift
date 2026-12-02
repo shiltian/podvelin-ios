@@ -6,6 +6,17 @@ import Testing
 
 @MainActor
 struct DownloadManagerTests {
+  /// Downloaded media can be downloaded again, so backups leave it out.
+  @Test func downloadDirectoriesStayOutOfBackups() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let media = directory.appending(path: "Media", directoryHint: .isDirectory)
+    try media.createDirectoryExcludedFromBackup()
+    try media.createDirectoryExcludedFromBackup()
+    #expect(
+      try media.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+  }
+
   /// A temporary store has none of the durable records, so its session must not treat the
   /// downloaded files as orphans.
   @Test func temporaryStoreKeepsFilesItHasNoRecordOf() async throws {
