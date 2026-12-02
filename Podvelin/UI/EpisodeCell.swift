@@ -52,7 +52,7 @@ struct EpisodeCell: View {
           if let play {
             play()
           } else {
-            model.playOrPause(episode, resumingLatestProgress: true)
+            model.playOrPause(episode)
           }
         }
       }
@@ -161,7 +161,7 @@ private struct EpisodePlaybackControl: View {
     let position =
       current
       ? playback.position
-      : continuation?.position ?? playback.savedPosition(for: episode, in: occurrence?.context)
+      : continuation?.position ?? playback.queue.startPosition(for: episode, as: occurrence)
     let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
     let played = !current && position == 0 && episode.isPlayed
     let time =

@@ -132,7 +132,7 @@ struct HomeReleaseCard: View {
       .accessibilityElement(children: .combine)
 
       EpisodeRowControls(episode: episode, style: .onDarkShelf) {
-        model.playOrPause(episode, resumingLatestProgress: true)
+        model.playOrPause(episode)
       }
       .padding(.horizontal, 14)
       .padding(.bottom, 7)

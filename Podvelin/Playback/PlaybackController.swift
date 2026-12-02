@@ -135,44 +135,25 @@ final class PlaybackController {
     continuation.occurrence.map(isCurrent) ?? isCurrent(continuation.episode.id)
   }
 
-  /// The resume position for a row: the context's own place when it holds this episode,
-  /// otherwise the episode's latest progress.
-  func savedPosition(for episode: Episode, in context: PlaybackContextID? = nil) -> Double {
-    if let context, let state = queue.record(for: context)?.state,
-      state.current?.episodeID == episode.id
-    {
-      return state.position
-    }
-    return episode.progress
-  }
-
   // MARK: Starting playback
 
-  func play(_ episode: Episode, resumingAt savedPosition: Double? = nil) {
-    let context = PlaybackContextID.episode(episode.id)
-    if savedPosition == nil, queue.record(for: context)?.state.current?.episodeID == episode.id {
-      resume(context: context)
-      return
-    }
-    checkpoint()
-    queue.start(
-      context, entries: [PlaybackEntry(episode: episode)], startingAt: episode.id,
-      position: savedPosition ?? 0)
-    activateSelection(autoplay: true)
+  /// Plays an episode on its own, where you last listened to it.
+  func play(_ episode: Episode) {
+    play(
+      context: .episode(episode.id), entries: [PlaybackEntry(episode: episode)],
+      startingAt: episode.id)
   }
 
+  /// Plays an occurrence where it starts: its context's place when that holds it, otherwise
+  /// the episode's latest progress.
   func play(context: PlaybackContextID, entries: [PlaybackEntry], startingAt id: String) {
     guard let entry = entries.first(where: { $0.id == id }) else { return }
-    if let saved = queue.record(for: context)?.state.current, saved == entry.reference {
+    if queue.resumePoint(for: context)?.entry.reference == entry.reference {
       resume(context: context, entries: entries)
       return
     }
     checkpoint()
-    let position: Double
-    if case .show = context { position = savedPosition(for: entry.episode) } else { position = 0 }
-    guard
-      queue.start(context, entries: entries, startingAt: id, position: position)
-    else { return }
+    guard queue.start(context, entries: entries, startingAt: id) else { return }
     activateSelection(autoplay: true)
   }
 
@@ -252,8 +233,7 @@ final class PlaybackController {
     } else {
       // With nothing playing, the queued episode becomes ready to start.
       queue.start(
-        .episode(episode.id), entries: [PlaybackEntry(episode: episode)], startingAt: episode.id,
-        position: 0)
+        .episode(episode.id), entries: [PlaybackEntry(episode: episode)], startingAt: episode.id)
       activateSelection(autoplay: false)
     }
   }

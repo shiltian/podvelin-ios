@@ -189,8 +189,8 @@ struct ContextPlayback: Codable, Equatable, Sendable {
     return true
   }
 
-  /// Moves to `id`, or to the next item when `id` is nil. Play Next items come before the
-  /// continuation. Returns false when `id` is not queued.
+  /// Moves to `id`, or to the next item when `id` is nil, at its beginning. Play Next items
+  /// come before the continuation. Returns false when `id` is not queued.
   mutating func advance(to id: String? = nil, now: Date) -> Bool {
     if let index = inserted.firstIndex(where: { id == nil || id == $0.id }) {
       current = inserted.remove(at: index)

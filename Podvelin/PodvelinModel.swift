@@ -160,10 +160,9 @@ final class PodvelinModel {
     return true
   }
 
-  func playOrPause(_ episode: Episode, resumingLatestProgress: Bool = false) {
+  func playOrPause(_ episode: Episode) {
     guard !togglePlayback(if: playback.isCurrent(episode.id)) else { return }
-    let position = resumingLatestProgress ? playback.savedPosition(for: episode) : nil
-    playback.play(episode, resumingAt: position)
+    playback.play(episode)
   }
 
   func playOrPause(_ point: PlaybackResumePoint) {
@@ -176,7 +175,7 @@ final class PodvelinModel {
     if let context = continuation.context {
       resume(context)
     } else {
-      playback.play(continuation.episode, resumingAt: continuation.position)
+      playback.play(continuation.episode)
     }
   }
 

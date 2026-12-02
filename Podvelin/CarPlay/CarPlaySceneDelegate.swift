@@ -385,7 +385,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         id: episode.id, title: episode.title, detail: episode.showTitle,
         artwork: episode.artworkURL, isPlaying: isPlaying),
       matching: { $0.isCurrent(episode.id) },
-      select: { $0.model.playOrPause(episode, resumingLatestProgress: true) })
+      select: { $0.model.playOrPause(episode) })
   }
 
   nonisolated func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate)

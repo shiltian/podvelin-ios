@@ -285,6 +285,38 @@ struct StoreTests {
     #expect(continuations.last?.context == nil)
   }
 
+  /// An episode starts where you last listened to it, from whichever context, unless the
+  /// context it plays in holds a place of its own there. A standalone episode has none.
+  @Test func episodesStartAtTheirLatestProgressUnlessTheContextHoldsThem() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...3).map { episode("e\($0)", in: show, context: context) }
+    let entries = episodes.map { PlaybackEntry(episode: $0) }
+    let queue = PlaybackQueue(context: context)
+    let playlist = PlaybackContextID.playlist(UUID())
+    episodes[1].recordProgress(200, duration: nil, at: .now)
+
+    queue.start(.episode("e1"), entries: [entries[0]], startingAt: "e1")
+    queue.checkpoint(60, duration: nil)
+    queue.start(.show(show.id), entries: entries, startingAt: "e1")
+    #expect(queue.resumePoint(for: .show(show.id))?.position == 60)
+    queue.checkpoint(90, duration: nil)
+    #expect(queue.resumePoint(for: .episode("e1"))?.position == 90)
+
+    queue.start(playlist, entries: entries, startingAt: "e1", position: 10)
+    let held = PlaybackOccurrence(context: playlist, entryID: "e1")
+    #expect(queue.startPosition(for: episodes[0], as: held) == 10)
+    #expect(queue.startPosition(for: episodes[0]) == 90)
+    #expect(queue.advance())
+    #expect(queue.current?.episode.id == "e2")
+    #expect(queue.resumePoint(for: playlist)?.position == 200)
+
+    #expect(queue.resume(.episode("e1")))
+    #expect(queue.active?.state.position == 90)
+  }
+
   /// Listening again to an episode that finished or was marked played makes it unplayed
   /// with a place to continue.
   @Test func listeningAgainMakesAPlayedEpisodeUnplayed() throws {

@@ -6,8 +6,10 @@ struct EpisodeScreen: View {
   let episode: Episode
 
   var body: some View {
-    let current = model.playback.isCurrent(episode.id)
-    let state = current ? model.playback.controlState : .play
+    let playback = model.playback
+    let current = playback.isCurrent(episode.id)
+    let state = current ? playback.controlState : .play
+    let resumes = (current ? playback.position : playback.queue.startPosition(for: episode)) > 0
     let saved = episode.isSaved
     ScrollView {
       VStack(alignment: .leading, spacing: 19) {
@@ -21,8 +23,10 @@ struct EpisodeScreen: View {
         }
 
         ViewThatFits(in: .horizontal) {
-          HStack { actions(state: state, saved: saved) }
-          VStack(alignment: .leading, spacing: 10) { actions(state: state, saved: saved) }
+          HStack { actions(state: state, resumes: resumes, saved: saved) }
+          VStack(alignment: .leading, spacing: 10) {
+            actions(state: state, resumes: resumes, saved: saved)
+          }
         }
 
         if let download = episode.download {
@@ -89,12 +93,15 @@ struct EpisodeScreen: View {
   }
 
   @ViewBuilder
-  private func actions(state: PlaybackController.ControlState, saved: Bool) -> some View {
+  private func actions(
+    state: PlaybackController.ControlState, resumes: Bool, saved: Bool
+  ) -> some View {
     Button {
       model.playOrPause(episode)
     } label: {
       PlaybackActionLabel(
-        state: state, idleTitle: "Play Episode", spinnerTint: PodvelinStyle.onAccent
+        state: state, idleTitle: resumes ? "Resume" : "Play Episode",
+        spinnerTint: PodvelinStyle.onAccent
       )
       .foregroundStyle(PodvelinStyle.onAccent)
     }
