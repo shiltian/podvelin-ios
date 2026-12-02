@@ -114,6 +114,35 @@ struct StoreTests {
     #expect(reopened.items(limit: 1).map(\.entry.episode.id) == ["e2"])
   }
 
+  /// Saving a place that hasn't moved, as when the app leaves the screen, leaves the
+  /// episode's history and the context's recency alone.
+  @Test func unmovedPlaceRecordsNothing() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let entries = (1...2).map {
+      PlaybackEntry(episode: episode("e\($0)", in: show, context: context))
+    }
+    let queue = PlaybackQueue(context: context)
+    let started = Date(timeIntervalSinceReferenceDate: 0)
+    queue.start(.show(show.id), entries: entries, startingAt: "e1", position: 0, now: started)
+    queue.checkpoint(0, duration: nil, now: started.addingTimeInterval(60))
+    #expect(queue.current?.episode.lastListenedAt == nil)
+
+    queue.recordProgress(30, duration: nil, now: started.addingTimeInterval(90))
+    queue.checkpoint(30, duration: nil, now: started.addingTimeInterval(95))
+    #expect(queue.current?.episode.lastListenedAt == started.addingTimeInterval(95))
+    queue.checkpoint(30, duration: nil, now: started.addingTimeInterval(200))
+    #expect(queue.resumePoint(for: .show(show.id))?.updatedAt == started.addingTimeInterval(95))
+
+    // The next episode starts after the first finishes without a pause.
+    queue.recordProgress(50, duration: nil, now: started.addingTimeInterval(250))
+    #expect(queue.advance(now: started.addingTimeInterval(300)))
+    queue.checkpoint(0, duration: nil, now: started.addingTimeInterval(400))
+    #expect(queue.current?.episode.lastListenedAt == nil)
+  }
+
   /// Unfollowed shows opened long ago leave the catalog unless they have settings of their
   /// own or an episode in use.
   @Test func pruningKeepsShowsWithTheirOwnSettings() throws {

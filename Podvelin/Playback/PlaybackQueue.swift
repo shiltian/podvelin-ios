@@ -169,9 +169,13 @@ final class PlaybackQueue {
     return true
   }
 
-  /// Records a position in the active context and on the episode itself.
+  /// Records a position in the active context and on the episode itself. A place that
+  /// neither played nor moved since, as when the app leaves the screen with nothing playing,
+  /// records nothing, so the episode isn't listened to again.
   func checkpoint(_ position: Double, duration: TimeInterval?, now: Date = .now) {
     guard let active, position.isFinite, position >= 0 else { return }
+    let played = active.checkpoint.map { $0.entryID == active.state.current?.id } ?? false
+    guard played || position != active.state.position else { return }
     active.state.position = position
     active.state.updatedAt = now
     if active.checkpoint != nil { active.checkpoint = nil }
