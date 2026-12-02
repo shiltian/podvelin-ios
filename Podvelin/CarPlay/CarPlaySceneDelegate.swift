@@ -123,6 +123,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     CPNowPlayingTemplate.shared.updateNowPlayingButtons([
       CPNowPlayingPlaybackRateButton { [model] _ in model.playback.stepRate() }
     ])
+    CPNowPlayingTemplate.shared.isUpNextButtonEnabled = true
     interfaceController.setRootTemplate(
       CPTabBarTemplate(templates: [home, library]), animated: false, completion: Self.reportFailure)
 
@@ -172,8 +173,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     CPNowPlayingTemplate.shared.isUpNextButtonEnabled = false
   }
 
-  /// Keeps Home and the other followed lists current as playback and the store change, and
-  /// the Up Next button enabled while the queue has episodes.
+  /// Keeps Home and the other followed lists current as playback and the store change.
   private func observePlayback(in home: CPListTemplate) {
     follow(home, groups: { $0.homeGroups() })
     storeChanges = Task { [weak self] in
@@ -190,13 +190,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
           model.playback.queue.items(limit: limit).map(\.id)
         )
       }
-      for await (_, _, queue) in updates {
+      for await _ in updates {
         guard let self, !Task.isCancelled else { return }
         self.refreshLists()
-        let hasQueue = !queue.isEmpty
-        if CPNowPlayingTemplate.shared.isUpNextButtonEnabled != hasQueue {
-          CPNowPlayingTemplate.shared.isUpNextButtonEnabled = hasQueue
-        }
       }
     }
   }
