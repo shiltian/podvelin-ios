@@ -265,18 +265,13 @@ final class PlaybackController {
     beginPlayback()
   }
 
+  /// Pauses, or stops waiting to play. An episode that's loading or moving to a time
+  /// finishes doing so without playing, keeping its place and any skip on the way.
   func pause() {
-    let wasWaiting = isPlaybackRequested && !isPlaying
     resumeAfterInterruption = false
     isPlaybackRequested = false
-    if phase == .loading || phase == .seeking || (phase == .ready && wasWaiting) {
-      checkpoint()
-      stopMedia()
-      engine.releaseSession()
-    } else {
-      engine.pause()
-      checkpoint()
-    }
+    if phase == .ready { engine.pause() }
+    checkpoint()
     refreshTransport()
   }
 

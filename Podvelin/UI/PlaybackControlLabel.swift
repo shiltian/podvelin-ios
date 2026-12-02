@@ -43,7 +43,7 @@ extension PlaybackController.ControlState {
     switch self {
     case .play: idle
     case .pause: "Pause"
-    case .waiting: "Cancel Playback"
+    case .waiting: "Pause"
     case .retry: "Retry"
     }
   }
@@ -52,7 +52,7 @@ extension PlaybackController.ControlState {
     switch self {
     case .play: Text("Play \(title)")
     case .pause: Text("Pause \(title)")
-    case .waiting: Text("Cancel playback of \(title)")
+    case .waiting: Text("Pause \(title)")
     case .retry: Text("Retry \(title)")
     }
   }
