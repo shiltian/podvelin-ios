@@ -183,7 +183,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     observations = Task { [weak self, model] in
       let updates = Observations {
         (
-          model.playback.currentEpisode?.id, model.playback.isPlaying,
+          Selection(model.playback), model.playback.isPlaying,
           model.playback.queue.items(limit: limit).map(\.id)
         )
       }
@@ -250,15 +250,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         ListRow.Content(
           id: point, title: point.episode.title,
           detail: model.contextName(point.context) ?? point.episode.showTitle,
-          artwork: point.episode.artworkURL,
-          isPlaying: playback.isPlaying && playback.isCurrent(point)),
-        matching: { $0.isCurrent(point) },
-        select: { $0.model.playOrPause(point) })
+          artwork: point.episode.artworkURL),
+        target: .continuation(point))
     }
     let resumed = Set(continuing.map(\.episode.id))
-    let playingID = playback.isPlaying ? playback.currentEpisode?.id : nil
     let new = latest.lazy.filter { !resumed.contains($0.id) }.prefix(limit - resume.count)
-      .map { self.episodeRow($0, isPlaying: $0.id == playingID) }
+      .map { self.episodeRow($0) }
     return [
       RowGroup(header: String(localized: "Continue Playing"), rows: resume),
       RowGroup(header: String(localized: "New Episodes"), rows: Array(new)),
@@ -294,41 +291,36 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
+  /// Opens a show's list, which waits while its feed loads if it has no episodes yet.
   private func open(_ show: Show) {
-    let template = list(show.title, empty: String(localized: "Loading Episodes"))
-    template.showsSpinnerWhileEmpty = !show.hasListedEpisodes
-    updateShow(template, with: show, loaded: false)
+    let template = liveList(show.title, empty: String(localized: "Loading Episodes")) {
+      $0.groups(of: show)
+    }
+    template.showsSpinnerWhileEmpty = true
     self.show(template)
     showLoad?.cancel()
-    showLoad = Task { [weak self, weak template, model] in
-      do {
-        try await model.refresh(show)
-        guard !Task.isCancelled, let template else { return }
-        self?.updateShow(template, with: show, loaded: true)
-      } catch {
-        guard !Task.isCancelled, let template, template.sections.isEmpty else { return }
-        template.showsSpinnerWhileEmpty = false
-        template.emptyViewTitleVariants = [String(localized: "Episodes Unavailable")]
-      }
+    showLoad = Task { [weak template, model] in
+      let loaded = (try? await model.refresh(show)) != nil
+      guard !Task.isCancelled, let template else { return }
+      template.showsSpinnerWhileEmpty = false
+      template.emptyViewTitleVariants = [
+        loaded ? String(localized: "No Episodes") : String(localized: "Episodes Unavailable")
+      ]
     }
   }
 
-  /// Lists the show's stored episodes. Until its feed loads, an empty list keeps waiting.
-  private func updateShow(_ template: CPListTemplate, with show: Show, loaded: Bool) {
+  /// The show's Resume or Play row, as on iPhone, then its episodes.
+  private func groups(of show: Show) -> [RowGroup] {
+    guard show.modelContext != nil, !show.isDeleted else { return [] }
     let context = PlaybackContextID.show(show.id)
-    let episodes = show.episodes(in: model.library.orders(for: show).display, limit: listLimit)
-    let rows = episodes.map { episode in
+    let orders = model.library.orders(for: show)
+    let episodes = show.episodes(in: orders.display, limit: listLimit - 1).map { episode in
       playbackRow(
         ListRow.Content(id: episode.id, title: episode.title, artwork: episode.artworkURL),
-        matching: {
-          $0.isCurrent(episode.id, as: PlaybackOccurrence(context: context, entryID: episode.id))
-        },
-        select: { $0.model.playOrPause(episode, in: show) })
+        target: .occurrence(episode, PlaybackOccurrence(context: context, entryID: episode.id)))
     }
-    guard loaded || !rows.isEmpty else { return }
-    template.showsSpinnerWhileEmpty = false
-    template.emptyViewTitleVariants = [String(localized: "No Episodes")]
-    update(template, sections: sections(rows))
+    return placeGroups(
+      context, playTitle: String(localized: "Play"), order: orders.playback, episodes: episodes)
   }
 
   private func open(_ playlist: Playlist) {
@@ -342,8 +334,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func groups(of playlist: Playlist) -> [RowGroup] {
     guard playlist.modelContext != nil, !playlist.isDeleted else { return [] }
     let context = PlaybackContextID.playlist(playlist.id)
-    let playback = model.playback
-    let point = playback.resumePoint(for: context)
     let items = model.library.items(in: playlist, order: playlist.displayOrder)
       .prefix(listLimit - 1)
     let episodes = items.compactMap { item -> ListRow? in
@@ -352,25 +342,33 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         ListRow.Content(
           id: item.id, title: episode.title, detail: episode.showTitle,
           artwork: episode.artworkURL),
-        matching: {
-          $0.isCurrent(
-            episode.id, as: PlaybackOccurrence(context: context, entryID: item.id.uuidString))
-        },
-        select: { $0.model.playOrPause(item, in: playlist) })
+        target: .occurrence(
+          episode, PlaybackOccurrence(context: context, entryID: item.id.uuidString)))
     }
-    guard point != nil || !episodes.isEmpty else { return [] }
-    let resume = playbackRow(
+    return placeGroups(
+      context, playTitle: String(localized: "Play Playlist"), order: playlist.playbackOrder,
+      episodes: episodes)
+  }
+
+  /// A show's or playlist's Resume or Play row, then its episodes. With neither a place to
+  /// resume nor episodes, the list is empty.
+  private func placeGroups(
+    _ context: PlaybackContextID, playTitle: String, order: EpisodeOrder, episodes: [ListRow]
+  ) -> [RowGroup] {
+    let playback = model.playback
+    let point = playback.resumePoint(for: context)
+    let resumes = point != nil || playback.isLoaded(.place(context))
+    guard resumes || !episodes.isEmpty else { return [] }
+    let place = playbackRow(
       ListRow.Content(
-        id: context,
-        title: point == nil ? String(localized: "Play Playlist") : String(localized: "Resume"),
+        id: context, title: resumes ? String(localized: "Resume") : playTitle,
         detail: point.map {
           String(localized: "\($0.entry.episode.title) · At \(PodvelinStyle.time($0.position))")
-        } ?? String(localized: "Playback order: \(playlist.playbackOrder.title)"),
-        symbol: "play.circle", isPlaying: playback.isPlaying && playback.context == context),
-      matching: { $0.context == context },
-      select: { $0.model.playOrPause(playlist) })
+        } ?? String(localized: "Playback order: \(order.title)"),
+        symbol: "play.circle"),
+      target: .place(context))
     return [
-      RowGroup(rows: [resume]),
+      RowGroup(rows: [place]),
       RowGroup(header: String(localized: "Episodes"), rows: episodes),
     ]
   }
@@ -379,13 +377,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     (try? model.container.mainContext.fetch(descriptor)) ?? []
   }
 
-  private func episodeRow(_ episode: Episode, isPlaying: Bool = false) -> ListRow {
+  private func episodeRow(_ episode: Episode) -> ListRow {
     playbackRow(
       ListRow.Content(
         id: episode.id, title: episode.title, detail: episode.showTitle,
-        artwork: episode.artworkURL, isPlaying: isPlaying),
-      matching: { $0.isCurrent(episode.id) },
-      select: { $0.model.playOrPause(episode) })
+        artwork: episode.artworkURL),
+      target: .episode(episode))
   }
 
   nonisolated func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate)
@@ -408,19 +405,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         ListRow.Content(
           id: queued.id, title: episode.title, detail: episode.showTitle,
           artwork: episode.artworkURL),
-        matching: { $0.currentEntryID == queued.id },
-        select: { scene in
-          guard scene.model.playback.queue.items.contains(where: { $0.id == queued.id }) else {
-            return
-          }
-          scene.model.playback.selectQueueItem(queued.id)
-        })
+        target: .queued(queued))
     }
   }
 
+  /// Plays what a row selects, or continues it when it's loaded, then shows Now Playing once
+  /// it plays, or why it couldn't.
   private func startPlayback(
-    matching: @escaping (PlaybackController) -> Bool,
-    select: @escaping (CarPlaySceneDelegate) async -> Void, complete: @escaping () -> Void
+    matching: @escaping (PlaybackController) -> Bool, select: @escaping () -> Void,
+    complete: @escaping () -> Void
   ) {
     guard let controller = interfaceController else {
       complete()
@@ -439,7 +432,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       if matching(playback) {
         if !playback.isPlaybackRequested { playback.togglePlayback() }
       } else {
-        await select(self)
+        select()
       }
       guard !Task.isCancelled, matching(playback) else {
         complete()
@@ -516,7 +509,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       guard let self, Selection(self.model.playback) == selection,
         !self.model.playback.isPlaybackRequested
       else { return }
-      self.startPlayback(matching: { Selection($0) == selection }, select: { _ in }, complete: {})
+      self.startPlayback(matching: { Selection($0) == selection }, select: {}, complete: {})
     }
     let close = CPAlertAction(title: String(localized: "Close"), style: .cancel) { _ in }
     let template = CPAlertTemplate(
@@ -571,12 +564,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  private func playbackRow(
-    _ content: ListRow.Content, matching: @escaping (PlaybackController) -> Bool,
-    select: @escaping (CarPlaySceneDelegate) async -> Void
-  ) -> ListRow {
-    ListRow(content: content) { scene, complete in
-      scene.startPlayback(matching: matching, select: select, complete: complete)
+  /// A row that plays a target, marked while the target plays.
+  private func playbackRow(_ content: ListRow.Content, target: PlaybackTarget) -> ListRow {
+    var content = content
+    content.isPlaying = model.playback.isPlaying && model.playback.isLoaded(target)
+    return ListRow(content: content) { scene, complete in
+      let model = scene.model
+      scene.startPlayback(
+        matching: { $0.isLoaded(target) }, select: { model.play(target) }, complete: complete)
     }
   }
 

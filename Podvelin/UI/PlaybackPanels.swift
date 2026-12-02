@@ -62,7 +62,7 @@ struct QueueScreen: View {
 
   private func queueRow(_ item: PlaybackQueueItem) -> some View {
     Button {
-      model.playback.selectQueueItem(item.id)
+      model.play(.queued(item))
     } label: {
       HStack(spacing: 12) {
         PodcastArtwork(

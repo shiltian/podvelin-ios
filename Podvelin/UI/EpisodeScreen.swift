@@ -6,10 +6,9 @@ struct EpisodeScreen: View {
   let episode: Episode
 
   var body: some View {
-    let playback = model.playback
-    let current = playback.isCurrent(episode.id)
-    let state = current ? playback.controlState : .play
-    let resumes = (current ? playback.position : playback.queue.startPosition(for: episode)) > 0
+    let target = PlaybackTarget.episode(episode)
+    let state = model.playback.controlState(for: target)
+    let resumes = model.playback.position(of: target) > 0
     let saved = episode.isSaved
     ScrollView {
       VStack(alignment: .leading, spacing: 19) {
@@ -97,7 +96,7 @@ struct EpisodeScreen: View {
     state: PlaybackController.ControlState, resumes: Bool, saved: Bool
   ) -> some View {
     Button {
-      model.playOrPause(episode)
+      model.playOrPause(.episode(episode))
     } label: {
       PlaybackActionLabel(
         state: state, idleTitle: resumes ? "Resume" : "Play Episode",

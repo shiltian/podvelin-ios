@@ -49,6 +49,21 @@ struct PlaybackEntry: Identifiable, Hashable {
   var reference: PlaybackReference { PlaybackReference(id: id, episodeID: episode.id) }
 }
 
+/// What a play control stands for. Every control and CarPlay row asks the player whether
+/// its target is loaded, shows where it is, and plays it the same way.
+enum PlaybackTarget: Hashable {
+  /// An episode on its own, as in Home, Saved, or Search.
+  case episode(Episode)
+  /// One occurrence of an episode in a show's or playlist's list.
+  case occurrence(Episode, PlaybackOccurrence)
+  /// A Continue Playing item.
+  case continuation(PlaybackContinuation)
+  /// An item in Up Next.
+  case queued(PlaybackQueueItem)
+  /// A show's or playlist's place, for its Play or Resume control.
+  case place(PlaybackContextID)
+}
+
 struct PlaybackResumePoint: Identifiable, Hashable {
   let context: PlaybackContextID
   let entry: PlaybackEntry
@@ -56,7 +71,6 @@ struct PlaybackResumePoint: Identifiable, Hashable {
   let updatedAt: Date
 
   var id: PlaybackContextID { context }
-  var occurrence: PlaybackOccurrence { PlaybackOccurrence(context: context, entryID: entry.id) }
 }
 
 /// An unfinished episode for Continue Playing, with the context that resumes it.

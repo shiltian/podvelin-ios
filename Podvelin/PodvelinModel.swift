@@ -152,14 +152,6 @@ final class PodvelinModel {
 
   // MARK: Playback
 
-  /// Pauses or resumes the player when the control's episode or place is already loaded,
-  /// so each control shows and does the same as the player.
-  private func togglePlayback(if loaded: Bool) -> Bool {
-    guard loaded else { return false }
-    playback.togglePlayback()
-    return true
-  }
-
   /// Marks episodes played or unplayed. An episode marked played is done everywhere: shows
   /// and playlists continue after it, and the player moves on from it.
   func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) {
@@ -169,90 +161,50 @@ final class PodvelinModel {
     if played { playback.moveOnIfMarkedPlayed() }
   }
 
-  func playOrPause(_ episode: Episode) {
-    guard !togglePlayback(if: playback.isCurrent(episode.id)) else { return }
-    playback.play(episode)
-  }
-
-  func playOrPause(_ point: PlaybackResumePoint) {
-    guard !togglePlayback(if: playback.isCurrent(point.occurrence)) else { return }
-    resume(point.context)
-  }
-
-  func playOrPause(_ continuation: PlaybackContinuation) {
-    guard !togglePlayback(if: playback.isCurrent(continuation)) else { return }
-    if let context = continuation.context {
-      resume(context)
-    } else {
-      playback.play(continuation.episode)
-    }
-  }
-
-  func playOrPause(_ episode: Episode, in show: Show) {
-    let context = PlaybackContextID.show(show.id)
-    let occurrence = PlaybackOccurrence(context: context, entryID: episode.id)
-    guard !togglePlayback(if: playback.isCurrent(episode.id, as: occurrence)) else { return }
-    playback.play(context: context, entries: playbackEntries(for: show), startingAt: episode.id)
-  }
-
-  func playOrPause(_ item: PlaylistItem, in playlist: Playlist) {
-    guard let episode = item.episode else { return }
-    let context = PlaybackContextID.playlist(playlist.id)
-    let occurrence = PlaybackOccurrence(context: context, entryID: item.id.uuidString)
-    guard !togglePlayback(if: playback.isCurrent(episode.id, as: occurrence)) else { return }
-    playback.play(
-      context: context, entries: playbackEntries(for: playlist), startingAt: item.id.uuidString)
-  }
-
-  /// The episode a show's Play or Resume button starts: its saved place, or else the first
-  /// episode in the show's playback order.
-  func showPlaybackTarget(_ show: Show) -> Episode? {
-    playback.resumePoint(for: .show(show.id))?.entry.episode
-      ?? show.episodes(in: library.orders(for: show).playback, limit: 1).first
-  }
-
-  /// Whether the show's Play or Resume button controls what the player has loaded. A saved
-  /// place in the show is its own; without one, Play starts an episode the player may
-  /// already have loaded from elsewhere.
-  func isShowPlaying(_ show: Show) -> Bool {
-    let context = PlaybackContextID.show(show.id)
-    if playback.context == context { return true }
-    guard playback.resumePoint(for: context) == nil else { return false }
-    return showPlaybackTarget(show).map { playback.isCurrent($0.id) } == true
-  }
-
-  func playOrPause(_ show: Show) {
-    if isShowPlaying(show) {
+  /// Pauses or resumes a control's target when the player has it loaded, so the control
+  /// does what it shows, and otherwise plays it.
+  func playOrPause(_ target: PlaybackTarget) {
+    if playback.isLoaded(target) {
       playback.togglePlayback()
-      return
-    }
-    let context = PlaybackContextID.show(show.id)
-    let entries = playbackEntries(for: show)
-    if playback.resumePoint(for: context) != nil {
-      playback.resume(context: context, entries: entries)
-    } else if let first = entries.first {
-      playback.play(context: context, entries: entries, startingAt: first.id)
+    } else {
+      play(target)
     }
   }
 
-  func playOrPause(_ playlist: Playlist) {
-    let context = PlaybackContextID.playlist(playlist.id)
-    if let point = playback.resumePoint(for: context) {
-      playOrPause(point)
-    } else if let first = playbackEntries(for: playlist).first {
-      playback.play(
-        context: context, entries: playbackEntries(for: playlist), startingAt: first.id)
+  /// Plays a target where it starts: an occurrence at its context's place or the episode's
+  /// latest progress, and a show or playlist at its place or else its first episode.
+  func play(_ target: PlaybackTarget) {
+    switch target {
+    case .episode(let episode):
+      playback.play(episode)
+    case .occurrence(_, let occurrence):
+      guard let entries = playbackEntries(for: occurrence.context) else { return }
+      playback.play(context: occurrence.context, entries: entries, startingAt: occurrence.entryID)
+    case .continuation(let continuation):
+      if let context = continuation.context {
+        playback.resume(context: context, entries: playbackEntries(for: context))
+      } else {
+        playback.play(continuation.episode)
+      }
+    case .queued(let item):
+      playback.selectQueueItem(item.id)
+    case .place(let context):
+      guard let entries = playbackEntries(for: context) else { return }
+      if playback.resumePoint(for: context) != nil {
+        playback.resume(context: context, entries: entries)
+      } else if let first = entries.first {
+        playback.play(context: context, entries: entries, startingAt: first.id)
+      }
     }
   }
 
-  func resume(_ context: PlaybackContextID) {
-    let entries: [PlaybackEntry]?
+  /// A show's or playlist's episodes in its playback order. A standalone episode has none.
+  func playbackEntries(for context: PlaybackContextID) -> [PlaybackEntry]? {
     switch context {
-    case .show(let id): entries = (try? storedShow(id: id)).map(playbackEntries(for:))
-    case .playlist(let id): entries = playlist(id: id).map(playbackEntries(for:))
-    case .episode: entries = nil
+    case .show(let id): (try? storedShow(id: id)).map(playbackEntries(for:))
+    case .playlist(let id): playlist(id: id).map(playbackEntries(for:))
+    case .episode: nil
     }
-    playback.resume(context: context, entries: entries)
   }
 
   func playbackEntries(for show: Show) -> [PlaybackEntry] {

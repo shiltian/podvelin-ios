@@ -61,10 +61,8 @@ struct PlaylistScreen: View {
             if let episode = item.episode {
               EpisodeCell(
                 episode: episode,
-                occurrence: PlaybackOccurrence(context: context, entryID: item.id.uuidString)
-              ) {
-                model.playOrPause(item, in: playlist)
-              }
+                target: .occurrence(
+                  episode, PlaybackOccurrence(context: context, entryID: item.id.uuidString)))
             }
           }
           .onDelete { offsets in
@@ -121,8 +119,7 @@ struct PlaylistScreen: View {
   }
 
   private func resumeRow(point: PlaybackResumePoint?) -> some View {
-    let current = point.map { model.playback.isCurrent($0.occurrence) }
-    let state = current == true ? model.playback.controlState : .play
+    let place = PlaybackTarget.place(.playlist(playlist.id))
     return VStack(alignment: .leading, spacing: 10) {
       if let point {
         Text(point.entry.episode.title).font(.headline)
@@ -131,10 +128,10 @@ struct PlaylistScreen: View {
           .foregroundStyle(.secondary)
       }
       Button {
-        model.playOrPause(playlist)
+        model.playOrPause(place)
       } label: {
         PlaybackActionLabel(
-          state: state,
+          state: model.playback.controlState(for: place),
           idleTitle: point == nil ? "Play Playlist" : "Resume",
           spinnerTint: PodvelinStyle.onAccent
         )

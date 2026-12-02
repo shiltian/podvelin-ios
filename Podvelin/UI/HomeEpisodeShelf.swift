@@ -131,11 +131,9 @@ struct HomeReleaseCard: View {
       .buttonStyle(.plain)
       .accessibilityElement(children: .combine)
 
-      EpisodeRowControls(episode: episode, style: .onDarkShelf) {
-        model.playOrPause(episode)
-      }
-      .padding(.horizontal, 14)
-      .padding(.bottom, 7)
+      EpisodeRowControls(episode: episode, target: .episode(episode), style: .onDarkShelf)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 7)
     }
     .background(surface, in: .rect(cornerRadius: 17))
     .clipShape(.rect(cornerRadius: 17))
@@ -216,9 +214,8 @@ struct HomeContinuationCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
 
-        EpisodeRowControls(episode: episode, continuation: continuation, style: .shelf) {
-          model.playOrPause(continuation)
-        }
+        EpisodeRowControls(
+          episode: episode, target: .continuation(continuation), style: .shelf)
       }
     }
     .padding(.horizontal, 12)
@@ -268,9 +265,7 @@ struct HomeEpisodeCollection: View {
             ContentUnavailableView("No Episodes in Progress", systemImage: "play.circle")
           }
           ForEach(continuations) { continuation in
-            EpisodeCell(episode: continuation.episode, continuation: continuation) {
-              model.playOrPause(continuation)
-            }
+            EpisodeCell(episode: continuation.episode, target: .continuation(continuation))
           }
         }
       }

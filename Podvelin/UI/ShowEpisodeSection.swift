@@ -87,10 +87,9 @@ struct ShowEpisodeSection: View {
         EpisodeCell(
           episode: episode, showsShow: false,
           showsArtwork: episode.artworkURL != nil && episode.artworkURL != show.artworkURL,
-          occurrence: PlaybackOccurrence(context: .show(show.id), entryID: episode.id)
-        ) {
-          model.playOrPause(episode, in: show)
-        }
+          target: .occurrence(
+            episode, PlaybackOccurrence(context: .show(show.id), entryID: episode.id))
+        )
         .listRowInsets(.bottom, 0)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
           DownloadAction(episode: episode, swipe: true)

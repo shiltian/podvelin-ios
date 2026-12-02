@@ -461,16 +461,16 @@ private struct ShowPlaybackButton: View {
   let hasEpisodes: Bool
 
   var body: some View {
-    let current = model.isShowPlaying(show)
-    let point = current ? nil : model.playback.resumePoint(for: .show(show.id))
-    let state = current ? model.playback.controlState : .play
-    if current || point != nil || hasEpisodes {
+    let place = PlaybackTarget.place(.show(show.id))
+    let resumes =
+      model.playback.isLoaded(place) || model.playback.resumePoint(for: .show(show.id)) != nil
+    if resumes || hasEpisodes {
       Button {
-        model.playOrPause(show)
+        model.playOrPause(place)
       } label: {
         PlaybackActionLabel(
-          state: state,
-          idleTitle: current || point != nil ? "Resume" : "Play",
+          state: model.playback.controlState(for: place),
+          idleTitle: resumes ? "Resume" : "Play",
           spinnerTint: PodvelinStyle.onAccent
         )
         .foregroundStyle(PodvelinStyle.onAccent)

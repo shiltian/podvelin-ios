@@ -681,15 +681,18 @@ struct StoreTests {
     let playback = PlaybackController(
       queue: queue, preferences: AppPreferences(defaults: isolated()))
 
-    let showPlace = try #require(queue.resumePoint(for: .show(show.id)))
-    let playlistPlace = try #require(queue.resumePoint(for: playlist))
-    #expect(!playback.isCurrent(showPlace.occurrence))
-    #expect(playback.isCurrent(playlistPlace.occurrence))
+    #expect(!playback.isLoaded(.place(.show(show.id))))
+    #expect(playback.isLoaded(.place(playlist)))
+    #expect(playback.position(of: .place(.show(show.id))) == 120)
+    #expect(playback.position(of: .place(playlist)) == 600)
     let continuations = queue.continuations
-    #expect(continuations.filter(playback.isCurrent).map(\.context) == [playlist])
-    #expect(playback.isCurrent("e1"))
     #expect(
-      playback.isCurrent("e1", as: PlaybackOccurrence(context: .show(show.id), entryID: "e1")))
+      continuations.filter { playback.isLoaded(.continuation($0)) }.map(\.context) == [playlist])
+    #expect(playback.isLoaded(.episode(episodes[0])))
+    let inShow = PlaybackOccurrence(context: .show(show.id), entryID: "e1")
+    #expect(playback.isLoaded(.occurrence(episodes[0], inShow)))
+    let again = PlaybackOccurrence(context: playlist, entryID: "e1-again")
+    #expect(!playback.isLoaded(.occurrence(episodes[0], again)))
   }
 
   @Test func playlistsKeepManualOrderAndDuplicates() throws {

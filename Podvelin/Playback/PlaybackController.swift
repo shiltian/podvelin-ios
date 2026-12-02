@@ -106,20 +106,51 @@ final class PlaybackController {
   var isGainAvailable: Bool { currentEpisode != nil && gainLimitation == nil }
   var hasShowGainOverride: Bool { currentEpisode?.show?.gain != nil }
 
-  /// Whether an episode is the one loaded in the player, for rows that stand for the
-  /// episode. Its state is the same wherever it appears. An occurrence only narrows the
-  /// match inside the active context, where a playlist can list the same episode twice.
-  func isCurrent(_ episodeID: String, as occurrence: PlaybackOccurrence? = nil) -> Bool {
-    guard currentEpisode?.id == episodeID else { return false }
-    guard let occurrence, occurrence.context == context else { return true }
-    return occurrence.entryID == currentEntryID
+  /// Whether an episode is the one loaded in the player.
+  func isCurrent(_ episodeID: String) -> Bool { currentEpisode?.id == episodeID }
+
+  /// Whether the player has a control's target loaded, so the control shows and does what
+  /// the player does.
+  ///
+  /// A row for an episode stands for the episode wherever it plays, except that inside the
+  /// playing show or playlist, which can list it twice, only its own occurrence matches. A
+  /// place or a Continue Playing item matches only its own context: the same episode loaded
+  /// from elsewhere is a different place, with its own position and upcoming episodes.
+  func isLoaded(_ target: PlaybackTarget) -> Bool {
+    switch target {
+    case .episode(let episode):
+      return isCurrent(episode.id)
+    case .occurrence(let episode, let occurrence):
+      guard isCurrent(episode.id) else { return false }
+      return occurrence.context != context || occurrence.entryID == currentEntryID
+    case .continuation(let continuation):
+      guard let occurrence = continuation.occurrence else {
+        return isCurrent(continuation.episode.id)
+      }
+      return occurrence.context == context && occurrence.entryID == currentEntryID
+    case .queued(let item):
+      return item.id == currentEntryID
+    case .place(let place):
+      return place == context && currentEpisode != nil
+    }
   }
 
-  /// Whether a context's saved place is the one loaded in the player, for controls that
-  /// resume a show or playlist. The same episode loaded from elsewhere is a different place,
-  /// with its own position and upcoming episodes.
-  func isCurrent(_ place: PlaybackOccurrence) -> Bool {
-    place.context == context && place.entryID == currentEntryID
+  /// The play control of a target: the player's while it's loaded, otherwise Play.
+  func controlState(for target: PlaybackTarget) -> ControlState {
+    isLoaded(target) ? controlState : .play
+  }
+
+  /// Where a target is: the playing position while it's loaded, otherwise where it starts.
+  func position(of target: PlaybackTarget) -> Double {
+    if isLoaded(target) { return position }
+    switch target {
+    case .episode(let episode): return queue.startPosition(for: episode)
+    case .occurrence(let episode, let occurrence):
+      return queue.startPosition(for: episode, as: occurrence)
+    case .continuation(let continuation): return continuation.position
+    case .queued(let item): return queue.startPosition(for: item.entry.episode)
+    case .place(let context): return queue.resumePoint(for: context)?.position ?? 0
+    }
   }
 
   /// Whether the episode is loaded with media of an edition, or will load it when played.
@@ -129,16 +160,10 @@ final class PlaybackController {
     return loadedEdition.map { $0.matches(edition) } ?? true
   }
 
-  /// Whether a Continue Playing item is loaded: its context's place, or the episode when no
-  /// context holds it.
-  func isCurrent(_ continuation: PlaybackContinuation) -> Bool {
-    continuation.occurrence.map(isCurrent) ?? isCurrent(continuation.episode.id)
-  }
-
   /// A context's place as it stands: at the playing position while the player has it.
   func resumePoint(for context: PlaybackContextID) -> PlaybackResumePoint? {
     guard var point = queue.resumePoint(for: context) else { return nil }
-    if isCurrent(point.occurrence) { point.position = position }
+    if isLoaded(.place(context)) { point.position = position }
     return point
   }
 

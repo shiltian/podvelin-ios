@@ -10,10 +10,9 @@ struct EpisodeCell: View {
   var showsShow = true
   /// Shows artwork for an episode on its own show's page when it differs from the show's.
   var showsArtwork: Bool? = nil
-  var continuation: PlaybackContinuation? = nil
-  /// The show or playlist this row belongs to, and the occurrence within it.
-  var occurrence: PlaybackOccurrence? = nil
-  var play: (() -> Void)? = nil
+  /// What the row's play control plays, when it's more than the episode on its own: its
+  /// occurrence in a show or playlist, or a Continue Playing item.
+  var target: PlaybackTarget? = nil
 
   var body: some View {
     let artwork = (showsArtwork ?? showsShow) && !dynamicTypeSize.isAccessibilitySize
@@ -46,15 +45,7 @@ struct EpisodeCell: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
 
-        EpisodeRowControls(
-          episode: episode, continuation: continuation, occurrence: occurrence
-        ) {
-          if let play {
-            play()
-          } else {
-            model.playOrPause(episode)
-          }
-        }
+        EpisodeRowControls(episode: episode, target: target ?? .episode(episode))
       }
     }
     .navigationLinkIndicatorVisibility(.hidden)
@@ -93,10 +84,8 @@ struct EpisodeRowControls: View {
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let episode: Episode
-  var continuation: PlaybackContinuation? = nil
-  var occurrence: PlaybackOccurrence? = nil
+  let target: PlaybackTarget
   var style: Style = .standard
-  let play: () -> Void
 
   var body: some View {
     if dynamicTypeSize.isAccessibilitySize {
@@ -121,9 +110,7 @@ struct EpisodeRowControls: View {
   }
 
   private var playback: some View {
-    EpisodePlaybackControl(
-      episode: episode, continuation: continuation, occurrence: occurrence, style: style,
-      play: play)
+    EpisodePlaybackControl(episode: episode, target: target, style: style)
   }
 
   private var actions: some View {
@@ -148,20 +135,14 @@ private struct EpisodePlaybackControl: View {
   @Environment(PodvelinModel.self) private var model
   @ScaledMetric(relativeTo: .subheadline) private var glyphSize = 18.0
   let episode: Episode
-  let continuation: PlaybackContinuation?
-  let occurrence: PlaybackOccurrence?
+  let target: PlaybackTarget
   let style: EpisodeRowControls.Style
-  let play: () -> Void
 
   var body: some View {
     let playback = model.playback
-    let current =
-      continuation.map(playback.isCurrent) ?? playback.isCurrent(episode.id, as: occurrence)
-    let state = current ? playback.controlState : .play
-    let position =
-      current
-      ? playback.position
-      : continuation?.position ?? playback.queue.startPosition(for: episode, as: occurrence)
+    let current = playback.isLoaded(target)
+    let state = playback.controlState(for: target)
+    let position = playback.position(of: target)
     let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
     let played = !current && position == 0 && episode.isPlayed
     let time =
@@ -176,7 +157,9 @@ private struct EpisodePlaybackControl: View {
         time.map { Text(verbatim: $0) } ?? Text(state.actionTitle())
       }
 
-    Button(action: play) {
+    Button {
+      model.playOrPause(target)
+    } label: {
       HStack(spacing: style.compact ? 6 : 8) {
         PlaybackGlyph(state: state, spinnerTint: style.tint)
           .font(.subheadline.weight(.semibold))
