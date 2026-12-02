@@ -259,6 +259,8 @@ struct NowPlayingScreen: View {
         showsPlaybackIssue = true
       }
     }
+    Divider()
+    GoToShowAction(episode: episode)
   }
 }
 

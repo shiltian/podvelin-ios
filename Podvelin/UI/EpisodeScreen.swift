@@ -14,8 +14,7 @@ struct EpisodeScreen: View {
       VStack(alignment: .leading, spacing: 19) {
         PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 150, corner: 18)
         VStack(alignment: .leading, spacing: 6) {
-          Text(episode.showTitle).font(.subheadline.weight(.semibold))
-            .foregroundStyle(PodvelinStyle.accent)
+          showLink
           Text(episode.title).font(.largeTitle.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
           EpisodeMetadata(episode: episode)
@@ -76,6 +75,26 @@ struct EpisodeScreen: View {
           Label("Episode Options", systemImage: "ellipsis.circle")
         }
       }
+    }
+  }
+
+  @ViewBuilder
+  private var showLink: some View {
+    let title = Text(episode.showTitle).font(.subheadline.weight(.semibold))
+    if let show = episode.show {
+      NavigationLink(value: PodvelinRoute.show(show.metadata)) {
+        HStack(spacing: 4) {
+          title
+          Image(systemName: "chevron.forward")
+            .font(.caption.weight(.bold))
+            .accessibilityHidden(true)
+        }
+        .foregroundStyle(PodvelinStyle.accent)
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint("Opens the show")
+    } else {
+      title.foregroundStyle(PodvelinStyle.accent)
     }
   }
 

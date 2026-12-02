@@ -53,6 +53,8 @@ private struct StoredShowRow: View {
 struct EpisodeActions: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
+  /// Offers Go to Show, except in the show's own lists.
+  var offersShow = true
 
   var body: some View {
     SaveEpisodeAction(episode: episode)
@@ -73,6 +75,21 @@ struct EpisodeActions: View {
       Button("Transcript", systemImage: "text.quote") {
         model.sheet = .transcript(episode)
       }
+    }
+    if offersShow {
+      Divider()
+      GoToShowAction(episode: episode)
+    }
+  }
+}
+
+struct GoToShowAction: View {
+  @Environment(\.navigate) private var navigate
+  let episode: Episode
+
+  var body: some View {
+    if let show = episode.show {
+      Button("Go to Show", systemImage: "square.stack") { navigate(.show(show.metadata)) }
     }
   }
 }

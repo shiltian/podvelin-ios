@@ -14,6 +14,7 @@ struct PodvelinTabs: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Query(filter: #Predicate<Show> { $0.followedAt != nil }) private var followedShows: [Show]
   @State private var selection = PodvelinTab.home
+  @State private var paths: [PodvelinTab: [PodvelinRoute]] = [:]
   @State private var showsPlayer = false
   @Namespace private var playerTransition
 
@@ -22,19 +23,19 @@ struct PodvelinTabs: View {
     let hasPlayer = model.playback.currentEpisode != nil
     TabView(selection: $selection) {
       Tab("Home", systemImage: "house", value: .home) {
-        NavigationStack {
+        NavigationStack(path: path(.home)) {
           HomeScreen(openSearch: { selection = .search })
             .podvelinDestinations()
         }
       }
       Tab("Library", systemImage: "books.vertical", value: .library) {
-        NavigationStack {
+        NavigationStack(path: path(.library)) {
           LibraryScreen(openSearch: { selection = .search })
             .podvelinDestinations()
         }
       }
       Tab("Search", systemImage: "magnifyingglass", value: .search, role: .search) {
-        SearchScreen()
+        SearchScreen(path: path(.search))
       }
     }
     .tabBarMinimizeBehavior(
@@ -78,7 +79,38 @@ struct PodvelinTabs: View {
           ifNeeded: model.automation.needsBackgroundRefresh)
       }
     }
+    .environment(\.navigate, NavigateAction { navigate(to: $0) })
   }
+
+  private func path(_ tab: PodvelinTab) -> Binding<[PodvelinRoute]> {
+    Binding {
+      paths[tab] ?? []
+    } set: {
+      paths[tab] = $0
+    }
+  }
+
+  /// Closes the player and shows a page on the selected tab, unless it's already showing.
+  private func navigate(to route: PodvelinRoute) {
+    showsPlayer = false
+    guard paths[selection]?.last != route else { return }
+    paths[selection, default: []].append(route)
+  }
+}
+
+/// Shows a page on the selected tab, closing the player first when it's open.
+struct NavigateAction: Sendable {
+  private let handler: @MainActor @Sendable (PodvelinRoute) -> Void
+
+  init(_ handler: @escaping @MainActor @Sendable (PodvelinRoute) -> Void) {
+    self.handler = handler
+  }
+
+  @MainActor func callAsFunction(_ route: PodvelinRoute) { handler(route) }
+}
+
+extension EnvironmentValues {
+  @Entry var navigate = NavigateAction { _ in }
 }
 
 extension View {

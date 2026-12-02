@@ -4,7 +4,7 @@ import SwiftUI
 struct SearchScreen: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.modelContext) private var modelContext
-  @State private var path: [PodvelinRoute] = []
+  @Binding var path: [PodvelinRoute]
   @State private var query = ""
   @State private var scope = Scope.all
   @State private var submittedTerm: String?

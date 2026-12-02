@@ -45,11 +45,12 @@ struct EpisodeCell: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
 
-        EpisodeRowControls(episode: episode, target: target ?? .episode(episode))
+        EpisodeRowControls(
+          episode: episode, target: target ?? .episode(episode), offersShow: showsShow)
       }
     }
     .navigationLinkIndicatorVisibility(.hidden)
-    .contextMenu { EpisodeActions(episode: episode) }
+    .contextMenu { EpisodeActions(episode: episode, offersShow: showsShow) }
     .padding(.top, dynamicTypeSize.isAccessibilitySize ? 9 : 6)
   }
 
@@ -85,6 +86,8 @@ struct EpisodeRowControls: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let episode: Episode
   let target: PlaybackTarget
+  /// Offers Go to Show, except in the show's own lists.
+  var offersShow = true
   var style: Style = .standard
 
   var body: some View {
@@ -117,7 +120,7 @@ struct EpisodeRowControls: View {
     HStack(spacing: style.compact ? 3 : 6) {
       EpisodeDownloadBadge(episode: episode)
       Menu {
-        EpisodeActions(episode: episode)
+        EpisodeActions(episode: episode, offersShow: offersShow)
       } label: {
         Image(systemName: "ellipsis")
           .font((style.compact ? Font.subheadline : .body).weight(.semibold))
