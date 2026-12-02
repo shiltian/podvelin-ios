@@ -202,9 +202,7 @@ private struct ShowPage: View {
       Button(action.title, role: action == .removeDownloads ? .destructive : nil) {
         switch action {
         case .markPlayed, .markUnplayed:
-          model.perform {
-            try model.library.setPlayed(action == .markPlayed, for: show.listedEpisodes)
-          }
+          model.setPlayed(action == .markPlayed, for: show.listedEpisodes)
         case .removeDownloads:
           model.removeDownloads(for: show)
         }

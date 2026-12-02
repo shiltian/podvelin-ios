@@ -317,6 +317,42 @@ struct StoreTests {
     #expect(queue.active?.state.position == 90)
   }
 
+  /// An episode marked played is done in every context: one holding it continues after it.
+  /// Finishing it in one context leaves the others' places.
+  @Test func contextsContinueAfterAnEpisodeMarkedPlayed() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...3).map { episode("e\($0)", in: show, context: context) }
+    let entries = episodes.map { PlaybackEntry(episode: $0) }
+    let queue = PlaybackQueue(context: context)
+    let place = PlaybackContextID.show(show.id)
+    let playlist = PlaybackContextID.playlist(UUID())
+    queue.start(place, entries: entries, startingAt: "e1")
+    queue.checkpoint(1_200, duration: nil)
+    queue.start(playlist, entries: entries, startingAt: "e1")
+    queue.checkpoint(1_500, duration: nil)
+    episodes[1].recordProgress(100, duration: nil, at: .now)
+    queue.start(.episode("e3"), entries: [entries[2]], startingAt: "e3")
+
+    episodes[0].finish(at: .now)
+    #expect(queue.resumePoint(for: place)?.position == 1_200)
+
+    episodes[0].setPlayed(false, at: .now, addingToHistory: false)
+    episodes[0].setPlayed(true, at: .now, addingToHistory: false)
+    let held = PlaybackOccurrence(context: place, entryID: "e1")
+    #expect(queue.startPosition(for: episodes[0], as: held) == 0)
+    #expect(queue.resumePoint(for: place)?.entry.id == "e2")
+    #expect(queue.resumePoint(for: place)?.position == 100)
+    #expect(!queue.hasUnfinishedContext(for: episodes[0]))
+    #expect(!queue.continuations.contains { $0.episode.id == "e1" })
+
+    #expect(queue.resume(playlist))
+    #expect(queue.current?.episode.id == "e2")
+    #expect(queue.active?.state.position == 100)
+  }
+
   /// Listening again to an episode that finished or was marked played makes it unplayed
   /// with a place to continue.
   @Test func listeningAgainMakesAPlayedEpisodeUnplayed() throws {

@@ -48,45 +48,60 @@ final class PlaybackQueue {
   }
 
   func resumePoint(for id: PlaybackContextID) -> PlaybackResumePoint? {
-    guard let record = record(for: id), let reference = record.state.current,
-      let entry = entry(for: reference)
-    else { return nil }
+    guard let record = record(for: id), let place = place(of: record) else { return nil }
     return PlaybackResumePoint(
-      context: id, entry: entry, position: position(in: record, as: id, of: entry.episode),
-      updatedAt: record.state.updatedAt)
+      context: id, entry: place.entry,
+      position: position(in: place.state, as: id, of: place.entry.episode),
+      updatedAt: place.state.updatedAt)
   }
 
   /// Where an occurrence starts: its context's place when that holds it, otherwise the
   /// episode's latest progress from any context. Rows show it and playback starts there.
   func startPosition(for episode: Episode, as occurrence: PlaybackOccurrence? = nil) -> Double {
     guard let occurrence, let record = record(for: occurrence.context),
-      record.state.current?.id == occurrence.entryID
+      record.state.current?.id == occurrence.entryID, !isDone(with: episode, in: record)
     else { return episode.progress }
-    return position(in: record, as: occurrence.context, of: episode)
+    return position(in: record.state, as: occurrence.context, of: episode)
+  }
+
+  /// A context's place: its current occurrence, or the next one when it's done with that
+  /// episode.
+  private func place(of record: PlaybackContextRecord) -> (
+    state: ContextPlayback, entry: PlaybackEntry
+  )? {
+    var state = record.state
+    guard let entry = state.current.flatMap(entry(for:)) else { return nil }
+    guard isDone(with: entry.episode, in: record) else { return (state, entry) }
+    guard advance(&state, now: state.updatedAt), let next = state.current.flatMap(self.entry(for:))
+    else { return nil }
+    return (state, next)
+  }
+
+  /// Whether a context is done with an episode it holds. One you marked played is done in
+  /// every context, as finishing it is in the context that played it. The active context
+  /// holds what the player loaded, which moves on by itself.
+  private func isDone(with episode: Episode, in record: PlaybackContextRecord) -> Bool {
+    episode.isMarkedPlayed && !record.isActive
   }
 
   /// The position a context holds its current episode at. A standalone episode has no place
   /// of its own: it's wherever you last listened to the episode.
   private func position(
-    in record: PlaybackContextRecord, as id: PlaybackContextID, of episode: Episode
+    in state: ContextPlayback, as id: PlaybackContextID, of episode: Episode
   ) -> Double {
     if case .episode = id { return episode.progress }
-    return record.state.position
+    return state.position
   }
 
-  /// Unfinished episodes, newest activity first: each context's current occurrence, and
-  /// episodes with listening progress that no context currently holds.
+  /// Unfinished episodes, newest activity first: each context's place, and episodes with
+  /// listening progress that no context currently holds.
   var continuations: [PlaybackContinuation] {
-    let activeKey = active?.key
     var items: [PlaybackContinuation] = records.compactMap { record in
-      guard let id = PlaybackContextID(key: record.key), let reference = record.state.current,
-        let episode = episode(id: reference.episodeID), !episode.isMarkedPlayed
+      guard let id = PlaybackContextID(key: record.key), let point = resumePoint(for: id),
+        point.position > 0 || record.isActive
       else { return nil }
-      let position = position(in: record, as: id, of: episode)
-      guard position > 0 || record.key == activeKey else { return nil }
       return PlaybackContinuation(
-        entry: PlaybackEntry(episode: episode, id: reference.id), position: position,
-        updatedAt: record.state.updatedAt, context: id)
+        entry: point.entry, position: point.position, updatedAt: point.updatedAt, context: id)
     }
     // A show or playlist can move on while earlier episodes still have listening progress.
     let represented = Set(items.map(\.episode.id))
@@ -102,12 +117,11 @@ final class PlaybackQueue {
 
   /// Whether a context other than a finished one still holds the episode partway through.
   func hasUnfinishedContext(for episode: Episode) -> Bool {
-    guard !episode.isMarkedPlayed else { return false }
-    return records.contains { record in
-      guard record.state.current?.episodeID == episode.id,
+    records.contains { record in
+      guard record.state.current?.episodeID == episode.id, !isDone(with: episode, in: record),
         let id = PlaybackContextID(key: record.key)
       else { return false }
-      return position(in: record, as: id, of: episode) > 0
+      return position(in: record.state, as: id, of: episode) > 0
     }
   }
 
@@ -144,10 +158,13 @@ final class PlaybackQueue {
     return true
   }
 
+  /// Makes a context's place active, continuing after an episode it's done with.
   func resume(_ id: PlaybackContextID, now: Date = .now) -> Bool {
-    guard let record = record(for: id), let point = resumePoint(for: id) else { return false }
-    record.state.position = point.position
-    record.state.updatedAt = now
+    guard let record = record(for: id), let place = place(of: record) else { return false }
+    var state = place.state
+    state.position = position(in: state, as: id, of: place.entry.episode)
+    state.updatedAt = now
+    record.state = state
     activate(record)
     return true
   }
@@ -188,14 +205,11 @@ final class PlaybackQueue {
     return true
   }
 
-  /// Moves the active context to its next or a queued occurrence, where the episode starts.
+  /// Moves the active context to its next or a queued occurrence.
   func advance(to id: String? = nil, now: Date = .now) -> Bool {
     guard let active, active.state.current != nil else { return false }
     var state = active.state
-    guard state.advance(to: id, now: now) else { return false }
-    if let next = state.current.flatMap({ episode(id: $0.episodeID) }) {
-      state.position = startPosition(for: next)
-    }
+    guard advance(&state, to: id, now: now) else { return false }
     active.state = state
     return true
   }
@@ -275,6 +289,15 @@ final class PlaybackQueue {
     let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) })
     let found = (try? context.fetch(descriptor)) ?? []
     return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  /// Moves a context's state on, to where its next episode starts.
+  private func advance(_ state: inout ContextPlayback, to id: String? = nil, now: Date) -> Bool {
+    guard state.advance(to: id, now: now) else { return false }
+    if let next = state.current.flatMap({ episode(id: $0.episodeID) }) {
+      state.position = startPosition(for: next)
+    }
+    return true
   }
 
   private func entry(for reference: PlaybackReference) -> PlaybackEntry? {

@@ -160,6 +160,15 @@ final class PodvelinModel {
     return true
   }
 
+  /// Marks episodes played or unplayed. An episode marked played is done everywhere: shows
+  /// and playlists continue after it, and the player moves on from it.
+  func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) {
+    guard
+      perform({ try library.setPlayed(played, for: episodes, addingToHistory: addingToHistory) })
+    else { return }
+    if played { playback.moveOnIfMarkedPlayed() }
+  }
+
   func playOrPause(_ episode: Episode) {
     guard !togglePlayback(if: playback.isCurrent(episode.id)) else { return }
     playback.play(episode)

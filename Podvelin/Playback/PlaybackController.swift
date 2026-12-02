@@ -238,6 +238,19 @@ final class PlaybackController {
     }
   }
 
+  /// Moves on from the loaded episode once it's marked played, as when it finishes.
+  func moveOnIfMarkedPlayed() {
+    if currentEpisode?.isMarkedPlayed == true { moveOn() }
+  }
+
+  /// Loads the next episode after one that's done, playing it unless the sleep timer ends
+  /// with this one.
+  private func moveOn() {
+    let shouldPlay = isPlaybackRequested && !sleepTimer.stopsAtEpisodeEnd
+    _ = queue.advance()
+    activateSelection(autoplay: shouldPlay)
+  }
+
   // MARK: Transport
 
   func togglePlayback() {
@@ -632,11 +645,9 @@ final class PlaybackController {
       refreshTransport()
     case .finished:
       guard phase == .ready || phase == .seeking, let episode = currentEpisode else { return }
-      let shouldPlay = isPlaybackRequested && !sleepTimer.stopsAtEpisodeEnd
       if let measured = Self.validDuration(duration) { episode.measuredDuration = measured }
       episode.finish(at: .now)
-      _ = queue.advance()
-      activateSelection(autoplay: shouldPlay)
+      moveOn()
     case .failed:
       guard phase == .ready || phase == .seeking else { return }
       if let episode = currentEpisode, let file = activeLocalURL {
