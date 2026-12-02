@@ -104,7 +104,7 @@ final class DownloadManager {
     if !automatic { episode.skipsAutomaticDownload = false }
     let download = Download(episode: episode, isAutomatic: automatic)
     context.insert(download)
-    let task = makeTask(for: episode)
+    let task = makeTask(for: episode, automatic: automatic)
     task.taskDescription = download.id.uuidString
     do {
       try save()
@@ -189,14 +189,25 @@ final class DownloadManager {
     return url.standardizedFileURL == pinned.standardizedFileURL
   }
 
-  private func makeTask(for episode: Episode) -> URLSessionTask {
+  /// A transfer of an episode's media. Automatic downloads wait for a network that isn't
+  /// cellular or in Low Data Mode, as Apple Podcasts' do; one you start uses any network.
+  private func makeTask(for episode: Episode, automatic: Bool) -> URLSessionTask {
+    let anyNetwork = !automatic
     let mime = episode.audioMediaType?.lowercased() ?? ""
     if episode.audioURL.pathExtension.lowercased() == "m3u8" || mime.contains("mpegurl") {
-      let configuration = AVAssetDownloadConfiguration(
-        asset: AVURLAsset(url: episode.audioURL), title: episode.title)
+      let asset = AVURLAsset(
+        url: episode.audioURL,
+        options: [
+          AVURLAssetAllowsExpensiveNetworkAccessKey: anyNetwork,
+          AVURLAssetAllowsConstrainedNetworkAccessKey: anyNetwork,
+        ])
+      let configuration = AVAssetDownloadConfiguration(asset: asset, title: episode.title)
       return streamSession.makeAssetDownloadTask(downloadConfiguration: configuration)
     }
-    return mediaSession.downloadTask(with: episode.audioURL)
+    var request = URLRequest(url: episode.audioURL)
+    request.allowsExpensiveNetworkAccess = anyNetwork
+    request.allowsConstrainedNetworkAccess = anyNetwork
+    return mediaSession.downloadTask(with: request)
   }
 
   // MARK: Reconciling
