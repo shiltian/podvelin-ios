@@ -427,8 +427,15 @@ final class PlaybackController {
     // saved time until the actual item supplies its duration.
     duration = (currentEpisode?.knownDuration).map { max($0, confirmedPosition) } ?? 0
     gain = currentEpisode?.show?.gain ?? defaultGain
+    // The Lock Screen and the car show what's selected, so its controls can start it.
+    if let currentEpisode {
+      system.setEpisode(currentEpisode.metadata)
+    } else {
+      system.clear()
+    }
     refreshRate()
     refreshGainAvailability()
+    publishNowPlaying()
   }
 
   private func activateSelection(autoplay: Bool) {
@@ -475,7 +482,6 @@ final class PlaybackController {
     if downloaded != nil { engine.prepareSessionInParallel() }
     let engine = self.engine
     let initialGain = gain
-    system.setEpisode(episode.metadata)
     refreshTransport()
     operation = Task { [weak self] in
       do {
@@ -616,7 +622,6 @@ final class PlaybackController {
     isPlaying = false
     clearBuffering()
     resetGainProbe()
-    system.clear()
   }
 
   private func fail(_ message: String) {
@@ -729,15 +734,14 @@ final class PlaybackController {
     system.update(position: confirmedPosition, duration: duration, rate: rate, playing: isPlaying)
   }
 
-  /// Shows the loaded episode's details as they are now, so the Lock Screen and CarPlay
-  /// follow a title or artwork the publisher edits while it plays.
+  /// Shows the selected episode's details as they are now, so the Lock Screen and CarPlay
+  /// follow a title or artwork the publisher edits.
   private func followEpisodeDetails() {
     let details = Observations { [weak self] in self?.currentEpisode?.metadata }
     episodeDetails = Task { [weak self] in
       for await metadata in details {
         guard let self, !Task.isCancelled else { return }
-        guard let metadata, self.phase != .unloaded else { continue }
-        if self.system.setEpisode(metadata) { self.publishNowPlaying() }
+        if let metadata, self.system.setEpisode(metadata) { self.publishNowPlaying() }
       }
     }
   }
