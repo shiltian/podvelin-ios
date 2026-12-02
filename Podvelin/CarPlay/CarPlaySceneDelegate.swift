@@ -124,6 +124,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       CPNowPlayingPlaybackRateButton { [model] _ in model.playback.stepRate() }
     ])
     CPNowPlayingTemplate.shared.isUpNextButtonEnabled = true
+    CPNowPlayingTemplate.shared.isAlbumArtistButtonEnabled = true
     interfaceController.setRootTemplate(
       CPTabBarTemplate(templates: [home, library]), animated: false, completion: Self.reportFailure)
 
@@ -171,6 +172,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     interfaceController = nil
     CPNowPlayingTemplate.shared.remove(self)
     CPNowPlayingTemplate.shared.isUpNextButtonEnabled = false
+    CPNowPlayingTemplate.shared.isAlbumArtistButtonEnabled = false
   }
 
   /// Keeps Home and the other followed lists current as playback and the store change.
@@ -387,6 +389,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   nonisolated func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate)
   {
     Task { @MainActor [weak self] in self?.showQueue() }
+  }
+
+  /// The show name on Now Playing opens the show, as on iPhone.
+  nonisolated func nowPlayingTemplateAlbumArtistButtonTapped(
+    _ nowPlayingTemplate: CPNowPlayingTemplate
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self, self.interfaceController != nil,
+        let show = self.model.playback.currentEpisode?.show
+      else { return }
+      self.open(show)
+    }
   }
 
   private func showQueue() {
