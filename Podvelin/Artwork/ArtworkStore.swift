@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import Network
+import UniformTypeIdentifiers
 
 actor ArtworkStore {
   struct Request: Hashable, Sendable {
@@ -13,6 +14,8 @@ actor ArtworkStore {
   static let shared = ArtworkStore()
 
   private static let maximumSourceBytes = 12 * 1_024 * 1_024
+  /// Artwork too large to keep as published is kept at this size, beyond any it's shown at.
+  private static let maximumStoredPixels = 2_048
   private static let defaultFreshness: TimeInterval = 14 * 86_400
 
   private let session: URLSession
@@ -197,11 +200,8 @@ actor ArtworkStore {
       }
       if [500, 502, 503, 504].contains(http.statusCode) { return stale }
       guard (200..<300).contains(http.statusCode), http.statusCode != 206,
-        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-        (1...maximumSourceBytes).contains(size)
+        let data = try storableImage(at: file)
       else { return nil }
-      let data = try Data(contentsOf: file)
-      guard imageSource(from: data) != nil else { return nil }
       return store(data, response: http, key: key, in: cache)
     } catch {
       return HTTPResourcePolicy.canReuseAfter(error) ? stale : nil
@@ -226,6 +226,33 @@ actor ArtworkStore {
       for: key
     )
     return Source(data: data, validity: .fresh(until: policy.expires))
+  }
+
+  /// A downloaded image as it's kept: as published, or scaled down once when the file is too
+  /// large to keep.
+  private static func storableImage(at file: URL) throws -> Data? {
+    guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0
+    else { return nil }
+    if size <= maximumSourceBytes {
+      let data = try Data(contentsOf: file)
+      return imageSource(from: data) == nil ? nil : data
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maximumStoredPixels,
+    ]
+    let scaled = NSMutableData()
+    guard
+      let source = CGImageSourceCreateWithURL(
+        file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+      let destination = CGImageDestinationCreateWithData(
+        scaled, UTType.jpeg.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(
+      destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+    return CGImageDestinationFinalize(destination) ? scaled as Data : nil
   }
 
   private static func imageSource(from data: Data) -> CGImageSource? {
