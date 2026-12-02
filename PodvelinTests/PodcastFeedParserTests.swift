@@ -26,6 +26,20 @@ struct PodcastFeedParserTests {
     #expect(episode.publishedAt != nil)
   }
 
+  @Test(arguments: [
+    ("Mon, 02 Nov 2026 10:00:00 EST", "2026-11-02T15:00:00Z"),
+    ("Mon, 02 Nov 2026 10:00:00 PDT", "2026-11-02T17:00:00Z"),
+    ("2 Nov 2026 10:00 GMT", "2026-11-02T10:00:00Z"),
+    ("Mon, 02 Nov 2026 10:00:00 -0500 (EST)", "2026-11-02T15:00:00Z"),
+    ("2026-11-02T10:00:00.5Z", "2026-11-02T10:00:00Z"),
+  ])
+  func readsPublicationDates(_ value: String, _ expected: String) throws {
+    let feed = try parse(
+      Fixtures.rss(items: [("a", "First", "https://cdn.example.com/1.mp3", value)]))
+    let published = try #require(feed.episodes.first?.publishedAt)
+    #expect(published.formatted(.iso8601) == expected)
+  }
+
   @Test func keepsIdentityWhenTheEnclosureURLRotates() throws {
     let first = try parse(
       Fixtures.rss(items: [

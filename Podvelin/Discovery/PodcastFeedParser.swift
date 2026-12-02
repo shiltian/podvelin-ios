@@ -408,9 +408,10 @@ private struct FeedDates {
     parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return parser
   }()
+  /// RFC 822 dates. `zzz` reads zone names such as EST as well as numeric offsets.
   private let rss = [
-    "EEE, d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss Z",
-    "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm Z",
+    "EEE, d MMM yyyy HH:mm:ss zzz", "d MMM yyyy HH:mm:ss zzz",
+    "EEE, d MMM yyyy HH:mm zzz", "d MMM yyyy HH:mm zzz",
   ].map { format in
     let parser = DateFormatter()
     parser.locale = Locale(identifier: "en_US_POSIX")
