@@ -16,6 +16,27 @@ struct PlaybackControllerTests {
     return PlaybackController(queue: queue, preferences: AppPreferences(defaults: defaults))
   }
 
+  /// The speed button steps through the speeds, back to the slowest after the fastest, and
+  /// changes the show's own speed when it has one.
+  @Test func speedStepsThroughTheSpeeds() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episode = Episode(Fixtures.episode("e1", published: .now), show: show)
+    context.insert(episode)
+    let playback = controller(
+      in: context, starting: [PlaybackEntry(episode: episode)], at: "e1",
+      as: .episode("e1"), position: 0)
+
+    playback.stepRate()
+    #expect(playback.rate == 1.25 && playback.defaultRate == 1.25)
+    playback.setShowRate(3, for: show)
+    playback.stepRate()
+    #expect(playback.rate == 0.5 && show.playbackRate == 0.5)
+    #expect(playback.defaultRate == 1.25)
+  }
+
   /// A playlist's place reads the playing position while the player has it, though the
   /// stored place only moves when playback pauses.
   @Test func loadedPlaceShowsThePlayingPosition() throws {

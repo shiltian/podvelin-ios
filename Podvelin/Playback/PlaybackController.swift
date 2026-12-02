@@ -353,6 +353,12 @@ final class PlaybackController {
     }
   }
 
+  /// Moves to the next speed, and from the fastest back to the slowest, for a button that
+  /// steps through them as CarPlay's does.
+  func stepRate() {
+    setRate(Self.rates.first { $0 > rate } ?? Self.rates[0])
+  }
+
   func setShowRate(_ value: Double?, for show: Show) {
     let bounded = value.map(Self.boundedRate)
     guard show.playbackRate != bounded else { return }

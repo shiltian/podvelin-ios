@@ -120,6 +120,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     home.showsSpinnerWhileEmpty = true
     library.showsSpinnerWhileEmpty = true
     CPNowPlayingTemplate.shared.add(self)
+    CPNowPlayingTemplate.shared.updateNowPlayingButtons([
+      CPNowPlayingPlaybackRateButton { [model] _ in model.playback.stepRate() }
+    ])
     interfaceController.setRootTemplate(
       CPTabBarTemplate(templates: [home, library]), animated: false, completion: Self.reportFailure)
 
