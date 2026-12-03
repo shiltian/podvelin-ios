@@ -350,7 +350,7 @@ private struct DirectoryRecord: Decodable {
       return episode
     }
     if let guid = episodeGuid, !guid.isEmpty {
-      let identity = PodcastURL.digest("guid:\(guid)")
+      let identity = PodcastEpisode.publisherIdentity(guid: guid, mediaURL: nil)
       let matches = episodes.filter { $0.publisherIdentity == identity }
       if matches.count == 1 { return matches[0] }
     }

@@ -192,9 +192,10 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
 
     let candidates = episodes.compactMap { draft -> Candidate? in
       guard let media = draft.preferredMedia else { return nil }
-      let guid = draft.text("guid", "id")
-      let identity = PodcastURL.digest(
-        guid.isEmpty ? "url:\(media.url.absoluteString)" : "guid:\(guid)")
+      guard
+        let identity = PodcastEpisode.publisherIdentity(
+          guid: draft.text("guid", "id"), mediaURL: media.url)
+      else { return nil }
       let title = HTMLText.plain(draft.text("title"), limit: 320)
       return Candidate(
         draft: draft, media: media, identity: identity,

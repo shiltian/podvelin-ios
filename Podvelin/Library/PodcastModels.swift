@@ -42,6 +42,15 @@ struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
   var notes: String? = nil
 }
 
+extension PodcastEpisode {
+  /// How a publisher identifies an episode across feed edits: its GUID, or the address of
+  /// its media when it has none.
+  static func publisherIdentity(guid: String?, mediaURL: URL?) -> String? {
+    if let guid, !guid.isEmpty { return PodcastURL.digest("guid:\(guid)") }
+    return mediaURL.map { PodcastURL.digest("url:\($0.absoluteString)") }
+  }
+}
+
 struct PodcastFeed: Codable, Hashable, Sendable {
   let show: PodcastShow
   let episodes: [PodcastEpisode]
