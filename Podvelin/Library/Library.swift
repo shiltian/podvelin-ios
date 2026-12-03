@@ -1,14 +1,12 @@
 import Foundation
-import Observation
 import SwiftData
 
 /// Follows, saved episodes, playlists, and per-show settings. Views read these records
 /// with `@Query`; this type makes the changes and resolves settings against app defaults.
 @MainActor
-@Observable
 final class Library {
-  @ObservationIgnored let context: ModelContext
-  @ObservationIgnored private let preferences: AppPreferences
+  let context: ModelContext
+  private let preferences: AppPreferences
 
   init(context: ModelContext, preferences: AppPreferences) {
     self.context = context

@@ -1,14 +1,12 @@
 import AVFoundation
 import Foundation
 import OSLog
-import Observation
 import SwiftData
 import UniformTypeIdentifiers
 
 /// Transfers episode media for offline listening with background sessions. Each transfer's
 /// state lives on its `Download` record, so status, file, and episode stay together.
 @MainActor
-@Observable
 final class DownloadManager {
   private static let mediaSessionID = AppIdentifier.scoped("media-downloads")
   private static let streamSessionID = AppIdentifier.scoped("hls-downloads")
@@ -17,26 +15,26 @@ final class DownloadManager {
   private static let automaticRetryDelay: TimeInterval = 6 * 3_600
   private static let log = Logger(category: "Downloads")
 
-  @ObservationIgnored private let context: ModelContext
-  @ObservationIgnored private let mediaDirectory: URL
+  private let context: ModelContext
+  private let mediaDirectory: URL
   /// False when the store couldn't be opened and this session's records are temporary. The
   /// files and transfers then belong to records this session can't see.
-  @ObservationIgnored private let ownsFiles: Bool
-  @ObservationIgnored var onAutomaticSlotReleased: (() -> Void)?
-  @ObservationIgnored private var tasks: [UUID: URLSessionTask] = [:]
-  @ObservationIgnored private var validations: [UUID: (task: Task<Void, Never>, session: String?)] =
+  private let ownsFiles: Bool
+  var onAutomaticSlotReleased: (() -> Void)?
+  private var tasks: [UUID: URLSessionTask] = [:]
+  private var validations: [UUID: (task: Task<Void, Never>, session: String?)] =
     [:]
-  @ObservationIgnored private var completions: [String: () -> Void] = [:]
-  @ObservationIgnored private var finishedSessions: Set<String> = []
+  private var completions: [String: () -> Void] = [:]
+  private var finishedSessions: Set<String> = []
   /// Transfers reconciliation took to be interrupted. One whose events arrive later was only
   /// late, and its file is kept.
-  @ObservationIgnored private var presumedInterrupted: Set<UUID> = []
-  @ObservationIgnored private var reconciling = false
-  @ObservationIgnored private lazy var delegate = TransferDelegate(manager: self)
-  @ObservationIgnored private lazy var mediaSession = URLSession(
+  private var presumedInterrupted: Set<UUID> = []
+  private var reconciling = false
+  private lazy var delegate = TransferDelegate(manager: self)
+  private lazy var mediaSession = URLSession(
     configuration: Self.configuration(Self.mediaSessionID), delegate: delegate,
     delegateQueue: .main)
-  @ObservationIgnored private lazy var streamSession = AVAssetDownloadURLSession(
+  private lazy var streamSession = AVAssetDownloadURLSession(
     configuration: Self.configuration(Self.streamSessionID), assetDownloadDelegate: delegate,
     delegateQueue: .main)
 
