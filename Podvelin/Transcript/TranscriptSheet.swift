@@ -58,12 +58,7 @@ struct TranscriptSheet: View {
 
   private var hasDeviceCopy: Bool { deviceCopy != .missing }
 
-  private var canGenerate: Bool {
-    guard let localAudioURL, localAudioURL.isFileURL,
-      localAudioURL.pathExtension.lowercased() != "movpkg"
-    else { return false }
-    return DeviceTranscriptGenerator.isAvailable
-  }
+  private var canGenerate: Bool { DeviceTranscriptGenerator.canTranscribe(localAudioURL) }
 
   private var isGenerating: Bool {
     if case .generating = content { return true }
@@ -80,7 +75,11 @@ struct TranscriptSheet: View {
           ToolbarItem(placement: .cancellationAction) {
             Button("Done", systemImage: "xmark") { dismiss() }
           }
-          if !isGenerating, !publisherSources.isEmpty || canGenerate || hasDeviceCopy {
+          if !isGenerating,
+            TranscriptStore.offersTranscript(
+              publisherSources: publisherEpisode.transcriptSources, localAudio: localAudioURL,
+              hasDeviceCopy: hasDeviceCopy)
+          {
             ToolbarItem(placement: .primaryAction) {
               optionsMenu
             }

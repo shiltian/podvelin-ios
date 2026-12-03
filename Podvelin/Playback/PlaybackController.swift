@@ -528,7 +528,7 @@ final class PlaybackController {
     phase = .loading
     let downloaded = useDownload ? localFile(episode) : nil
     let streamURL = episode.audioURL
-    let streamEdition = TranscriptMediaEdition(audioURL: streamURL, duration: episode.duration)
+    let streamEdition = episode.streamEdition
     activeLocalURL = downloaded
     loadedEdition = downloaded != nil ? episode.mediaEdition : streamEdition
     if downloaded != nil { engine.prepareSessionInParallel() }

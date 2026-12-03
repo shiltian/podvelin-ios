@@ -175,6 +175,15 @@ actor TranscriptStore {
     for url in deviceFiles(for: episode.id) { try FileManager.default.removeItem(at: url) }
   }
 
+  /// Whether an episode has a transcript to offer: one its publisher lists, one this iPhone
+  /// can make from the downloaded file, or one it made before.
+  nonisolated static func offersTranscript(
+    publisherSources: [EpisodeTranscriptSource], localAudio: URL?, hasDeviceCopy: Bool
+  ) -> Bool {
+    !preferredSources(from: publisherSources).isEmpty
+      || DeviceTranscriptGenerator.canTranscribe(localAudio) || hasDeviceCopy
+  }
+
   nonisolated static func preferredSources(
     from sources: [EpisodeTranscriptSource]
   ) -> [EpisodeTranscriptSource] {

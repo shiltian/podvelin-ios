@@ -36,6 +36,14 @@ enum DeviceTranscriptError: LocalizedError {
 enum DeviceTranscriptGenerator {
   static var isAvailable: Bool { SpeechTranscriber.isAvailable }
 
+  /// Whether this iPhone can transcribe media: a downloaded file, not a stream's package.
+  static func canTranscribe(_ audio: URL?) -> Bool {
+    guard let audio, audio.isFileURL, audio.pathExtension.lowercased() != "movpkg" else {
+      return false
+    }
+    return isAvailable
+  }
+
   static var supportedLocales: [Locale] {
     get async { await SpeechTranscriber.supportedLocales }
   }

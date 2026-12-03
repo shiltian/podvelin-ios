@@ -244,6 +244,14 @@ final class PodvelinModel {
     }
   }
 
+  /// Whether to offer an episode's transcript. One made on this iPhone counts once the
+  /// transcript store reports it.
+  func offersTranscript(for episode: Episode, hasDeviceCopy: Bool = false) -> Bool {
+    TranscriptStore.offersTranscript(
+      publisherSources: episode.transcriptSources, localAudio: downloads.localURL(for: episode),
+      hasDeviceCopy: hasDeviceCopy)
+  }
+
   /// A label for a playback context, such as a playlist's name.
   func contextName(_ context: PlaybackContextID?) -> String? {
     switch context {

@@ -76,7 +76,7 @@ struct EpisodeActions: View {
     }
     DownloadAction(episode: episode)
     PlayedEpisodeAction(episode: episode)
-    if !isPlaying, !episode.transcriptSources.isEmpty || episode.isDownloaded {
+    if !isPlaying, model.offersTranscript(for: episode) {
       Button("Transcript", systemImage: "text.quote") {
         model.sheet = .transcript(episode)
       }

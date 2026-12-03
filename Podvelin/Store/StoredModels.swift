@@ -173,7 +173,12 @@ extension Episode {
     if let download, download.status == .available {
       return TranscriptMediaEdition(audioURL: download.sourceURL, duration: download.sourceDuration)
     }
-    return TranscriptMediaEdition(audioURL: audioURL, duration: duration)
+    return streamEdition
+  }
+
+  /// The edition the publisher streams now.
+  var streamEdition: TranscriptMediaEdition {
+    TranscriptMediaEdition(audioURL: audioURL, duration: duration)
   }
 
   func update(from metadata: PodcastEpisode) {

@@ -25,9 +25,7 @@ struct EpisodeScreen: View {
         if let download = episode.download {
           DownloadStatusLabel(download: download)
         }
-        if !episode.transcriptSources.isEmpty || episode.isDownloaded
-          || hasDeviceTranscript
-        {
+        if model.offersTranscript(for: episode, hasDeviceCopy: hasDeviceTranscript) {
           Button {
             model.sheet = .transcript(episode)
           } label: {
