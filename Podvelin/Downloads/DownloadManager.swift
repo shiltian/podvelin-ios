@@ -343,6 +343,7 @@ final class DownloadManager {
     tasks.removeValue(forKey: id)
     guard let download = transferringDownload(id: id) else { return }
     if let error {
+      if restart(download, after: error) { return }
       let message =
         (error as? URLError)?.code == .cancelled
         ? String(localized: "The download was interrupted. Try again.")
@@ -354,6 +355,30 @@ final class DownloadManager {
         download,
         String(localized: "The publisher media could not be saved for offline playback."))
     }
+  }
+
+  /// Picks up a transfer the system stopped because the app was force quit or can't run in
+  /// the background, as Apple Podcasts continues its downloads: from where it got to when
+  /// the system kept its data, otherwise from the start.
+  private func restart(_ download: Download, after error: Error) -> Bool {
+    guard let error = error as? URLError, error.code == .cancelled,
+      let reason = error.backgroundTaskCancelledReason,
+      reason == .userForceQuitApplication || reason == .backgroundUpdatesDisabled,
+      let episode = download.episode
+    else { return false }
+    let task =
+      error.downloadTaskResumeData.map(mediaSession.downloadTask(withResumeData:))
+      ?? makeTask(for: episode, automatic: download.isAutomatic)
+    // A stream starts over in a new package.
+    if case .stream = download.file, let partial = download.file.flatMap(url(for:)) {
+      download.file = nil
+      try? save()
+      Task(priority: .utility) { await Self.removeFiles([partial]) }
+    }
+    task.taskDescription = download.id.uuidString
+    tasks[download.id] = task
+    task.resume()
+    return true
   }
 
   fileprivate func finishedEvents(_ session: URLSession) {
