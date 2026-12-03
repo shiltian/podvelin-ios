@@ -84,15 +84,8 @@ final class DownloadManager {
     guard ownsFiles else { throw DownloadError.libraryUnavailable }
     guard episode.hasSecureAudio else { throw DownloadError.insecureSource }
     if let existing = episode.download {
-      if existing.status == .transferring || existing.status == .available {
-        // Downloading it yourself keeps an automatic download from being removed.
-        if !automatic, existing.isAutomatic {
-          existing.isAutomatic = false
-          try save()
-          if existing.status == .transferring { onAutomaticSlotReleased?() }
-        }
-        return
-      }
+      // Only a failed download starts over; others are already here or on their way.
+      guard existing.status == .failed else { return }
       try remove(existing, pinned: pinned, skippingAutomatic: false)
     }
     if !automatic { episode.skipsAutomaticDownload = false }
