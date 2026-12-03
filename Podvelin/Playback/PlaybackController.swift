@@ -633,11 +633,27 @@ final class PlaybackController {
     deadline = Task { [weak self] in
       try? await Task.sleep(for: .seconds(30))
       guard !Task.isCancelled, let self, self.generation == token else { return }
-      self.fail(
-        String(
-          localized: "The episode took too long to respond. Check your connection and try again."))
+      self.operationTimedOut()
     }
     return token
+  }
+
+  /// A media operation that takes too long fails while you're waiting to play. After a
+  /// pause nothing waits on it: the media unloads, keeping its place and any skip on the
+  /// way, and loads again when you play.
+  private func operationTimedOut() {
+    guard !isPlaybackRequested else {
+      fail(
+        String(
+          localized: "The episode took too long to respond. Check your connection and try again."))
+      return
+    }
+    if phase == .ready { checkpoint() }
+    let requested = (requestedPosition, requestedEdition)
+    stopMedia()
+    (requestedPosition, requestedEdition) = requested
+    engine.releaseSession()
+    refreshTransport()
   }
 
   private func completeOperation() {
