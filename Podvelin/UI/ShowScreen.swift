@@ -454,7 +454,8 @@ private struct ShowPlaybackButton: View {
       } label: {
         PlaybackActionLabel(
           state: model.playback.controlState(for: place),
-          idleTitle: resumes ? "Resume" : "Play",
+          idleTitle: resumes
+            ? "Resume" : model.playsLatestEpisode(of: show) ? "Latest Episode" : "Play",
           spinnerTint: PodvelinStyle.onAccent
         )
         .foregroundStyle(PodvelinStyle.onAccent)

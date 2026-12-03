@@ -200,7 +200,7 @@ final class PodvelinModel {
       guard let entries = playbackEntries(for: context) else { return }
       if playback.resumes(context) {
         playback.resume(context: context, entries: entries)
-      } else if let first = entries.first {
+      } else if let first = startingEntry(of: context, in: entries) {
         playback.play(context: context, entries: entries, startingAt: first.id)
       }
     }
@@ -216,8 +216,27 @@ final class PodvelinModel {
     case .queued(let item): return item.entry.episode
     case .place(let context):
       return playback.queue.resumePoint(for: context)?.entry.episode
-        ?? playbackEntries(for: context, limit: 1)?.first?.episode
+        ?? startingEntry(of: context)?.episode
     }
+  }
+
+  /// Where a show or playlist starts without a place: its first episode in playback order.
+  /// A serial show played from the start begins its latest season, as Apple Podcasts does.
+  private func startingEntry(of context: PlaybackContextID, in entries: [PlaybackEntry]? = nil)
+    -> PlaybackEntry?
+  {
+    if case .show(let id) = context, let show = try? storedShow(id: id), show.isSerial,
+      library.orders(for: show).playback == .oldest, let season = show.latestSeason
+    {
+      let entries = entries ?? playbackEntries(for: show)
+      return entries.first { $0.episode.season == season } ?? entries.first
+    }
+    return (entries ?? playbackEntries(for: context, limit: 1))?.first
+  }
+
+  /// Whether a show's Play starts its latest episode, as an episodic show's does.
+  func playsLatestEpisode(of show: Show) -> Bool {
+    !show.isSerial && library.orders(for: show).playback == .newest
   }
 
   /// A show's or playlist's episodes in its playback order. A standalone episode has none.

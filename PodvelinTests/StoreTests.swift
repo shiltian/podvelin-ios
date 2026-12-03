@@ -720,6 +720,9 @@ struct StoreTests {
     #expect(numbered.numberLabel == "S2 E5")
     #expect(unseasoned.numberLabel == "Episode 3")
     #expect(bonus.numberLabel == "Bonus")
+    #expect(show.latestSeason == 2)
+    numbered.isListedInFeed = false
+    #expect(show.latestSeason == 1)
   }
 
   /// Episodes released at the same time, as a serial show's often are, go by their number.

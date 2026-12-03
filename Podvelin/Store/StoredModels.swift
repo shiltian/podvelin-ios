@@ -157,6 +157,16 @@ extension Show {
     }.joined()
   }
 
+  /// The latest season the show's listed episodes are numbered in, if they are.
+  var latestSeason: Int? {
+    let showID = id
+    var descriptor = FetchDescriptor<Episode>(
+      predicate: #Predicate { $0.show?.id == showID && $0.isListedInFeed && $0.season != nil },
+      sortBy: [SortDescriptor(\.season, order: .reverse)])
+    descriptor.fetchLimit = 1
+    return modelContext?.first(descriptor)?.season
+  }
+
   /// The listed episodes in an order. They are fetched rather than read through `episodes`,
   /// which can miss episodes a feed refresh just saved from the catalog's context.
   func episodes(in order: EpisodeOrder, filter: EpisodeFilter = .all, limit: Int? = nil)
