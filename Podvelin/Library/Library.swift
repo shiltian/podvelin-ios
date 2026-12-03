@@ -102,7 +102,8 @@ final class Library {
   /// listening history; marking a whole show doesn't.
   func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) throws {
     let now = Date.now
-    for episode in episodes where episode.isPlayed != played {
+    // An episode that finished in one context is played but not yet done in the others.
+    for episode in episodes where episode.isPlayed != played || episode.isMarkedPlayed != played {
       episode.setPlayed(played, at: now, addingToHistory: addingToHistory)
     }
     try save()

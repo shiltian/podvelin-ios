@@ -386,6 +386,22 @@ struct StoreTests {
     #expect(queue.active?.state.position == 100)
   }
 
+  /// Marking played an episode that finished in one context makes it done in the others.
+  @Test func markingAFinishedEpisodePlayedMarksIt() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let finished = episode("e1", in: show, context: context)
+    finished.finish(at: .distantPast)
+    let library = Library(
+      context: context,
+      preferences: AppPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+
+    try library.setPlayed(true, for: [finished])
+    #expect(finished.isMarkedPlayed && finished.playedAt == .distantPast)
+  }
+
   /// Moving on passes over the episodes after it that are marked played, as when you mark a
   /// whole show played while listening. An episode you queue plays even if it's played.
   @Test func movingOnPassesOverEpisodesMarkedPlayed() throws {
