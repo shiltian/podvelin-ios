@@ -65,13 +65,16 @@ struct EpisodeCell: View {
     }
   }
 
-  /// The date, then the show name, which truncates first.
+  /// The episode's type or number, the date, then the show name, which truncates first.
   private var caption: some View {
     ReleaseDate(date: episode.publishedAt) { date in
-      Text([date, showsShow ? episode.showTitle : nil].compactMap { $0 }.joined(separator: " · "))
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+      Text(
+        [episode.numberLabel, date, showsShow ? episode.showTitle : nil].compactMap { $0 }
+          .joined(separator: " · ")
+      )
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
     }
   }
 }

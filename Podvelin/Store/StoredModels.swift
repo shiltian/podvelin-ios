@@ -200,6 +200,19 @@ extension Episode {
       season: season, episodeNumber: episodeNumber, kind: kind)
   }
 
+  /// What sets the episode apart in its show's list: Trailer or Bonus, or in a serial show
+  /// its season and number.
+  var numberLabel: String? {
+    switch kind {
+    case .trailer: return String(localized: "Trailer")
+    case .bonus: return String(localized: "Bonus")
+    case .full, nil: break
+    }
+    guard show?.isSerial == true, let episodeNumber else { return nil }
+    guard let season else { return String(localized: "Episode \(episodeNumber)") }
+    return String(localized: "S\(season) E\(episodeNumber)")
+  }
+
   var isPlayed: Bool { playedAt != nil }
   var isSaved: Bool { savedAt != nil }
   var isDownloaded: Bool { download?.status == .available }

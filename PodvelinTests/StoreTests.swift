@@ -694,6 +694,34 @@ struct StoreTests {
     #expect(show.hasListedEpisodes)
   }
 
+  /// Lists mark trailers and bonus episodes in any show, and number a serial show's.
+  @Test func labelsTypesAndSerialNumbers() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    func episode(season: Int?, number: Int?, kind: EpisodeKind?) -> Episode {
+      var metadata = Fixtures.episode(UUID().uuidString)
+      metadata.season = season
+      metadata.episodeNumber = number
+      metadata.kind = kind
+      let episode = Episode(metadata, show: show)
+      context.insert(episode)
+      return episode
+    }
+    let numbered = episode(season: 2, number: 5, kind: .full)
+    let unseasoned = episode(season: nil, number: 3, kind: nil)
+    let trailer = episode(season: 1, number: nil, kind: .trailer)
+    let bonus = episode(season: nil, number: nil, kind: .bonus)
+
+    #expect(numbered.numberLabel == nil)
+    #expect(trailer.numberLabel == "Trailer")
+    show.isSerial = true
+    #expect(numbered.numberLabel == "S2 E5")
+    #expect(unseasoned.numberLabel == "Episode 3")
+    #expect(bonus.numberLabel == "Bonus")
+  }
+
   /// Episodes released at the same time, as a serial show's often are, go by their number.
   @Test func episodesReleasedTogetherGoByTheirNumber() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
