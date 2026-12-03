@@ -121,6 +121,7 @@ struct EpisodeOrders: Codable, Hashable, Sendable {
   var playback: EpisodeOrder
 
   static let episodic = Self(display: .newest, playback: .newest)
-  static let serial = Self(display: .newest, playback: .oldest)
+  /// Serial shows are listed and played from the first episode, as Apple Podcasts does.
+  static let serial = Self(display: .oldest, playback: .oldest)
   static let manual = Self(display: .manual, playback: .manual)
 }
