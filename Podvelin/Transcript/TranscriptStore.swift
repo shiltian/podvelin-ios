@@ -160,6 +160,10 @@ actor TranscriptStore {
     } catch {
       throw DeviceTranscriptError.saveFailed
     }
+    // The copy for the media that plays now replaces ones made for the episode's earlier media.
+    for url in deviceFiles(for: episode.id) where url.lastPathComponent != cache.lastPathComponent {
+      try? FileManager.default.removeItem(at: url)
+    }
     return Copy(document: document, canSeek: true)
   }
 
@@ -168,8 +172,7 @@ actor TranscriptStore {
     guard generating?.deletingLastPathComponent() != copies else {
       throw DeviceTranscriptError.busy
     }
-    guard let (url, _) = deviceCopy(for: episode) else { return }
-    try FileManager.default.removeItem(at: url)
+    for url in deviceFiles(for: episode.id) { try FileManager.default.removeItem(at: url) }
   }
 
   nonisolated static func preferredSources(
