@@ -101,11 +101,6 @@ struct TranscriptSheet: View {
     .task(id: activeRequest) {
       await perform(activeRequest)
     }
-    .onChange(of: TranscriptMediaEdition(episode).identifier) {
-      // The media changed under the open transcript, so its times may no longer apply.
-      content = .loading
-      request = Request(.load(.automatic))
-    }
   }
 
   @ViewBuilder

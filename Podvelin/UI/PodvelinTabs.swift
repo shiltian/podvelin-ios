@@ -197,6 +197,8 @@ struct EpisodeTranscript: View {
       localAudioURL: edition.identifier == episode.mediaEdition.identifier
         ? model.downloads.localURL(for: episode) : nil
     )
+    // Other media loading under the open transcript starts it over, as its times may no
+    // longer apply.
     .id(edition.identifier)
   }
 }
