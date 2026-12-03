@@ -318,6 +318,23 @@ struct StoreTests {
     #expect(continuations.last?.context == nil)
   }
 
+  /// An episode two contexts hold is listed once, where you last listened to it.
+  @Test func continuePlayingListsAnEpisodeOnce() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let entry = PlaybackEntry(episode: episode("e1", in: show, context: context))
+    let queue = PlaybackQueue(context: context)
+    let playlist = PlaybackContextID.playlist(UUID())
+    queue.start(.episode("e1"), entries: [entry], startingAt: "e1", now: .distantPast)
+    queue.checkpoint(60, duration: nil, now: .distantPast)
+    queue.start(playlist, entries: [entry], startingAt: "e1", position: 0)
+    queue.checkpoint(120, duration: nil)
+
+    #expect(queue.continuations.map(\.context) == [playlist])
+  }
+
   /// An episode starts where you last listened to it, from whichever context, unless the
   /// context it plays in holds a place of its own there. A standalone episode has none.
   @Test func episodesStartAtTheirLatestProgressUnlessTheContextHoldsThem() throws {

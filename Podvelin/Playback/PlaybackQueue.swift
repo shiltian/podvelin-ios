@@ -94,7 +94,8 @@ final class PlaybackQueue {
   }
 
   /// Unfinished episodes, newest activity first: each context's place, and episodes with
-  /// listening progress that no context currently holds.
+  /// listening progress that no context currently holds. An episode two contexts hold is
+  /// listed once, where you last listened to it.
   var continuations: [PlaybackContinuation] {
     var items: [PlaybackContinuation] = records.compactMap { record in
       guard let id = PlaybackContextID(key: record.key), let point = resumePoint(for: id),
@@ -112,7 +113,10 @@ final class PlaybackQueue {
           entry: PlaybackEntry(episode: episode), position: episode.progress,
           updatedAt: episode.lastListenedAt ?? .distantPast, context: nil))
     }
-    return items.sorted { $0.updatedAt > $1.updatedAt }
+    var listed = Set<String>()
+    return items.sorted { $0.updatedAt > $1.updatedAt }.filter {
+      listed.insert($0.episode.id).inserted
+    }
   }
 
   /// Whether a context other than a finished one still holds the episode partway through.
