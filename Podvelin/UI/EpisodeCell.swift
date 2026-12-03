@@ -16,27 +16,14 @@ struct EpisodeCell: View {
 
   var body: some View {
     let artwork = (showsArtwork ?? showsShow) && !dynamicTypeSize.isAccessibilitySize
-    HStack(alignment: .top, spacing: 12) {
-      if artwork {
-        NavigationLink(value: PodvelinRoute.episode(episode)) {
-          PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 56, corner: 8)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHidden(true)
-      }
-      VStack(alignment: .leading, spacing: 2) {
+    // As on Apple Podcasts, the text keeps to the leading edge with the artwork beside it,
+    // and the controls run beneath both, so rows line up with or without artwork.
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(alignment: .top, spacing: 12) {
         NavigationLink(value: PodvelinRoute.episode(episode)) {
           VStack(alignment: .leading, spacing: 3) {
             caption
-            Text(episode.title)
-              .font(.headline)
-              .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
-            if !episode.summary.isEmpty {
-              Text(episode.summary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            }
+            description
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .multilineTextAlignment(.leading)
@@ -45,13 +32,37 @@ struct EpisodeCell: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
 
-        EpisodeRowControls(
-          episode: episode, target: target ?? .episode(episode), offersShow: showsShow)
+        if artwork {
+          NavigationLink(value: PodvelinRoute.episode(episode)) {
+            PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 90, corner: 4)
+          }
+          .buttonStyle(.plain)
+          .accessibilityHidden(true)
+        }
       }
+
+      EpisodeRowControls(
+        episode: episode, target: target ?? .episode(episode), offersShow: showsShow)
     }
     .navigationLinkIndicatorVisibility(.hidden)
     .contextMenu { EpisodeActions(episode: episode, offersShow: showsShow) }
     .padding(.top, dynamicTypeSize.isAccessibilitySize ? 9 : 6)
+  }
+
+  /// The title and summary share four lines, so a short title leaves more of the summary.
+  /// At accessibility sizes the title stays whole.
+  @ViewBuilder
+  private var description: some View {
+    let title = Text(episode.title).font(.headline)
+    let summary = Text(episode.summary).font(.subheadline).foregroundStyle(.secondary)
+    if dynamicTypeSize.isAccessibilitySize {
+      title
+      if !episode.summary.isEmpty { summary.lineLimit(2) }
+    } else if episode.summary.isEmpty {
+      title.lineLimit(4)
+    } else {
+      Text("\(title)\n\(summary)").lineLimit(4)
+    }
   }
 
   /// The date, then the show name, which truncates first.
