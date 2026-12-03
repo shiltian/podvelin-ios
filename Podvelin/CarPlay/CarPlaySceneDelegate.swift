@@ -532,6 +532,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     return true
   }
 
+  /// Waits until the selection plays, fails, or stops. The player times out each step of
+  /// loading, but not waiting for the network once loaded, so the wait has its own limit and
+  /// the selected row stops showing it's busy.
   private static func waitForPlayback(_ playback: PlaybackController, selection: Selection) async
     -> PlaybackStart
   {
