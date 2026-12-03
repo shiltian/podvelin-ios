@@ -81,9 +81,7 @@ private struct ShowPage: View {
   }
 
   @Environment(PodvelinModel.self) private var model
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.openURL) private var openURL
-  @ScaledMetric(relativeTo: .body) private var followGlyphWidth = 16.0
   let show: Show
   let scope: Scope
   let order: EpisodeOrder
@@ -223,44 +221,31 @@ private struct ShowPage: View {
       .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
       .padding(.top, 4)
 
-      VStack(spacing: 4) {
-        Text(show.title)
-          .font(.title2.weight(.bold))
-          .accessibilityAddTraits(.isHeader)
-        if !show.author.isEmpty {
-          Text(show.author)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-        }
-      }
-      .multilineTextAlignment(.center)
-      .fixedSize(horizontal: false, vertical: true)
+      Text(show.title)
+        .font(.title2.weight(.bold))
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityAddTraits(.isHeader)
 
-      let actionLayout =
-        dynamicTypeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(spacing: 8))
-        : AnyLayout(HStackLayout(spacing: 10))
-      actionLayout {
+      // As on Apple Podcasts, a play button with a round follow button beside it.
+      HStack(spacing: 14) {
         ShowPlaybackButton(show: show, hasEpisodes: hasEpisodes)
         Button {
           model.perform { try model.library.toggleFollow(show) }
         } label: {
-          Label {
-            Text(show.isFollowed ? "Following" : "Follow")
-          } icon: {
-            Image(systemName: show.isFollowed ? "checkmark" : "plus")
-              .fontWeight(.semibold)
-              .frame(width: followGlyphWidth)
-          }
-          .frame(maxWidth: .infinity)
+          Label(
+            show.isFollowed ? "Following" : "Follow",
+            systemImage: show.isFollowed ? "checkmark" : "plus"
+          )
+          .labelStyle(.iconOnly)
+          .fontWeight(.semibold)
         }
         .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
         .disabled(!hasEpisodes && !show.isFollowed)
         .accessibilityHint(show.isFollowed ? "Unfollows this show" : "Follows this show")
       }
       .controlSize(.large)
-      .buttonBorderShape(.capsule)
-      .frame(maxWidth: 420)
 
       if !show.summary.isEmpty {
         Button {
@@ -290,6 +275,13 @@ private struct ShowPage: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(expandsSummary ? "Shows less" : "Shows the full description")
+      }
+
+      if !show.author.isEmpty {
+        Text(show.author)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
     .frame(maxWidth: .infinity)
@@ -474,9 +466,10 @@ private struct ShowPlaybackButton: View {
           spinnerTint: PodvelinStyle.onAccent
         )
         .foregroundStyle(PodvelinStyle.onAccent)
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 150)
       }
       .buttonStyle(.borderedProminent)
+      .buttonBorderShape(.capsule)
       .accessibilityIdentifier("show-playback")
     }
   }
