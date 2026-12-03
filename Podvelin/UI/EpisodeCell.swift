@@ -217,7 +217,7 @@ private struct EpisodePlaybackControl: View {
 }
 
 /// Downloads the episode, as on Apple Podcasts: a download button until it's on the device,
-/// with a spinner that cancels while it downloads.
+/// and while it downloads, its progress around a button that stops it.
 private struct EpisodeDownloadButton: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
@@ -228,16 +228,22 @@ private struct EpisodeDownloadButton: View {
     case .available:
       EmptyView()
     case .transferring:
-      Button {
-        if let download { model.removeDownload(download) }
-      } label: {
-        ProgressView()
-          .controlSize(.small)
-          .frame(width: 36, height: 44)
-          .contentShape(.rect)
+      if let download {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+          let progress = model.downloads.progress(for: download)
+          Button {
+            model.removeDownload(download)
+          } label: {
+            DownloadProgressRing(progress: progress)
+              .frame(width: 36, height: 44)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Stop Downloading \(episode.title)")
+          .accessibilityValue(
+            progress.map { Text($0, format: .percent.precision(.fractionLength(0))) } ?? Text(""))
+        }
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Cancel Download of \(episode.title)")
     case .failed, nil:
       Button {
         model.download(episode)
@@ -249,5 +255,34 @@ private struct EpisodeDownloadButton: View {
       .buttonStyle(.plain)
       .accessibilityLabel("Download \(episode.title)")
     }
+  }
+}
+
+/// A download's progress as a ring around a stop square, as on Apple Podcasts. Until the
+/// download's size is known, a short arc turns instead.
+private struct DownloadProgressRing: View {
+  @ScaledMetric(relativeTo: .body) private var diameter = 19.0
+  let progress: Double?
+
+  var body: some View {
+    let line = StrokeStyle(lineWidth: 2, lineCap: .round)
+    ZStack {
+      Circle().stroke(.foreground.opacity(0.25), style: line)
+      if let progress {
+        arc(to: progress, line: line).rotationEffect(.degrees(-90))
+      } else {
+        TimelineView(.animation) { context in
+          let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+          arc(to: 0.25, line: line).rotationEffect(.degrees(turn * 360))
+        }
+      }
+      Image(systemName: "stop.fill")
+        .font(.system(size: diameter * 0.36))
+    }
+    .frame(width: diameter, height: diameter)
+  }
+
+  private func arc(to end: Double, line: StrokeStyle) -> some View {
+    Circle().trim(from: 0, to: end).stroke(.foreground, style: line)
   }
 }
