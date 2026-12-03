@@ -15,9 +15,6 @@ final class DownloadManager {
   private static let automaticLimit = 4
   /// A failed automatic download isn't retried on every refresh.
   private static let automaticRetryDelay: TimeInterval = 6 * 3_600
-  private static let supportedExtensions: Set<String> = [
-    "mp3", "m4a", "mp4", "m4v", "aac", "wav", "aiff", "caf", "flac", "mov", "mp2",
-  ]
   private static let log = Logger(category: "Downloads")
 
   @ObservationIgnored private let context: ModelContext
@@ -300,14 +297,19 @@ final class DownloadManager {
       fail(download, String(localized: "The publisher did not return a downloadable media file."))
       return
     }
+    // The player reads a file by the type its name gives, so the file is named for the first
+    // media type found: the server's, then the one the feed lists. Podcast audio of no
+    // recognizable type is almost always MP3.
     let candidates = [
       response.suggestedFilename.map { URL(fileURLWithPath: $0).pathExtension },
       response.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension },
+      download.episode?.audioMediaType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension },
       download.sourceURL.pathExtension,
     ]
     let ext =
-      candidates.compactMap { $0?.lowercased() }.first(where: Self.supportedExtensions.contains)
-      ?? "media"
+      candidates.compactMap { $0?.lowercased() }.first {
+        UTType(filenameExtension: $0)?.conforms(to: .audiovisualContent) == true
+      } ?? "mp3"
     let filename = "\(id.uuidString).\(ext)"
     let destination = mediaDirectory.appending(path: filename)
     do {
