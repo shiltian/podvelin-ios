@@ -163,6 +163,14 @@ final class PlaybackQueue {
 
   // MARK: Changes
 
+  /// Starts an episode on its own, at a position or else where the episode starts.
+  @discardableResult
+  func start(_ episode: Episode, position: Double? = nil, now: Date = .now) -> Bool {
+    let entry = PlaybackEntry(episode: episode)
+    return start(
+      .episode(episode.id), entries: [entry], startingAt: entry.id, position: position, now: now)
+  }
+
   /// Starts a context at one of its entries, at a position or else where the episode
   /// starts. It's what continues after Up Next from now on.
   @discardableResult
@@ -295,8 +303,7 @@ final class PlaybackQueue {
   private func playQueued(_ reference: PlaybackReference, now: Date) -> Bool {
     let following = upNext.following ?? active?.key
     guard let episode = episode(id: reference.episodeID) else { return false }
-    let entry = PlaybackEntry(episode: episode)
-    start(.episode(episode.id), entries: [entry], startingAt: entry.id, now: now)
+    start(episode, now: now)
     if upNext.following != following { upNext.following = following }
     return true
   }

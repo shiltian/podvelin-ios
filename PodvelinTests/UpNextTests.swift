@@ -64,7 +64,7 @@ struct UpNextTests {
   /// Playing something else keeps Up Next, which belongs to no show or playlist.
   @Test func upNextOutlastsPlayingSomethingElse() {
     #expect(queue.enqueue(x, first: false))
-    queue.start(.episode("y"), entries: [PlaybackEntry(episode: y)], startingAt: "y")
+    queue.start(y)
     #expect(queue.items.map(\.entry.episode.id) == ["x"])
     #expect(queue.advance())
     #expect(queue.current?.episode.id == "x")

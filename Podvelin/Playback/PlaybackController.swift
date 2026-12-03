@@ -226,9 +226,7 @@ final class PlaybackController {
       return
     }
     if continueEpisode, let episode = currentEpisode {
-      queue.start(
-        .episode(episode.id), entries: [PlaybackEntry(episode: episode)], startingAt: episode.id,
-        position: confirmedPosition)
+      queue.start(episode, position: confirmedPosition)
     }
     activateSelection(autoplay: shouldPlay && continueEpisode)
   }
@@ -270,8 +268,7 @@ final class PlaybackController {
       save()
     } else {
       // With nothing playing, the queued episode becomes ready to start.
-      queue.start(
-        .episode(episode.id), entries: [PlaybackEntry(episode: episode)], startingAt: episode.id)
+      queue.start(episode)
       activateSelection(autoplay: false)
     }
   }

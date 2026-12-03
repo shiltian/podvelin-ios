@@ -394,7 +394,7 @@ struct StoreTests {
     let entry = PlaybackEntry(episode: episode("e1", in: show, context: context))
     let queue = PlaybackQueue(context: context)
     let playlist = PlaybackContextID.playlist(UUID())
-    queue.start(.episode("e1"), entries: [entry], startingAt: "e1", now: .distantPast)
+    queue.start(entry.episode, now: .distantPast)
     queue.checkpoint(60, duration: nil, now: .distantPast)
     queue.start(playlist, entries: [entry], startingAt: "e1", position: 0)
     queue.checkpoint(120, duration: nil)
@@ -415,7 +415,7 @@ struct StoreTests {
     let playlist = PlaybackContextID.playlist(UUID())
     episodes[1].recordProgress(200, duration: nil, at: .now)
 
-    queue.start(.episode("e1"), entries: [entries[0]], startingAt: "e1")
+    queue.start(entries[0].episode)
     queue.checkpoint(60, duration: nil)
     queue.start(.show(show.id), entries: entries, startingAt: "e1")
     #expect(queue.resumePoint(for: .show(show.id))?.position == 60)
@@ -451,7 +451,7 @@ struct StoreTests {
     queue.start(playlist, entries: entries, startingAt: "e1")
     queue.checkpoint(1_500, duration: nil)
     episodes[1].recordProgress(100, duration: nil, at: .now)
-    queue.start(.episode("e3"), entries: [entries[2]], startingAt: "e3")
+    queue.start(entries[2].episode)
 
     episodes[0].finish(at: .now)
     #expect(queue.resumePoint(for: place)?.position == 1_200)
@@ -506,7 +506,7 @@ struct StoreTests {
     #expect(queue.advance())
     #expect(queue.current?.episode.id == "e4")
 
-    queue.start(.episode("e4"), entries: [entries[3]], startingAt: "e4")
+    queue.start(entries[3].episode)
     #expect(queue.record(for: place)?.state.current?.episodeID == "e4")
     episodes[3].setPlayed(true, at: .now, addingToHistory: false)
     #expect(queue.resumePoint(for: place) == nil)

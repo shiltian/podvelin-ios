@@ -43,7 +43,7 @@ struct PlaybackSystemControlsTests {
     context.insert(episode)
     episode.recordProgress(600, duration: nil, at: .now)
     let queue = PlaybackQueue(context: context)
-    queue.start(.episode("e1"), entries: [PlaybackEntry(episode: episode)], startingAt: "e1")
+    queue.start(episode)
     let defaults = UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!
 
     let playback = PlaybackController(queue: queue, preferences: AppPreferences(defaults: defaults))
