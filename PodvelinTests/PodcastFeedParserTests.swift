@@ -4,9 +4,9 @@ import Testing
 @testable import Podvelin
 
 struct PodcastFeedParserTests {
-  private func parse(_ data: Data, previous: PodcastFeed? = nil) throws -> PodcastFeed {
+  private func parse(_ data: Data, stored: PodcastFeed? = nil) throws -> PodcastFeed {
     try PodcastFeedParser.parse(
-      data, baseURL: Fixtures.feedURL, source: Fixtures.show, previous: previous)
+      data, baseURL: Fixtures.feedURL, source: Fixtures.show, referenced: stored?.episodes ?? [])
   }
 
   @Test func readsShowAndEpisodeMetadata() throws {
@@ -69,7 +69,7 @@ struct PodcastFeedParserTests {
           "guid-1", "Episode", "https://cdn.example.com/a.mp3?token=2",
           "Mon, 02 Nov 2026 10:00:00 +0000"
         )
-      ]), previous: first)
+      ]), stored: first)
     #expect(refreshed.episodes.first?.id == first.episodes.first?.id)
     #expect(refreshed.episodes.first?.audioURL.query == "token=2")
   }

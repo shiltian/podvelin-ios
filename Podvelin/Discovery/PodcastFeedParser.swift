@@ -30,13 +30,12 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
   }
 
   static func parse(
-    _ data: Data, baseURL: URL, source: PodcastShow, previous: PodcastFeed?,
-    referenced: [PodcastEpisode] = []
+    _ data: Data, baseURL: URL, source: PodcastShow, referenced: [PodcastEpisode] = []
   ) throws -> PodcastFeed {
     let delegate = PodcastFeedParser(baseURL: baseURL)
     let parser = delegate.configuredParser(data)
     guard parser.parse(), delegate.failure == nil else { throw delegate.failure ?? .invalidFeed }
-    return try delegate.build(source: source, previous: previous, referenced: referenced)
+    return try delegate.build(source: source, referenced: referenced)
   }
 
   private func configuredParser(_ data: Data) -> XMLParser {
@@ -176,7 +175,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     }
   }
 
-  private func build(source: PodcastShow, previous: PodcastFeed?, referenced: [PodcastEpisode])
+  private func build(source: PodcastShow, referenced: [PodcastEpisode])
     throws -> PodcastFeed
   {
     let title = HTMLText.plain(show.text("title"), limit: 320)
@@ -203,8 +202,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         date: dates.parse(draft.text("pubdate", "published", "date", "updated")))
     }
     let groups = Dictionary(grouping: candidates, by: \.identity)
-    let previousByIdentity = Dictionary(
-      grouping: referenced + (previous?.episodes ?? []), by: \.publisherIdentity)
+    let previousByIdentity = Dictionary(grouping: referenced, by: \.publisherIdentity)
     let language = show.fields["language"]
     var usedIDs = Set<String>()
     let resultEpisodes = candidates.compactMap { candidate -> PodcastEpisode? in

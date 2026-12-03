@@ -223,7 +223,7 @@ actor PodcastService {
     validation: FeedValidation
   ) async throws -> FeedUpdate {
     let feed = try PodcastFeedParser.parse(
-      data, baseURL: baseURL, source: source, previous: nil, referenced: archive.episodes)
+      data, baseURL: baseURL, source: source, referenced: archive.episodes)
     return FeedUpdate(feed, comparedWith: archive, validation: validation)
   }
 
