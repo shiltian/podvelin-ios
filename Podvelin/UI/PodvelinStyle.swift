@@ -33,9 +33,9 @@ enum PodvelinStyle {
   static func releaseDate(_ date: Date, now: Date = .now) -> String {
     let age = now.timeIntervalSince(date)
     if age >= 0, age < 7 * 86_400 {
-      var recent = Date.RelativeFormatStyle(presentation: .numeric, unitsStyle: .narrow)
-      recent.allowedFields = [.day, .hour, .minute, .second]
-      return recent.format(date)
+      return Date.AnchoredRelativeFormatStyle(
+        anchor: date, allowedFields: [.day, .hour, .minute, .second], unitsStyle: .narrow
+      ).format(now)
     }
     let sameYear = Calendar.current.isDate(date, equalTo: now, toGranularity: .year)
     return sameYear
@@ -57,6 +57,28 @@ enum PodvelinStyle {
 
   static func rate(_ rate: Double) -> String {
     rate.formatted(.number.precision(.fractionLength(0...2))) + "×"
+  }
+}
+
+/// When an episode came out, redrawn each minute so "5m ago" stays true.
+struct ReleaseDate<Content: View>: View {
+  let date: Date?
+  @ViewBuilder let content: (String?) -> Content
+
+  var body: some View {
+    if let date {
+      TimelineView(.everyMinute) { context in
+        content(PodvelinStyle.releaseDate(date, now: context.date))
+      }
+    } else {
+      content(nil)
+    }
+  }
+}
+
+extension ReleaseDate where Content == Text? {
+  init(_ date: Date?) {
+    self.init(date: date) { $0.map { Text($0) } }
   }
 }
 

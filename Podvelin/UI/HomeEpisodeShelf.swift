@@ -157,7 +157,7 @@ struct HomeReleaseCard: View {
         .foregroundStyle(PodvelinStyle.mint)
         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
       if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-      HomePublicationDate(date: episode.publishedAt)
+      ReleaseDate(episode.publishedAt)
         .foregroundStyle(.white.opacity(0.75))
         .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
     }
@@ -193,11 +193,11 @@ struct HomeContinuationCard: View {
           VStack(alignment: .leading, spacing: 3) {
             ViewThatFits(in: .horizontal) {
               HStack(spacing: 6) {
-                HomePublicationDate(date: episode.publishedAt)
+                ReleaseDate(episode.publishedAt)
                 Text(model.contextName(continuation.context) ?? episode.showTitle)
               }
               VStack(alignment: .leading, spacing: 2) {
-                HomePublicationDate(date: episode.publishedAt)
+                ReleaseDate(episode.publishedAt)
                 Text(model.contextName(continuation.context) ?? episode.showTitle)
               }
             }
@@ -221,14 +221,6 @@ struct HomeContinuationCard: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
     .background(PodvelinStyle.accent.opacity(0.065), in: .rect(cornerRadius: 15))
-  }
-}
-
-private struct HomePublicationDate: View {
-  let date: Date?
-
-  var body: some View {
-    if let date { Text(PodvelinStyle.releaseDate(date)) }
   }
 }
 

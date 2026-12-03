@@ -67,12 +67,12 @@ struct EpisodeCell: View {
 
   /// The date, then the show name, which truncates first.
   private var caption: some View {
-    let date = episode.publishedAt.map { PodvelinStyle.releaseDate($0) }
-    let parts = [date, showsShow ? episode.showTitle : nil].compactMap { $0 }
-    return Text(parts.joined(separator: " · "))
-      .font(.caption.weight(.semibold))
-      .foregroundStyle(.secondary)
-      .lineLimit(1)
+    ReleaseDate(date: episode.publishedAt) { date in
+      Text([date, showsShow ? episode.showTitle : nil].compactMap { $0 }.joined(separator: " · "))
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
   }
 }
 
