@@ -28,6 +28,21 @@ enum PodvelinStyle {
     return String(format: "%d:%02d", total / 60, total % 60)
   }
 
+  /// When an episode came out, as Apple Podcasts lists it: how long ago during its first
+  /// week, such as "3d ago", then the day, with the year once it's another year's.
+  static func releaseDate(_ date: Date, now: Date = .now) -> String {
+    let age = now.timeIntervalSince(date)
+    if age >= 0, age < 7 * 86_400 {
+      var recent = Date.RelativeFormatStyle(presentation: .numeric, unitsStyle: .narrow)
+      recent.allowedFields = [.day, .hour, .minute, .second]
+      return recent.format(date)
+    }
+    let sameYear = Calendar.current.isDate(date, equalTo: now, toGranularity: .year)
+    return sameYear
+      ? date.formatted(.dateTime.month(.abbreviated).day())
+      : date.formatted(.dateTime.month(.abbreviated).day().year())
+  }
+
   static func duration(
     _ seconds: TimeInterval, width: Duration.UnitsFormatStyle.UnitWidth = .abbreviated
   ) -> String {

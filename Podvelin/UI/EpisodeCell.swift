@@ -67,19 +67,12 @@ struct EpisodeCell: View {
 
   /// The date, then the show name, which truncates first.
   private var caption: some View {
-    let date = episode.publishedAt.map(Self.formattedDate)
+    let date = episode.publishedAt.map { PodvelinStyle.releaseDate($0) }
     let parts = [date, showsShow ? episode.showTitle : nil].compactMap { $0 }
     return Text(parts.joined(separator: " · "))
       .font(.caption.weight(.semibold))
       .foregroundStyle(.secondary)
       .lineLimit(1)
-  }
-
-  private static func formattedDate(_ date: Date) -> String {
-    let sameYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
-    return sameYear
-      ? date.formatted(.dateTime.month(.abbreviated).day())
-      : date.formatted(.dateTime.month(.abbreviated).day().year())
   }
 }
 

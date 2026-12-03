@@ -157,7 +157,7 @@ struct HomeReleaseCard: View {
         .foregroundStyle(PodvelinStyle.mint)
         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
       if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-      HomePublicationDate(date: episode.publishedAt, relative: true)
+      HomePublicationDate(date: episode.publishedAt)
         .foregroundStyle(.white.opacity(0.75))
         .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
     }
@@ -226,16 +226,9 @@ struct HomeContinuationCard: View {
 
 private struct HomePublicationDate: View {
   let date: Date?
-  var relative = false
 
   var body: some View {
-    if let date {
-      if relative && date.timeIntervalSinceNow > -86_400 {
-        Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-      } else {
-        Text(date, format: .dateTime.month(.abbreviated).day())
-      }
-    }
+    if let date { Text(PodvelinStyle.releaseDate(date)) }
   }
 }
 
