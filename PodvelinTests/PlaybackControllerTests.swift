@@ -53,8 +53,27 @@ struct PlaybackControllerTests {
     let playback = controller(
       in: context, starting: entries, at: "e1", as: playlist, position: 100)
 
-    playback.seek(to: 300)
+    let episode = entries[0].episode
+    playback.seek(episode, to: 300, in: episode.mediaEdition)
     #expect(playback.queue.resumePoint(for: playlist)?.position == 100)
     #expect(playback.resumePoint(for: playlist)?.position == 300)
+  }
+
+  /// Moving to a time before the episode loads, as from the Lock Screen after launch, moves
+  /// its place.
+  @Test func seekingBeforeLoadingMovesThePlace() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episode = Episode(Fixtures.episode("e1", published: .now), show: show)
+    context.insert(episode)
+    let playback = controller(
+      in: context, starting: [PlaybackEntry(episode: episode)], at: "e1", as: .show(show.id),
+      position: 100)
+
+    playback.seek(to: 300)
+    #expect(playback.queue.resumePoint(for: .show(show.id))?.position == 300)
+    #expect(episode.progress == 300)
   }
 }

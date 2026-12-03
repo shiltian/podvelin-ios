@@ -326,9 +326,17 @@ final class PlaybackController {
       confirmedPosition = clampedPosition(seconds)
     }
     switch phase {
+    case .unloaded where edition == nil:
+      // With no media to move, the place itself moves.
+      requestedPosition = nil
+      confirmedPosition = target
+      persistPosition()
+      publishNowPlaying()
     case .unloaded, .loading:
+      // The media goes there once loaded. A transcript's time waits to see which media loads.
       requestedPosition = target
       requestedEdition = edition
+      publishNowPlaying()
     case .seeking, .ready:
       errorMessage = nil
       seekLoadedItem(to: target)
