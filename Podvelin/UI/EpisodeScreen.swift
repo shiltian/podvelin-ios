@@ -6,9 +6,6 @@ struct EpisodeScreen: View {
   let episode: Episode
 
   var body: some View {
-    let target = PlaybackTarget.episode(episode)
-    let state = model.playback.controlState(for: target)
-    let resumes = model.playback.position(of: target) > 0
     let saved = episode.isSaved
     ScrollView {
       VStack(alignment: .leading, spacing: 19) {
@@ -21,10 +18,8 @@ struct EpisodeScreen: View {
         }
 
         ViewThatFits(in: .horizontal) {
-          HStack { actions(state: state, resumes: resumes, saved: saved) }
-          VStack(alignment: .leading, spacing: 10) {
-            actions(state: state, resumes: resumes, saved: saved)
-          }
+          HStack { actions(saved: saved) }
+          VStack(alignment: .leading, spacing: 10) { actions(saved: saved) }
         }
 
         if let download = episode.download {
@@ -111,20 +106,8 @@ struct EpisodeScreen: View {
   }
 
   @ViewBuilder
-  private func actions(
-    state: PlaybackController.ControlState, resumes: Bool, saved: Bool
-  ) -> some View {
-    Button {
-      model.playOrPause(.episode(episode))
-    } label: {
-      PlaybackActionLabel(
-        state: state, idleTitle: resumes ? "Resume" : "Play Episode",
-        spinnerTint: PodvelinStyle.onAccent
-      )
-      .foregroundStyle(PodvelinStyle.onAccent)
-    }
-    .buttonStyle(.borderedProminent)
-    .controlSize(.large)
+  private func actions(saved: Bool) -> some View {
+    EpisodePlayButton(target: .episode(episode))
 
     Button {
       model.perform { try model.library.toggleSave(episode) }
@@ -132,6 +115,28 @@ struct EpisodeScreen: View {
       Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
     }
     .buttonStyle(.bordered)
+    .controlSize(.large)
+  }
+}
+
+/// The Episode page's play button. It follows the player on its own, so the page around it,
+/// with its notes, isn't redrawn as the playing time moves.
+private struct EpisodePlayButton: View {
+  @Environment(PodvelinModel.self) private var model
+  let target: PlaybackTarget
+
+  var body: some View {
+    Button {
+      model.playOrPause(target)
+    } label: {
+      PlaybackActionLabel(
+        state: model.playback.controlState(for: target),
+        idleTitle: model.playback.position(of: target) > 0 ? "Resume" : "Play Episode",
+        spinnerTint: PodvelinStyle.onAccent
+      )
+      .foregroundStyle(PodvelinStyle.onAccent)
+    }
+    .buttonStyle(.borderedProminent)
     .controlSize(.large)
   }
 }

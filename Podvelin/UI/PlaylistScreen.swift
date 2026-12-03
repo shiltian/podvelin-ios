@@ -42,17 +42,16 @@ struct PlaylistScreen: View {
   private var details: some View {
     let items = model.library.items(in: playlist, order: playlist.displayOrder)
     let context = PlaybackContextID.playlist(playlist.id)
-    let resumePoint = model.playback.resumePoint(for: context)
 
     return List {
-      if items.isEmpty && resumePoint == nil {
+      if items.isEmpty && !model.playback.resumes(context) {
         ContentUnavailableView(
           "No Episodes", systemImage: "text.badge.plus",
           description: Text("Use Add to Playlist from an episode’s menu.")
         )
         .listRowBackground(Color.clear)
       } else {
-        resumeRow(point: resumePoint)
+        PlaylistPlaceRow(playlist: playlist)
           .listRowBackground(Color.clear)
           .listRowSeparator(.hidden)
 
@@ -118,9 +117,21 @@ struct PlaylistScreen: View {
     }
   }
 
-  private func resumeRow(point: PlaybackResumePoint?) -> some View {
+  private func delete(continueEpisode: Bool) {
+    if model.deletePlaylist(playlist, continueEpisode: continueEpisode) { dismiss() }
+  }
+}
+
+/// Where the playlist is and its Resume or Play button. It follows the player on its own,
+/// so the page around it isn't redrawn as the playing time moves.
+private struct PlaylistPlaceRow: View {
+  @Environment(PodvelinModel.self) private var model
+  let playlist: Playlist
+
+  var body: some View {
     let place = PlaybackTarget.place(.playlist(playlist.id))
-    return VStack(alignment: .leading, spacing: 10) {
+    let point = model.playback.resumePoint(for: .playlist(playlist.id))
+    VStack(alignment: .leading, spacing: 10) {
       if let point {
         Text(point.entry.episode.title).font(.headline)
         Text("At \(PodvelinStyle.time(point.position))")
@@ -132,7 +143,7 @@ struct PlaylistScreen: View {
       } label: {
         PlaybackActionLabel(
           state: model.playback.controlState(for: place),
-          idleTitle: point == nil ? "Play Playlist" : "Resume",
+          idleTitle: model.playback.resumes(.playlist(playlist.id)) ? "Resume" : "Play Playlist",
           spinnerTint: PodvelinStyle.onAccent
         )
         .foregroundStyle(PodvelinStyle.onAccent)
@@ -143,10 +154,6 @@ struct PlaylistScreen: View {
         .foregroundStyle(.secondary)
     }
     .padding(.vertical, 8)
-  }
-
-  private func delete(continueEpisode: Bool) {
-    if model.deletePlaylist(playlist, continueEpisode: continueEpisode) { dismiss() }
   }
 }
 
