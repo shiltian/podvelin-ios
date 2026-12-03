@@ -236,8 +236,11 @@ private struct CatalogRecords {
     return try? context.fetch(descriptor).first
   }
 
+  /// Stores a show, counting it as opened so the catalog keeps it while it's likely in use,
+  /// as when an episode search stores the shows of its results.
   func insert(_ metadata: PodcastShow) -> Show {
     let show = Show(metadata)
+    show.lastOpenedAt = .now
     context.insert(show)
     return show
   }

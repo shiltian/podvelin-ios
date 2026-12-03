@@ -144,8 +144,9 @@ struct StoreTests {
   }
 
   /// Unfollowed shows opened long ago leave the catalog unless they have settings of their
-  /// own or an episode in use.
-  @Test func pruningKeepsShowsWithTheirOwnSettings() throws {
+  /// own or an episode in use. A show just stored, as an episode search stores the shows of
+  /// its results, counts as just opened.
+  @Test func pruningKeepsShowsWithTheirOwnSettings() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext
     func show(_ id: String, openedDaysAgo days: Double) -> Show {
@@ -157,17 +158,21 @@ struct StoreTests {
       context.insert(show)
       return show
     }
-    for index in 0..<96 { _ = show("recent\(index)", openedDaysAgo: 1) }
+    for index in 0..<95 { _ = show("recent\(index)", openedDaysAgo: 1) }
     let configured = show("configured", openedDaysAgo: 30)
     configured.playbackRate = 1.5
     let used = show("used", openedDaysAgo: 30)
     episode("saved", in: used, context: context).savedAt = .now
     _ = show("stale", openedDaysAgo: 30)
     try context.save()
+    let catalog = CatalogStore(context: context)
+    let searched = PodcastFeed(
+      show: Fixtures.show, episodes: [Fixtures.episode("e1", published: .now)])
+    #expect(try await catalog.apply(await update(searched, reading: container)) == nil)
 
-    try CatalogStore(context: context).prune()
+    try catalog.prune()
     let remaining = Set(try context.fetch(FetchDescriptor<Show>()).map(\.id))
-    #expect(remaining.isSuperset(of: ["configured", "used"]))
+    #expect(remaining.isSuperset(of: ["configured", "used", Fixtures.show.id]))
     #expect(!remaining.contains("stale"))
     #expect(remaining.count == 98)
   }

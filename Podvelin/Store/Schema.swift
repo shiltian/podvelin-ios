@@ -39,7 +39,8 @@ enum PodvelinSchemaV1: VersionedSchema {
 
     /// Set while the show is followed.
     var followedAt: Date?
-    /// Unfollowed shows stay cached for a while after they were last opened.
+    /// Unfollowed shows stay cached for a while after they were last opened, or stored, as
+    /// for an episode search's results.
     var lastOpenedAt: Date?
 
     var fetchedAt: Date?
