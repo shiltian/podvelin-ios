@@ -22,10 +22,9 @@ struct SearchScreen: View {
       results
         .background(PodvelinStyle.background.ignoresSafeArea())
         .navigationTitle("Search")
-        .searchable(
-          text: $query, placement: .navigationBarDrawer(displayMode: .always),
-          prompt: "Shows and episodes"
-        )
+        // The tabs start searching when this tab is selected, which puts the field at the
+        // bottom, as on Apple Podcasts.
+        .searchable(text: $query, prompt: "Shows and episodes")
         .searchScopes($scope, activation: .onTextEntry) {
           ForEach(Scope.allCases) { scope in
             Text(scope.title).tag(scope)

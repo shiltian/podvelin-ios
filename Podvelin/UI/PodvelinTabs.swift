@@ -38,6 +38,8 @@ struct PodvelinTabs: View {
         SearchScreen(path: path(.search))
       }
     }
+    // As on Apple Podcasts, selecting Search starts searching in a field at the bottom.
+    .tabViewSearchActivation(.searchTabSelection)
     .tabBarMinimizeBehavior(
       hasPlayer && !dynamicTypeSize.isAccessibilitySize ? .onScrollDown : .never
     )
