@@ -42,9 +42,12 @@ struct ShowScreen: View {
 struct ShowEpisodesScreen: View {
   @Environment(PodvelinModel.self) private var model
   let show: Show
+  let filter: EpisodeFilter
 
   var body: some View {
-    ShowPage(show: show, scope: .allEpisodes, order: model.library.orders(for: show).display)
+    ShowPage(
+      show: show, scope: .allEpisodes, order: model.library.orders(for: show).display,
+      filter: filter)
   }
 }
 
@@ -95,17 +98,19 @@ private struct ShowPage: View {
   @State private var artworkTint: Color?
   @State private var scrolledPastHeader = false
   @State private var expandsSummary = false
-  @State private var filter = EpisodeFilter.all
+  @State private var filter: EpisodeFilter
   @State private var query = ""
   @State private var bulkAction: BulkAction?
 
   init(
-    show: Show, scope: Scope, order: EpisodeOrder, moved: @escaping (Show) -> Void = { _ in }
+    show: Show, scope: Scope, order: EpisodeOrder, filter: EpisodeFilter = .all,
+    moved: @escaping (Show) -> Void = { _ in }
   ) {
     self.show = show
     self.scope = scope
     self.order = order
     self.moved = moved
+    _filter = State(initialValue: filter)
     var first = Episode.listed(in: show.id)
     first.fetchLimit = 1
     _firstEpisode = Query(first)
@@ -128,6 +133,10 @@ private struct ShowPage: View {
   private var content: some View {
     // A refresh ends by recording when the feed was fetched, which updates the count.
     let episodeCount = scope == .overview && hasEpisodes ? show.listedEpisodeCount : 0
+    // See All counts the episodes it lists.
+    let listedCount =
+      filter == .all || episodeCount == 0
+      ? episodeCount : show.listedEpisodeCount(matching: filter)
     return List {
       if scope == .overview {
         header
@@ -150,7 +159,7 @@ private struct ShowPage: View {
       if hasEpisodes || show.fetchedAt != nil {
         ShowEpisodeSection(
           show: show, order: order, filter: filter, query: query, preview: scope == .overview,
-          episodeCount: episodeCount)
+          episodeCount: listedCount)
       }
 
       if scope == .overview {

@@ -84,8 +84,15 @@ extension Show {
 
   var hasListedEpisodes: Bool { listedEpisodeCount > 0 }
 
-  var listedEpisodeCount: Int {
-    (try? modelContext?.fetchCount(Episode.listed(in: id))) ?? 0
+  var listedEpisodeCount: Int { listedEpisodeCount(matching: .all) }
+
+  /// How many of the episodes the publisher lists pass a filter.
+  func listedEpisodeCount(matching filter: EpisodeFilter) -> Int {
+    guard let modelContext else { return 0 }
+    let listing = EpisodeListing(showID: id, order: .newest, filter: filter)
+    return [listing.dated, listing.undated].reduce(0) {
+      $0 + ((try? modelContext.fetchCount($1)) ?? 0)
+    }
   }
 
   /// Whether any of the show's settings differ from the app's, which the catalog keeps.

@@ -7,7 +7,8 @@ enum PodvelinRoute: Hashable {
   case newEpisodes
   case continuePlaying
   case show(PodcastShow)
-  case showEpisodes(Show)
+  /// All of a show's episodes that pass a filter.
+  case showEpisodes(Show, EpisodeFilter)
   case episode(Episode)
   case playlist(Playlist)
   case playlists

@@ -22,7 +22,7 @@ struct ShowEpisodeSection: View {
   let filter: EpisodeFilter
   let query: String
   let preview: Bool
-  /// Every episode the show lists, for See All.
+  /// Every episode the show lists that passes the filter, for See All.
   let episodeCount: Int
   @Query private var dated: [Episode]
   @Query private var undated: [Episode]
@@ -50,7 +50,7 @@ struct ShowEpisodeSection: View {
   var body: some View {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let episodes = visibleEpisodes(matching: term)
-    let destination = PodvelinRoute.showEpisodes(show)
+    let destination = PodvelinRoute.showEpisodes(show, filter)
 
     Section {
       if preview {
