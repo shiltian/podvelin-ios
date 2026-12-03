@@ -93,7 +93,7 @@ struct PodvelinTabs: View {
   /// Closes the player and shows a page on the selected tab, unless it's already showing.
   private func navigate(to route: PodvelinRoute) {
     showsPlayer = false
-    guard paths[selection]?.last != route else { return }
+    if let shown = paths[selection]?.last, shown.opensSamePage(as: route) { return }
     paths[selection, default: []].append(route)
   }
 }

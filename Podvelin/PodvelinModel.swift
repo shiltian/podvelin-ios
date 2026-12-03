@@ -15,6 +15,15 @@ enum PodvelinRoute: Hashable {
   case saved
   case downloads
   case history
+
+  /// Whether two routes open the same page. A show's page is the same whichever listing of
+  /// the show opened it, such as a search result, which carries less of its description.
+  func opensSamePage(as other: PodvelinRoute) -> Bool {
+    switch (self, other) {
+    case (.show(let shown), .show(let opened)): shown.id == opened.id
+    default: self == other
+    }
+  }
 }
 
 enum PodvelinSheet: Identifiable {
