@@ -694,6 +694,25 @@ struct StoreTests {
     #expect(show.hasListedEpisodes)
   }
 
+  /// Episodes released at the same time, as a serial show's often are, go by their number.
+  @Test func episodesReleasedTogetherGoByTheirNumber() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(context: container.mainContext)
+    let id = try catalog.open(Fixtures.show)
+    let show = try #require(container.mainContext.first(Show.withID(id)))
+    let released = Fixtures.date(daysAgo: 1)
+    let episodes = [("c", 1), ("a", 3), ("b", 2)].map { id, number in
+      var episode = Fixtures.episode(id, published: released)
+      episode.episodeNumber = number
+      return episode
+    }
+    let feed = PodcastFeed(show: Fixtures.show, episodes: episodes)
+    #expect(try await catalog.apply(await update(feed, reading: container)) == nil)
+
+    #expect(show.episodes(in: .oldest).map(\.episodeNumber) == [1, 2, 3])
+    #expect(show.episodes(in: .newest).map(\.episodeNumber) == [3, 2, 1])
+  }
+
   /// A directory result can still list the address a publisher moved away from. Whichever
   /// address opens first, both end up as one show.
   @Test(arguments: [false, true])

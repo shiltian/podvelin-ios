@@ -10,7 +10,7 @@ enum EpisodeFilter: CaseIterable, Identifiable, Sendable {
 
 /// Fetches a show's listed episodes newest or oldest first, for views and model code alike.
 /// Undated episodes come after dated ones in both orders, as `EpisodeOrder` arranges them,
-/// so they are a separate fetch.
+/// so they are a separate fetch. Episodes released together go by their season and number.
 struct EpisodeListing {
   let dated: FetchDescriptor<Episode>
   let undated: FetchDescriptor<Episode>
@@ -18,11 +18,14 @@ struct EpisodeListing {
   /// Shows have no manual order; it lists newest first.
   init(showID: String, order: EpisodeOrder, filter: EpisodeFilter = .all) {
     let direction: SortOrder = order == .oldest ? .forward : .reverse
+    let numbered = [
+      SortDescriptor(\Episode.season, order: direction),
+      SortDescriptor(\Episode.episodeNumber, order: direction), SortDescriptor(\Episode.id),
+    ]
     dated = Self.descriptor(
       showID: showID, dated: true, filter: filter,
-      sortBy: [SortDescriptor(\.publishedAt, order: direction), SortDescriptor(\.id)])
-    undated = Self.descriptor(
-      showID: showID, dated: false, filter: filter, sortBy: [SortDescriptor(\.id)])
+      sortBy: [SortDescriptor(\.publishedAt, order: direction)] + numbered)
+    undated = Self.descriptor(showID: showID, dated: false, filter: filter, sortBy: numbered)
   }
 
   private static func descriptor(
