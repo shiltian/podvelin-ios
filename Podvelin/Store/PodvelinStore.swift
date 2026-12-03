@@ -22,6 +22,11 @@ enum PodvelinStore {
 }
 
 extension ModelContext {
+  /// The first record a fetch finds, or nil when there's none or the store can't be read.
+  func first<Model: PersistentModel>(_ descriptor: FetchDescriptor<Model>) -> Model? {
+    try? fetch(descriptor).first
+  }
+
   /// Saves the changes made since the last save, or discards them when the store can't take
   /// them, so what's shown stays what's stored.
   func saveOrDiscard() throws {

@@ -42,7 +42,40 @@ struct EpisodeListing {
   }
 }
 
+/// The record stored under an identifier.
+private func record<Model: PersistentModel>(
+  where predicate: Predicate<Model>
+) -> FetchDescriptor<Model> {
+  var descriptor = FetchDescriptor(predicate: predicate)
+  descriptor.fetchLimit = 1
+  return descriptor
+}
+
+extension Show {
+  static func withID(_ id: String) -> FetchDescriptor<Show> {
+    record(where: #Predicate { $0.id == id })
+  }
+}
+
+extension Playlist {
+  static func withID(_ id: UUID) -> FetchDescriptor<Playlist> {
+    record(where: #Predicate { $0.id == id })
+  }
+}
+
+extension FeedAlias {
+  /// The show a feed address belongs to.
+  static func of(_ url: URL) -> FetchDescriptor<FeedAlias> {
+    let digest = PodcastURL.digest(url.absoluteString)
+    return record(where: #Predicate { $0.digest == digest })
+  }
+}
+
 extension Episode {
+  static func withID(_ id: String) -> FetchDescriptor<Episode> {
+    record(where: #Predicate { $0.id == id })
+  }
+
   /// A show's listed episodes in no particular order.
   static func listed(in showID: String) -> FetchDescriptor<Episode> {
     FetchDescriptor(predicate: #Predicate { $0.show?.id == showID && $0.isListedInFeed })
@@ -62,6 +95,10 @@ extension Episode {
 }
 
 extension Download {
+  static func withID(_ id: UUID) -> FetchDescriptor<Download> {
+    record(where: #Predicate { $0.id == id })
+  }
+
   /// Every download of a show's episodes, listed or not.
   static func ofShow(_ showID: String) -> FetchDescriptor<Download> {
     FetchDescriptor(predicate: #Predicate { $0.episode?.show?.id == showID })

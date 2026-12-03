@@ -10,10 +10,7 @@ struct ShowRow: View {
 
   init(show: PodcastShow) {
     listing = show
-    let digest = PodcastURL.digest(show.feedURL.absoluteString)
-    var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
-    descriptor.fetchLimit = 1
-    _aliases = Query(descriptor)
+    _aliases = Query(FeedAlias.of(show.feedURL))
   }
 
   var body: some View {
@@ -27,9 +24,7 @@ private struct StoredShowRow: View {
 
   init(listing: PodcastShow, id: String) {
     self.listing = listing
-    var descriptor = FetchDescriptor<Show>(predicate: #Predicate { $0.id == id })
-    descriptor.fetchLimit = 1
-    _stored = Query(descriptor)
+    _stored = Query(Show.withID(id))
   }
 
   var body: some View {

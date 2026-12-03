@@ -231,9 +231,7 @@ private struct CatalogRecords {
   }
 
   func show(id: String) -> Show? {
-    var descriptor = FetchDescriptor<Show>(predicate: #Predicate { $0.id == id })
-    descriptor.fetchLimit = 1
-    return try? context.fetch(descriptor).first
+    context.first(Show.withID(id))
   }
 
   /// Stores a show, counting it as opened so the catalog keeps it while it's likely in use,
@@ -271,20 +269,14 @@ private struct CatalogRecords {
   }
 
   func addAlias(for url: URL, to id: String, replacing: Bool) {
-    let digest = PodcastURL.digest(url.absoluteString)
-    var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
-    descriptor.fetchLimit = 1
-    if let alias = try? context.fetch(descriptor).first {
+    if let alias = context.first(FeedAlias.of(url)) {
       if replacing, alias.showID != id { alias.showID = id }
     } else {
-      context.insert(FeedAlias(digest: digest, showID: id))
+      context.insert(FeedAlias(digest: PodcastURL.digest(url.absoluteString), showID: id))
     }
   }
 
   private func alias(for url: URL) -> String? {
-    let digest = PodcastURL.digest(url.absoluteString)
-    var descriptor = FetchDescriptor<FeedAlias>(predicate: #Predicate { $0.digest == digest })
-    descriptor.fetchLimit = 1
-    return try? context.fetch(descriptor).first?.showID
+    context.first(FeedAlias.of(url))?.showID
   }
 }

@@ -283,9 +283,7 @@ final class PlaybackQueue {
   // MARK: Lookup
 
   func episode(id: String) -> Episode? {
-    var descriptor = FetchDescriptor<Episode>(predicate: #Predicate { $0.id == id })
-    descriptor.fetchLimit = 1
-    return try? context.fetch(descriptor).first
+    context.first(Episode.withID(id))
   }
 
   private func episodes(ids: Set<String>) -> [String: Episode] {

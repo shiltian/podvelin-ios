@@ -458,9 +458,7 @@ final class DownloadManager {
   }
 
   private func download(id: UUID) -> Download? {
-    var descriptor = FetchDescriptor<Download>(predicate: #Predicate { $0.id == id })
-    descriptor.fetchLimit = 1
-    return try? context.fetch(descriptor).first
+    context.first(Download.withID(id))
   }
 
   /// The record a transfer event belongs to while the transfer is wanted. An event for one

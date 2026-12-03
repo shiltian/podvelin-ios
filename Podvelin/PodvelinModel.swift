@@ -152,9 +152,7 @@ final class PodvelinModel {
   }
 
   private func storedShow(id: String) throws -> Show {
-    var descriptor = FetchDescriptor<Show>(predicate: #Predicate { $0.id == id })
-    descriptor.fetchLimit = 1
-    guard let show = try container.mainContext.fetch(descriptor).first else {
+    guard let show = try container.mainContext.fetch(Show.withID(id)).first else {
       throw PodcastServiceError.invalidFeed
     }
     return show
@@ -262,9 +260,7 @@ final class PodvelinModel {
   }
 
   private func playlist(id: UUID) -> Playlist? {
-    var descriptor = FetchDescriptor<Playlist>(predicate: #Predicate { $0.id == id })
-    descriptor.fetchLimit = 1
-    return try? container.mainContext.fetch(descriptor).first
+    container.mainContext.first(Playlist.withID(id))
   }
 
   // MARK: Library edits
