@@ -247,14 +247,15 @@ private struct ShowPage: View {
       }
       .controlSize(.large)
 
-      if !show.summary.isEmpty {
+      // As on Apple Podcasts, the episode the play button plays, introduced by its title.
+      if let episode = model.episode(for: .place(.show(show.id))) {
         Button {
           withAnimation { expandsSummary.toggle() }
         } label: {
-          Text(show.summary)
+          let title = Text(episode.title).fontWeight(.semibold)
+          (episode.summary.isEmpty ? title : Text("\(title): \(episode.summary)"))
             .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .lineLimit(expandsSummary ? nil : 3)
+            .lineLimit(expandsSummary ? nil : 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .multilineTextAlignment(.leading)
             .overlay(alignment: .bottomTrailing) {
@@ -426,9 +427,15 @@ private struct ShowInformation: View {
   let episodeCount: Int?
 
   var body: some View {
-    if show.websiteURL != nil || !show.author.isEmpty || episodeCount != nil {
+    if !show.summary.isEmpty || show.websiteURL != nil || !show.author.isEmpty
+      || episodeCount != nil
+    {
       VStack(alignment: .leading, spacing: 12) {
         SectionTitle("Information")
+        if !show.summary.isEmpty {
+          Text(show.summary)
+            .foregroundStyle(.secondary)
+        }
         if !show.author.isEmpty {
           LabeledContent("Creator", value: show.author)
         }

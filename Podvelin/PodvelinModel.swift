@@ -198,21 +198,38 @@ final class PodvelinModel {
     }
   }
 
+  /// The episode a target plays: the loaded one while it's loaded, otherwise the one it
+  /// starts, as `play(_:)` chooses it.
+  func episode(for target: PlaybackTarget) -> Episode? {
+    if playback.isLoaded(target) { return playback.currentEpisode }
+    switch target {
+    case .episode(let episode), .occurrence(let episode, _): return episode
+    case .continuation(let continuation): return continuation.episode
+    case .queued(let item): return item.entry.episode
+    case .place(let context):
+      return playback.resumePoint(for: context)?.entry.episode
+        ?? playbackEntries(for: context, limit: 1)?.first?.episode
+    }
+  }
+
   /// A show's or playlist's episodes in its playback order. A standalone episode has none.
-  func playbackEntries(for context: PlaybackContextID) -> [PlaybackEntry]? {
+  func playbackEntries(for context: PlaybackContextID, limit: Int? = nil) -> [PlaybackEntry]? {
     switch context {
-    case .show(let id): (try? storedShow(id: id)).map(playbackEntries(for:))
-    case .playlist(let id): playlist(id: id).map(playbackEntries(for:))
+    case .show(let id): (try? storedShow(id: id)).map { playbackEntries(for: $0, limit: limit) }
+    case .playlist(let id): playlist(id: id).map { playbackEntries(for: $0, limit: limit) }
     case .episode: nil
     }
   }
 
-  func playbackEntries(for show: Show) -> [PlaybackEntry] {
-    show.episodes(in: library.orders(for: show).playback).map { PlaybackEntry(episode: $0) }
+  func playbackEntries(for show: Show, limit: Int? = nil) -> [PlaybackEntry] {
+    show.episodes(in: library.orders(for: show).playback, limit: limit).map {
+      PlaybackEntry(episode: $0)
+    }
   }
 
-  func playbackEntries(for playlist: Playlist) -> [PlaybackEntry] {
-    library.items(in: playlist, order: playlist.playbackOrder).compactMap { item in
+  func playbackEntries(for playlist: Playlist, limit: Int? = nil) -> [PlaybackEntry] {
+    let items = library.items(in: playlist, order: playlist.playbackOrder)
+    return items.prefix(limit ?? items.count).compactMap { item in
       item.episode.map { PlaybackEntry(episode: $0, id: item.id.uuidString) }
     }
   }
