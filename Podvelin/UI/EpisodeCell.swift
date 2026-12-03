@@ -122,7 +122,7 @@ struct EpisodeRowControls: View {
 
   private var actions: some View {
     HStack(spacing: style.compact ? 3 : 6) {
-      EpisodeDownloadBadge(episode: episode)
+      EpisodeDownloadButton(episode: episode)
       Menu {
         EpisodeActions(episode: episode, offersShow: offersShow)
       } label: {
@@ -213,22 +213,38 @@ private struct EpisodePlaybackControl: View {
   }
 }
 
-private struct EpisodeDownloadBadge: View {
+/// Downloads the episode, as on Apple Podcasts: a download button until it's on the device,
+/// with a spinner that cancels while it downloads.
+private struct EpisodeDownloadButton: View {
+  @Environment(PodvelinModel.self) private var model
   let episode: Episode
 
   var body: some View {
-    if let download = episode.download {
-      switch download.status {
-      case .available:
-        Image(systemName: "arrow.down.circle.fill")
-          .accessibilityLabel("Downloaded")
-      case .transferring:
+    let download = episode.download
+    switch download?.status {
+    case .available:
+      EmptyView()
+    case .transferring:
+      Button {
+        if let download { model.removeDownload(download) }
+      } label: {
         ProgressView()
           .controlSize(.small)
-          .accessibilityLabel("Downloading")
-      default:
-        EmptyView()
+          .frame(width: 36, height: 44)
+          .contentShape(.rect)
       }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Cancel Download of \(episode.title)")
+    case .failed, nil:
+      Button {
+        model.download(episode)
+      } label: {
+        Image(systemName: "arrow.down.circle.fill")
+          .frame(width: 36, height: 44)
+          .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Download \(episode.title)")
     }
   }
 }
