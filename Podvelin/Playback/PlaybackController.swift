@@ -258,6 +258,10 @@ final class PlaybackController {
     if queue.removeQueueItem(id) { save() }
   }
 
+  func clearQueue() {
+    if queue.clearUpNext() { save() }
+  }
+
   func selectQueueItem(_ id: String) {
     checkpoint()
     if queue.advance(to: id) { activateSelection(autoplay: true) }

@@ -262,6 +262,13 @@ final class PlaybackQueue {
     return true
   }
 
+  /// Empties Up Next. What was playing before it goes on as it would have.
+  func clearUpNext() -> Bool {
+    guard !upNext.items.isEmpty else { return false }
+    upNext.items = []
+    return true
+  }
+
   /// Moves on from the playing episode, or to the queue item `id`. Up Next comes first, an
   /// episode at a time; then the continuing context goes on from its place.
   ///

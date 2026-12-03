@@ -25,7 +25,7 @@ struct QueueScreen: View {
           }
         }
         if !manual.isEmpty {
-          Section("Added to Queue") {
+          Section {
             ForEach(manual) { queueRow($0) }
               .onMove(perform: model.playback.moveQueueItems)
               .onDelete { offsets in
@@ -33,6 +33,14 @@ struct QueueScreen: View {
                   model.playback.removeQueueItem(manual[offset].id)
                 }
               }
+          } header: {
+            HStack {
+              Text("Added to Queue")
+              Spacer()
+              Button("Clear", action: model.playback.clearQueue)
+                .font(.subheadline)
+                .accessibilityLabel("Clear Queue")
+            }
           }
         }
         if !next.isEmpty {

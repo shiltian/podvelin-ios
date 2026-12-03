@@ -113,6 +113,20 @@ struct UpNextTests {
     #expect(queue.items.map(\.entry.episode.id) == ["x", "e2", "e3"])
   }
 
+  /// Clearing Up Next leaves the show to go on from where it was.
+  @Test func clearingUpNextLeavesTheShowToGoOn() {
+    for episode in [x, y] { #expect(queue.enqueue(episode, first: false)) }
+    #expect(queue.advance())
+    #expect(queue.current?.episode.id == "x")
+
+    #expect(queue.clearUpNext())
+    #expect(!queue.clearUpNext())
+    #expect(queue.items.map(\.entry.episode.id) == ["e2", "e3"])
+    #expect(queue.advance())
+    #expect(queue.activeContext == place)
+    #expect(queue.current?.episode.id == "e2")
+  }
+
   /// Up Next and what continues after it are stored, so a relaunch picks up where it was.
   @Test func upNextAndWhatFollowsItSurviveARelaunch() throws {
     for episode in [x, y] { #expect(queue.enqueue(episode, first: false)) }
