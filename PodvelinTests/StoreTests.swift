@@ -386,6 +386,32 @@ struct StoreTests {
     #expect(queue.active?.state.position == 100)
   }
 
+  /// Moving on passes over the episodes after it that are marked played, as when you mark a
+  /// whole show played while listening. An episode you queue plays even if it's played.
+  @Test func movingOnPassesOverEpisodesMarkedPlayed() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...4).map { episode("e\($0)", in: show, context: context) }
+    let entries = episodes.map { PlaybackEntry(episode: $0) }
+    let queue = PlaybackQueue(context: context)
+    let place = PlaybackContextID.show(show.id)
+    queue.start(place, entries: entries, startingAt: "e1")
+    for episode in episodes.prefix(3) { episode.setPlayed(true, at: .now, addingToHistory: false) }
+    #expect(queue.enqueue(episodes[1], first: true))
+
+    #expect(queue.advance())
+    #expect(queue.current?.episode.id == "e2")
+    #expect(queue.advance())
+    #expect(queue.current?.episode.id == "e4")
+
+    queue.start(.episode("e4"), entries: [entries[3]], startingAt: "e4")
+    #expect(queue.record(for: place)?.state.current?.episodeID == "e4")
+    episodes[3].setPlayed(true, at: .now, addingToHistory: false)
+    #expect(queue.resumePoint(for: place) == nil)
+  }
+
   /// Listening again to an episode that finished or was marked played makes it unplayed
   /// with a place to continue.
   @Test func listeningAgainMakesAPlayedEpisodeUnplayed() throws {

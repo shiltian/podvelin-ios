@@ -204,11 +204,14 @@ struct ContextPlayback: Codable, Equatable, Sendable {
   }
 
   /// Moves to `id`, or to the next item when `id` is nil, at its beginning. Play Next items
-  /// come before the continuation. Returns false when `id` is not queued.
-  mutating func advance(to id: String? = nil, now: Date) -> Bool {
+  /// come before the continuation, which passes over the items it's done with. Returns false
+  /// when `id` is not queued.
+  mutating func advance(
+    to id: String? = nil, now: Date, skipping isDone: (PlaybackReference) -> Bool = { _ in false }
+  ) -> Bool {
     if let index = inserted.firstIndex(where: { id == nil || id == $0.id }) {
       current = inserted.remove(at: index)
-    } else if let index = upcoming.firstIndex(where: { id == nil || id == $0.id }) {
+    } else if let index = upcoming.firstIndex(where: { id == nil ? !isDone($0) : id == $0.id }) {
       let next = upcoming[index]
       current = next
       anchor = next

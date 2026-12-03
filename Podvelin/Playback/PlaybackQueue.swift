@@ -291,9 +291,13 @@ final class PlaybackQueue {
     return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
   }
 
-  /// Moves a context's state on, to where its next episode starts.
+  /// Moves a context's state on, to where its next episode starts. Its continuation passes
+  /// over episodes marked played and ones no longer stored; Play Next items play as queued.
   private func advance(_ state: inout ContextPlayback, to id: String? = nil, now: Date) -> Bool {
-    guard state.advance(to: id, now: now) else { return false }
+    let isDone = { (reference: PlaybackReference) in
+      self.episode(id: reference.episodeID)?.isMarkedPlayed ?? true
+    }
+    guard state.advance(to: id, now: now, skipping: isDone) else { return false }
     if let next = state.current.flatMap({ episode(id: $0.episodeID) }) {
       state.position = startPosition(for: next)
     }
