@@ -14,21 +14,14 @@ struct ContextPlaybackTests {
     #expect(state.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
   }
 
-  @Test func queuedEpisodesPlayBeforeTheContinuation() throws {
+  @Test func movingOnTakesTheNextEpisodeAsTheAnchor() throws {
     var state = try #require(
-      ContextPlayback(entries: entries, startingAt: "e1", position: 0, now: now))
-    state.enqueue(PlaybackReference(id: "x", episodeID: "x"), first: false)
-    state.enqueue(PlaybackReference(id: "y", episodeID: "y"), first: true)
-    var advanced = state.advance(now: now)
+      ContextPlayback(entries: entries, startingAt: "e1", position: 30, now: now))
+    let advanced = state.advance(now: now, skipping: { $0.id == "e2" })
     #expect(advanced)
-    #expect(state.current?.episodeID == "y")
-    advanced = state.advance(now: now)
-    #expect(advanced)
-    #expect(state.current?.episodeID == "x")
-    advanced = state.advance(now: now)
-    #expect(advanced)
-    #expect(state.current?.episodeID == "e2")
-    #expect(state.anchor.episodeID == "e2")
+    #expect(state.current?.episodeID == "e3")
+    #expect(state.anchor.episodeID == "e3")
+    #expect(state.position == 0)
   }
 
   @Test func playbackOrderChangesKeepTheCurrentItemAndPosition() throws {
@@ -44,7 +37,7 @@ struct ContextPlaybackTests {
   @Test func removedUpcomingItemsStayRemovedAfterRefresh() throws {
     var state = try #require(
       ContextPlayback(entries: entries, startingAt: "e1", position: 0, now: now))
-    let removed = state.removeQueueItem("e2")
+    let removed = state.removeUpcoming("e2")
     #expect(removed)
     _ = state.updateContinuation(entries)
     #expect(state.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
@@ -56,19 +49,6 @@ struct ContextPlaybackTests {
     _ = state.updateContinuation(entries.filter { $0.id != "e2" })
     #expect(state.current?.episodeID == "e2")
     #expect(state.upcoming.map(\.episodeID) == ["e3", "e4", "e5"])
-  }
-
-  @Test func movesOnlyPlayNextItems() throws {
-    var state = try #require(
-      ContextPlayback(entries: entries, startingAt: "e1", position: 0, now: now))
-    for id in ["a", "b", "c"] {
-      state.enqueue(PlaybackReference(id: id, episodeID: id), first: false)
-    }
-    let moved = state.moveQueueItems(fromOffsets: [2], toOffset: 0)
-    #expect(moved)
-    #expect(state.inserted.map(\.id) == ["c", "a", "b"])
-    let outOfRange = state.moveQueueItems(fromOffsets: [5], toOffset: 0)
-    #expect(!outOfRange)
   }
 
   @Test func contextKeysRoundTrip() {

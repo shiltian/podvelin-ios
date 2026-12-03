@@ -111,7 +111,7 @@ extension DownloadManagerTests {
       try context.save()
     }
 
-    let schema = Schema(versionedSchema: PodvelinSchemaV2.self)
+    let schema = PodvelinStore.schema
     let readOnly = try ModelContainer(
       for: schema, configurations: ModelConfiguration(schema: schema, url: url, allowsSave: false))
     let context = readOnly.mainContext

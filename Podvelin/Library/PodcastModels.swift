@@ -40,6 +40,15 @@ struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
   var publisherIdentity: String? = nil
   /// Show notes as Markdown that keeps the publisher's links, when they include any.
   var notes: String? = nil
+  var season: Int? = nil
+  var episodeNumber: Int? = nil
+  /// The episode's type, when the publisher gives one. Others are full episodes.
+  var kind: EpisodeKind? = nil
+}
+
+/// What an episode is to its show, as the publisher's `itunes:episodeType` says.
+enum EpisodeKind: String, Codable, Hashable, Sendable {
+  case full, trailer, bonus
 }
 
 extension PodcastEpisode {

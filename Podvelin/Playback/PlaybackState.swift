@@ -114,8 +114,8 @@ struct PlaybackCheckpoint: Codable, Equatable, Sendable {
   let recordedAt: Date
 }
 
-/// The stored state of one context: the current occurrence and position, Play Next items,
-/// and the continuation built from the context's playback order.
+/// The stored state of one context: the current occurrence and position, and the
+/// continuation built from the context's playback order.
 struct ContextPlayback: Codable, Equatable, Sendable {
   var current: PlaybackReference?
   /// The last occurrence taken from the continuation. Order changes rebuild the
@@ -123,32 +123,27 @@ struct ContextPlayback: Codable, Equatable, Sendable {
   var anchor: PlaybackReference
   var position: Double
   var updatedAt: Date
-  var inserted: [PlaybackReference] = []
   var upcoming: [PlaybackReference]
   /// Continuation items the user removed. They stay out when the order is rebuilt.
   var omitted: Set<String> = []
 
   init(
     current: PlaybackReference?, anchor: PlaybackReference, position: Double, updatedAt: Date,
-    inserted: [PlaybackReference] = [], upcoming: [PlaybackReference]
+    upcoming: [PlaybackReference]
   ) {
     self.current = current
     self.anchor = anchor
     self.position = position
     self.updatedAt = updatedAt
-    self.inserted = inserted
     self.upcoming = upcoming
   }
 
-  /// Starts at `id` in `entries`. Play Next items already in the context are kept.
-  init?(
-    entries: [PlaybackReference], startingAt id: String, position: Double, now: Date,
-    keeping inserted: [PlaybackReference] = []
-  ) {
+  /// Starts at `id` in `entries`.
+  init?(entries: [PlaybackReference], startingAt id: String, position: Double, now: Date) {
     guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
     let entry = entries[index]
     self.init(
-      current: entry, anchor: entry, position: position, updatedAt: now, inserted: inserted,
+      current: entry, anchor: entry, position: position, updatedAt: now,
       upcoming: Array(entries.dropFirst(index + 1)))
   }
 
@@ -169,49 +164,21 @@ struct ContextPlayback: Codable, Equatable, Sendable {
     return true
   }
 
-  mutating func enqueue(_ entry: PlaybackReference, first: Bool) {
-    if first {
-      inserted.insert(entry, at: 0)
-    } else {
-      inserted.append(entry)
-    }
-  }
-
-  mutating func removeQueueItem(_ id: String) -> Bool {
-    if let index = inserted.firstIndex(where: { $0.id == id }) {
-      inserted.remove(at: index)
-      return true
-    }
-    if let index = upcoming.firstIndex(where: { $0.id == id }) {
-      upcoming.remove(at: index)
-      omitted.insert(id)
-      return true
-    }
-    return false
-  }
-
-  /// Reorders Play Next items. The continuation follows the context's playback order.
-  mutating func moveQueueItems(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
-    guard let last = offsets.last, last < inserted.count, (0...inserted.count).contains(destination)
-    else { return false }
-    let moved = offsets.map { inserted[$0] }
-    let target = destination - offsets.count(in: 0..<destination)
-    var reordered = inserted.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
-    reordered.insert(contentsOf: moved, at: target)
-    guard reordered != inserted else { return false }
-    inserted = reordered
+  /// Leaves an item out of the continuation, also when the order is rebuilt.
+  mutating func removeUpcoming(_ id: String) -> Bool {
+    guard let index = upcoming.firstIndex(where: { $0.id == id }) else { return false }
+    upcoming.remove(at: index)
+    omitted.insert(id)
     return true
   }
 
-  /// Moves to `id`, or to the next item when `id` is nil, at its beginning. Play Next items
-  /// come before the continuation, which passes over the items it's done with. Returns false
-  /// when `id` is not queued.
+  /// Moves to `id`, or to the next item when `id` is nil, at its beginning. The
+  /// continuation passes over the items it's done with. Returns false when `id` is not
+  /// upcoming.
   mutating func advance(
     to id: String? = nil, now: Date, skipping isDone: (PlaybackReference) -> Bool = { _ in false }
   ) -> Bool {
-    if let index = inserted.firstIndex(where: { id == nil || id == $0.id }) {
-      current = inserted.remove(at: index)
-    } else if let index = upcoming.firstIndex(where: { id == nil ? !isDone($0) : id == $0.id }) {
+    if let index = upcoming.firstIndex(where: { id == nil ? !isDone($0) : id == $0.id }) {
       let next = upcoming[index]
       current = next
       anchor = next
@@ -229,7 +196,6 @@ struct ContextPlayback: Codable, Equatable, Sendable {
   var referencedEpisodeIDs: Set<String> {
     var ids = Set([anchor.episodeID])
     if let current { ids.insert(current.episodeID) }
-    ids.formUnion(inserted.map(\.episodeID))
     ids.formUnion(upcoming.map(\.episodeID))
     return ids
   }

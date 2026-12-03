@@ -30,7 +30,7 @@ struct StoreTests {
         transcriptSources: [
           EpisodeTranscriptSource(
             url: URL(string: "https://example.com/t.vtt")!, mediaType: "text/vtt", language: "en")
-        ]), show: show)
+        ], season: 2, episodeNumber: 5, kind: .bonus), show: show)
     context.insert(episode)
     let download = Download(episode: episode, isAutomatic: true)
     download.file = .stream("Library/a.movpkg")
@@ -52,6 +52,8 @@ struct StoreTests {
     #expect(storedShow.automaticDownloads?.policy == .latestTwo)
     let storedEpisode = try #require(storedShow.episodes.first)
     #expect(storedEpisode.transcriptSources.first?.language == "en")
+    #expect(storedEpisode.season == 2 && storedEpisode.episodeNumber == 5)
+    #expect(storedEpisode.kind == .bonus)
     #expect(storedEpisode.download?.file == .stream("Library/a.movpkg"))
     #expect(storedEpisode.download?.status == .failed)
     let record = try #require(try fresh.fetch(FetchDescriptor<PlaybackContextRecord>()).first)
@@ -256,7 +258,7 @@ struct StoreTests {
       _ = episode("e1", in: show, context: context)
       try context.save()
     }
-    let schema = Schema(versionedSchema: PodvelinSchemaV2.self)
+    let schema = PodvelinStore.schema
     let readOnly = try ModelContainer(
       for: schema, configurations: ModelConfiguration(schema: schema, url: url, allowsSave: false))
     let context = readOnly.mainContext
@@ -309,31 +311,57 @@ struct StoreTests {
     }
     #expect(try checksum(PodvelinSchemaV1.self) == "JQrVbWZ+AZzJSBoCLXdwchSi1kyjOVth/WvD2CzD9Xw=")
     #expect(try checksum(PodvelinSchemaV2.self) == "6Ky/82CrlUGxykeM8CN2MCdh8CwMRzPLPqlR5PlpRsU=")
+    #expect(try checksum(PodvelinSchemaV3.self) == "1LDER/09Sq3WK47cv3yTU+EgsqJwcYVYqHFD9dQ4YX4=")
   }
 
-  /// A store saved before contexts recorded checkpoints opens with its places intact.
+  /// A store from the first schema opens with its places intact, and every context's own
+  /// Play Next items, the active one's first, become the one Up Next. Feeds are read in full
+  /// again so episodes get their seasons and numbers.
   @Test func storeFromTheFirstSchemaOpens() throws {
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appending(path: "Podvelin.store")
-    let state = try #require(
-      ContextPlayback(
-        entries: [PlaybackReference(id: "e1", episodeID: "e1")], startingAt: "e1", position: 12,
-        now: .now))
+    func reference(_ id: String) -> PlaybackReference { PlaybackReference(id: id, episodeID: id) }
+    let updated = Date(timeIntervalSinceReferenceDate: 0)
+    func state(_ current: String, upcoming: [String], queued: [String])
+      -> PodvelinSchemaV1.ContextPlayback
+    {
+      PodvelinSchemaV1.ContextPlayback(
+        current: reference(current), anchor: reference(current), position: 12,
+        updatedAt: updated, inserted: queued.map(reference), upcoming: upcoming.map(reference))
+    }
     do {
       let schema = Schema(versionedSchema: PodvelinSchemaV1.self)
       let first = try ModelContainer(
         for: schema, configurations: ModelConfiguration(schema: schema, url: url))
       let context = ModelContext(first)
-      context.insert(PodvelinSchemaV1.PlaybackContextRecord(context: .show("s1"), state: state))
+      let show = PodvelinSchemaV1.Show(Fixtures.show)
+      show.etag = "\"v1\""
+      context.insert(show)
+      context.insert(
+        PodvelinSchemaV1.PlaybackContextRecord(
+          context: .show("s1"), state: state("e1", upcoming: ["e2"], queued: ["x"])))
+      let active = PodvelinSchemaV1.PlaybackContextRecord(
+        context: .playlist(UUID()), state: state("e3", upcoming: [], queued: ["y", "z"]))
+      active.isActive = true
+      context.insert(active)
       try context.save()
     }
 
     let container = try PodvelinStore.makeContainer(at: url)
-    let records = try ModelContext(container).fetch(FetchDescriptor<PlaybackContextRecord>())
-    #expect(records.map(\.state) == [state])
-    #expect(records.first?.checkpoint == nil)
+    let context = ModelContext(container)
+    let records = try context.fetch(FetchDescriptor<PlaybackContextRecord>())
+    let show = try #require(records.first { $0.key == "show:s1" })
+    #expect(
+      show.state
+        == ContextPlayback(
+          current: reference("e1"), anchor: reference("e1"), position: 12, updatedAt: updated,
+          upcoming: [reference("e2")]))
+    #expect(show.checkpoint == nil)
+    let upNext = try #require(try context.fetch(FetchDescriptor<UpNextRecord>()).first)
+    #expect(upNext.items.map(\.id) == ["y", "z", "x"])
+    #expect(try context.fetch(FetchDescriptor<Show>()).first?.etag == nil)
   }
 
   @Test func continuePlayingListsEachContextAndStrayProgress() throws {

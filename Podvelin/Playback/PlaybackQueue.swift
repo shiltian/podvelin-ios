@@ -2,17 +2,28 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Owns every context's saved place, continuation, and Play Next items, and which context
-/// is active. It is the only writer of `PlaybackContextRecord`.
+/// Owns Up Next, every context's saved place and continuation, and which context is
+/// active. It is the only writer of `PlaybackContextRecord` and `UpNextRecord`.
+///
+/// Up Next holds the episodes you chose with Play Next and Add to Queue, for whatever plays.
+/// Each plays on its own once the playing episode ends, and then the show or playlist that
+/// was playing continues from its place.
 @MainActor
 @Observable
 final class PlaybackQueue {
   private let context: ModelContext
   private(set) var records: [PlaybackContextRecord]
+  private let upNext: UpNextRecord
 
   init(context: ModelContext) {
     self.context = context
     records = (try? context.fetch(FetchDescriptor<PlaybackContextRecord>())) ?? []
+    if let stored = try? context.fetch(FetchDescriptor<UpNextRecord>()).first {
+      upNext = stored
+    } else {
+      upNext = UpNextRecord()
+      context.insert(upNext)
+    }
     restoreCheckpoints()
   }
 
@@ -25,14 +36,28 @@ final class PlaybackQueue {
     return entry(for: reference)
   }
 
-  /// Play Next items, then the continuation of the active context.
+  /// The context that continues after Up Next: while queued episodes play, the one that
+  /// played before them; otherwise the active one.
+  private var continuing: PlaybackContextRecord? {
+    guard let key = upNext.following else { return active }
+    return records.first { $0.key == key }
+  }
+
+  /// Up Next, then where the continuing context goes on: its place, while queued episodes
+  /// play, and its continuation.
   var items: [PlaybackQueueItem] { items(limit: nil) }
 
   /// The first queue items. Only their episodes are fetched.
   func items(limit: Int?) -> [PlaybackQueueItem] {
-    guard let state = active?.state else { return [] }
-    let references =
-      state.inserted.map { ($0, true) } + state.upcoming.map { ($0, false) }
+    var references = upNext.items.map { ($0, true) }
+    if let continuing {
+      var state = continuing.state
+      if continuing !== active, let place = place(of: continuing) {
+        state = place.state
+        references.append((place.entry.reference, false))
+      }
+      references += state.upcoming.map { ($0, false) }
+    }
     let shown = limit.map { references.prefix($0) } ?? references[...]
     let episodes = self.episodes(ids: Set(shown.map(\.0.episodeID)))
     return shown.compactMap { reference, isManual in
@@ -129,28 +154,28 @@ final class PlaybackQueue {
     }
   }
 
-  /// Every episode a context refers to, so the catalog keeps them.
+  /// Every episode Up Next or a context refers to, so the catalog keeps them.
   var referencedEpisodeIDs: Set<String> {
-    records.reduce(into: []) { $0.formUnion($1.state.referencedEpisodeIDs) }
+    records.reduce(into: Set(upNext.items.map(\.episodeID))) {
+      $0.formUnion($1.state.referencedEpisodeIDs)
+    }
   }
 
   // MARK: Changes
 
   /// Starts a context at one of its entries, at a position or else where the episode
-  /// starts.
+  /// starts. It's what continues after Up Next from now on.
   @discardableResult
   func start(
     _ id: PlaybackContextID, entries: [PlaybackEntry], startingAt entryID: String,
     position: Double? = nil, now: Date = .now
   ) -> Bool {
-    let existing = record(for: id)
     guard let entry = entries.first(where: { $0.id == entryID }),
       let state = ContextPlayback(
         entries: entries.map(\.reference), startingAt: entryID,
-        position: position ?? startPosition(for: entry.episode), now: now,
-        keeping: existing?.state.inserted ?? [])
+        position: position ?? startPosition(for: entry.episode), now: now)
     else { return false }
-    if let existing {
+    if let existing = record(for: id) {
       existing.state = state
       activate(existing)
     } else {
@@ -162,7 +187,8 @@ final class PlaybackQueue {
     return true
   }
 
-  /// Makes a context's place active, continuing after an episode it's done with.
+  /// Makes a context's place active, continuing after an episode it's done with. It's what
+  /// continues after Up Next from now on.
   func resume(_ id: PlaybackContextID, now: Date = .now) -> Bool {
     guard let record = record(for: id), let place = place(of: record) else { return false }
     var state = place.state
@@ -186,35 +212,92 @@ final class PlaybackQueue {
     return true
   }
 
+  /// Adds an episode to Up Next, first or last, while something plays.
   func enqueue(_ episode: Episode, first: Bool) -> Bool {
-    guard let active, active.state.current != nil else { return false }
-    active.state.enqueue(
-      PlaybackReference(id: UUID().uuidString, episodeID: episode.id), first: first)
+    guard active?.state.current != nil else { return false }
+    let reference = PlaybackReference(id: UUID().uuidString, episodeID: episode.id)
+    if first {
+      upNext.items.insert(reference, at: 0)
+    } else {
+      upNext.items.append(reference)
+    }
     return true
   }
 
+  /// Removes an item from Up Next, or leaves it out of the continuation.
   func removeQueueItem(_ id: String) -> Bool {
-    guard let active else { return false }
-    var state = active.state
-    guard state.removeQueueItem(id) else { return false }
-    active.state = state
+    if let index = upNext.items.firstIndex(where: { $0.id == id }) {
+      upNext.items.remove(at: index)
+      return true
+    }
+    guard let continuing else { return false }
+    var state = continuing.state
+    if continuing !== active, let place = place(of: continuing), place.entry.id == id {
+      // Skipping the place moves it on, as finishing it would.
+      state = place.state
+      guard advance(&state, now: state.updatedAt) else { return false }
+    } else {
+      guard state.removeUpcoming(id) else { return false }
+    }
+    continuing.state = state
     return true
   }
 
+  /// Reorders Up Next. The continuation follows its context's playback order.
   func moveQueueItems(fromOffsets offsets: IndexSet, toOffset destination: Int) -> Bool {
-    guard let active else { return false }
-    var state = active.state
-    guard state.moveQueueItems(fromOffsets: offsets, toOffset: destination) else { return false }
-    active.state = state
+    var items = upNext.items
+    guard let last = offsets.last, last < items.count, (0...items.count).contains(destination)
+    else { return false }
+    items.move(fromOffsets: offsets, toOffset: destination)
+    guard items != upNext.items else { return false }
+    upNext.items = items
     return true
   }
 
-  /// Moves the active context to its next or a queued occurrence.
+  /// Moves on from the playing episode, or to the queue item `id`. Up Next comes first, an
+  /// episode at a time; then the continuing context goes on from its place.
+  ///
+  /// Moving on after an episode also moves its context's place past it. Choosing a queue
+  /// item leaves the place where it is, to resume after Up Next.
   func advance(to id: String? = nil, now: Date = .now) -> Bool {
-    guard let active, active.state.current != nil else { return false }
-    var state = active.state
+    if id == nil {
+      guard let active, active.state.current != nil else { return false }
+      var state = active.state
+      _ = advance(&state, now: now)
+      active.state = state
+    }
+    while let index = upNext.items.firstIndex(where: { id == nil || $0.id == id }) {
+      // An episode no longer stored is passed over.
+      if playQueued(upNext.items.remove(at: index), now: now) { return true }
+      if id != nil { return false }
+    }
+    guard let continuing else { return id == nil }
+    if continuing !== active {
+      upNext.following = nil
+      guard var state = place(of: continuing)?.state else { return id == nil }
+      if let id, state.current?.id != id {
+        guard advance(&state, to: id, now: now) else { return false }
+      }
+      state.updatedAt = now
+      continuing.state = state
+      activate(continuing)
+      return true
+    }
+    guard let id else { return true }
+    var state = continuing.state
     guard advance(&state, to: id, now: now) else { return false }
-    active.state = state
+    continuing.state = state
+    return true
+  }
+
+  /// Plays a queued episode on its own, where you last listened to it. The context that
+  /// played before it continues after Up Next.
+  private func playQueued(_ reference: PlaybackReference, now: Date) -> Bool {
+    let following = upNext.following ?? active?.key
+    guard let episode = episode(id: reference.episodeID) else { return false }
+    let entry = PlaybackEntry(episode: episode)
+    start(.episode(episode.id), entries: [entry], startingAt: entry.id, now: now)
+    if upNext.following != following { upNext.following = following }
     return true
   }
 
@@ -272,6 +355,7 @@ final class PlaybackQueue {
 
   func removeContext(_ id: PlaybackContextID) {
     guard let record = record(for: id) else { return }
+    if upNext.following == record.key { upNext.following = nil }
     records.removeAll { $0 === record }
     context.delete(record)
   }
@@ -294,7 +378,7 @@ final class PlaybackQueue {
   }
 
   /// Moves a context's state on, to where its next episode starts. Its continuation passes
-  /// over episodes marked played and ones no longer stored; Play Next items play as queued.
+  /// over episodes marked played and ones no longer stored.
   private func advance(_ state: inout ContextPlayback, to id: String? = nil, now: Date) -> Bool {
     let isDone = { (reference: PlaybackReference) in
       self.episode(id: reference.episodeID)?.isMarkedPlayed ?? true
@@ -310,8 +394,11 @@ final class PlaybackQueue {
     episode(id: reference.episodeID).map { PlaybackEntry(episode: $0, id: reference.id) }
   }
 
+  /// Makes a context the one that plays. Playing it yourself also makes it what continues
+  /// after Up Next; `playQueued` restores what continues after this.
   private func activate(_ record: PlaybackContextRecord) {
     for other in records where other.isActive && other !== record { other.isActive = false }
     if !record.isActive { record.isActive = true }
+    if upNext.following != nil { upNext.following = nil }
   }
 }

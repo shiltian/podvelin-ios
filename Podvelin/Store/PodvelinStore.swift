@@ -1,13 +1,17 @@
 import Foundation
 import SwiftData
+import Synchronization
 
 enum PodvelinStore {
   static var url: URL {
     URL.applicationSupportDirectory.appending(path: "Podvelin/Podvelin.store")
   }
 
+  /// The schema the app stores with.
+  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV3.self) }
+
   static func makeContainer(inMemory: Bool = false, at url: URL = url) throws -> ModelContainer {
-    let schema = Schema(versionedSchema: PodvelinSchemaV2.self)
+    let schema = schema
     let configuration: ModelConfiguration
     if inMemory {
       configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
@@ -49,9 +53,39 @@ extension ModelContext {
 
 enum PodvelinMigrationPlan: SchemaMigrationPlan {
   static var schemas: [any VersionedSchema.Type] {
-    [PodvelinSchemaV1.self, PodvelinSchemaV2.self]
+    [PodvelinSchemaV1.self, PodvelinSchemaV2.self, PodvelinSchemaV3.self]
   }
   static var stages: [MigrationStage] {
-    [.lightweight(fromVersion: PodvelinSchemaV1.self, toVersion: PodvelinSchemaV2.self)]
+    [
+      .lightweight(fromVersion: PodvelinSchemaV1.self, toVersion: PodvelinSchemaV2.self),
+      oneUpNext,
+    ]
+  }
+
+  /// Play Next items gathered from every context, the active one's first, on their way
+  /// into the one Up Next.
+  private static let queued = Mutex<[PlaybackReference]>([])
+
+  /// Gathers every context's own Play Next items into one Up Next. Feeds are read in full
+  /// again, so stored episodes get their seasons, numbers, and types.
+  private static var oneUpNext: MigrationStage {
+    .custom(
+      fromVersion: PodvelinSchemaV2.self, toVersion: PodvelinSchemaV3.self,
+      willMigrate: { context in
+        let records = try context.fetch(FetchDescriptor<PodvelinSchemaV2.PlaybackContextRecord>())
+        let ordered = records.sorted {
+          ($0.isActive ? 0 : 1, $1.state.updatedAt) < ($1.isActive ? 0 : 1, $0.state.updatedAt)
+        }
+        queued.withLock { $0 = ordered.flatMap(\.state.inserted) }
+      },
+      didMigrate: { context in
+        context.insert(PodvelinSchemaV3.UpNextRecord(items: queued.withLock { $0 }))
+        for show in try context.fetch(FetchDescriptor<PodvelinSchemaV3.Show>()) {
+          show.etag = nil
+          show.lastModified = nil
+        }
+        try context.save()
+        queued.withLock { $0 = [] }
+      })
   }
 }

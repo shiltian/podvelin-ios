@@ -193,7 +193,8 @@ extension Episode {
       id: id, showID: showID, showTitle: showTitle, title: title, summary: summary,
       audioURL: audioURL, artworkURL: artworkURL, publishedAt: publishedAt, duration: duration,
       transcriptSources: transcriptSources, websiteURL: websiteURL, isVideo: isVideo,
-      audioMediaType: audioMediaType, publisherIdentity: publisherIdentity, notes: notes)
+      audioMediaType: audioMediaType, publisherIdentity: publisherIdentity, notes: notes,
+      season: season, episodeNumber: episodeNumber, kind: kind)
   }
 
   var isPlayed: Bool { playedAt != nil }
@@ -235,6 +236,9 @@ extension Episode {
     if publisherIdentity != metadata.publisherIdentity {
       publisherIdentity = metadata.publisherIdentity
     }
+    if season != metadata.season { season = metadata.season }
+    if episodeNumber != metadata.episodeNumber { episodeNumber = metadata.episodeNumber }
+    if kind != metadata.kind { kind = metadata.kind }
     if !isListedInFeed { isListedInFeed = true }
   }
 
