@@ -302,7 +302,7 @@ final class PlaybackController {
   func pause() {
     resumeAfterInterruption = false
     isPlaybackRequested = false
-    if phase == .ready { engine.pause() }
+    if phase == .ready || phase == .seeking { engine.pause() }
     checkpoint()
     refreshTransport()
   }
@@ -599,12 +599,14 @@ final class PlaybackController {
     }
   }
 
+  /// Moves the loaded media to a time. Playback carries on through the move, so the Lock
+  /// Screen and CarPlay keep showing it playing. While playing, the periodic save records
+  /// the new place; while paused, it's saved once the media gets there.
   private func seekLoadedItem(to target: Double) {
     let token = beginOperation()
     phase = .seeking
     requestedPosition = target
     let engine = self.engine
-    engine.pause()
     refreshTransport()
     operation = Task { [weak self] in
       guard !Task.isCancelled, self?.generation == token else { return }
@@ -615,7 +617,7 @@ final class PlaybackController {
       self.requestedPosition = nil
       if accepted {
         self.confirmedPosition = self.clampedPosition(engine.position ?? target)
-        self.persistPosition()
+        if !self.isPlaybackRequested { self.persistPosition() }
       } else {
         self.errorMessage = String(localized: "Couldn’t move to that position. Try seeking again.")
       }
@@ -698,7 +700,9 @@ final class PlaybackController {
     case .transport:
       refreshTransport()
     case .finished:
-      guard phase == .ready || phase == .seeking, let episode = currentEpisode else { return }
+      // Media that keeps playing during a seek can reach its end before a move back lands.
+      let reachedEnd = phase == .ready || (phase == .seeking && position >= duration)
+      guard reachedEnd, let episode = currentEpisode else { return }
       if let measured = Self.validDuration(duration) { episode.measuredDuration = measured }
       episode.finish(at: .now)
       moveOn()
@@ -754,7 +758,8 @@ final class PlaybackController {
   }
 
   private func refreshTransport() {
-    let playing = isPlaybackRequested && phase == .ready && engine.isPlaying
+    let playing =
+      isPlaybackRequested && (phase == .ready || phase == .seeking) && engine.isPlaying
     if playing != isPlaying { isPlaying = playing }
     // Playing an episode again brings it back to listening history.
     if playing, let currentEpisode, currentEpisode.isHiddenFromHistory {
@@ -785,7 +790,7 @@ final class PlaybackController {
   }
 
   private func publishNowPlaying() {
-    system.update(position: confirmedPosition, duration: duration, rate: rate, playing: isPlaying)
+    system.update(position: position, duration: duration, rate: rate, playing: isPlaying)
   }
 
   /// Shows the selected episode's details as they are now, so the Lock Screen and CarPlay
