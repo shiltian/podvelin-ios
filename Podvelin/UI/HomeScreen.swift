@@ -12,31 +12,24 @@ struct HomeScreen: View {
   var body: some View {
     let continuations = model.playback.queue.continuations
     ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Home")
-          .font(.largeTitle.weight(.bold))
-          .accessibilityAddTraits(.isHeader)
-          .padding(.horizontal, PodvelinStyle.inset)
+      VStack(alignment: .leading, spacing: 22) {
+        if !newEpisodes.isEmpty {
+          HomeEpisodeShelf(scope: .newEpisodes, items: newEpisodes) { episode in
+            HomeReleaseCard(episode: episode)
+          }
+        }
+        if !continuations.isEmpty {
+          HomeEpisodeShelf(scope: .continuePlaying, items: continuations) { continuation in
+            HomeContinuationCard(continuation: continuation)
+          }
+        }
+        if followed.isEmpty && continuations.isEmpty {
+          findPodcasts
+            .padding(.horizontal, PodvelinStyle.inset)
+        }
 
-        VStack(alignment: .leading, spacing: 22) {
-          if !newEpisodes.isEmpty {
-            HomeEpisodeShelf(scope: .newEpisodes, items: newEpisodes) { episode in
-              HomeReleaseCard(episode: episode)
-            }
-          }
-          if !continuations.isEmpty {
-            HomeEpisodeShelf(scope: .continuePlaying, items: continuations) { continuation in
-              HomeContinuationCard(continuation: continuation)
-            }
-          }
-          if followed.isEmpty && continuations.isEmpty {
-            findPodcasts
-              .padding(.horizontal, PodvelinStyle.inset)
-          }
-
-          if !followed.isEmpty {
-            FollowedShowsShelf(shows: followed)
-          }
+        if !followed.isEmpty {
+          FollowedShowsShelf(shows: followed)
         }
       }
       .padding(.top, 6)
@@ -44,7 +37,6 @@ struct HomeScreen: View {
     }
     .background(Color(uiColor: .systemBackground).ignoresSafeArea())
     .navigationTitle("Home")
-    .toolbarVisibility(.hidden, for: .navigationBar)
     .refreshable { await model.refreshFollowedShows(force: true) }
   }
 
