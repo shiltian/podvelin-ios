@@ -23,6 +23,7 @@ struct LibraryScreen: View {
   @Query(LibraryQuery.downloads) private var downloads: [Download]
   @Query(LibraryQuery.playlists) private var playlists: [Playlist]
   @State private var create = false
+  @State private var followsByURL = false
   let openSearch: () -> Void
 
   var body: some View {
@@ -56,12 +57,16 @@ struct LibraryScreen: View {
       if shows.isEmpty {
         Button("Find Podcasts", systemImage: "plus", action: openSearch)
       }
+      Menu("More", systemImage: "ellipsis") {
+        Button("Follow a Show by URL…", systemImage: "link") { followsByURL = true }
+      }
     }
     .sheet(isPresented: $create) {
       PlaylistNameSheet(title: "New Playlist", confirmation: "Create") { name in
         try model.library.createPlaylist(named: name)
       }
     }
+    .sheet(isPresented: $followsByURL) { FollowByURLSheet() }
   }
 
   private func link(

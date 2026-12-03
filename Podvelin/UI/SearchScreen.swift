@@ -13,7 +13,6 @@ struct SearchScreen: View {
   @State private var loading = false
   @State private var showsError: String?
   @State private var episodesError: String?
-  @State private var addFeed = false
   @State private var searchRevision = 0
 
   var body: some View {
@@ -23,11 +22,6 @@ struct SearchScreen: View {
       results
         .background(PodvelinStyle.background.ignoresSafeArea())
         .navigationTitle("Search")
-        .toolbar {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button("Open a Podcast Feed", systemImage: "link") { addFeed = true }
-          }
-        }
         .searchable(
           text: $query, placement: .navigationBarDrawer(displayMode: .always),
           prompt: "Shows and episodes"
@@ -46,11 +40,6 @@ struct SearchScreen: View {
           }
         }
         .podvelinDestinations()
-    }
-    .sheet(isPresented: $addFeed) {
-      FeedAddressSheet { show in
-        path.append(.show(show.metadata))
-      }
     }
     .task(id: request) {
       await search(request)
@@ -227,78 +216,5 @@ struct SearchScreen: View {
     case episodes([String])
     case showsFailed(String)
     case episodesFailed(String)
-  }
-}
-
-private struct FeedAddressSheet: View {
-  @Environment(PodvelinModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
-  @State private var address = ""
-  @State private var loading = false
-  @State private var error: String?
-  @State private var request: Task<Void, Never>?
-  let open: (Show) -> Void
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("https://example.com/podcast.xml", text: $address)
-            .keyboardType(.URL)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.go)
-            .onSubmit(submit)
-            .accessibilityLabel("Podcast feed URL")
-        } header: {
-          Text("RSS URL")
-        } footer: {
-          Text("Enter the publisher’s public HTTPS podcast feed.")
-        }
-        if loading {
-          ProgressView("Reading Feed")
-        }
-        if let error {
-          Label(error, systemImage: "exclamationmark.circle")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-        }
-      }
-      .navigationTitle("Open Podcast Feed")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", role: .cancel) { dismiss() }
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Open", action: submit)
-            .disabled(loading || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-      }
-    }
-    .onDisappear { request?.cancel() }
-  }
-
-  private func submit() {
-    guard !loading else { return }
-    let entered = address.trimmingCharacters(in: .whitespacesAndNewlines)
-    let urlString = entered.contains("://") ? entered : "https://" + entered
-    guard let url = PodcastURL.https(urlString, upgradingHTTP: false) else {
-      error = String(localized: "Enter a valid public HTTPS feed URL.")
-      return
-    }
-    loading = true
-    error = nil
-    request = Task {
-      defer { loading = false }
-      do {
-        let show = try await model.openFeed(at: url)
-        try Task.checkCancellation()
-        dismiss()
-        open(show)
-      } catch  where !Task.isCancelled {
-        self.error = error.localizedDescription
-      } catch {}
-    }
   }
 }
