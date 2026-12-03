@@ -4,6 +4,8 @@ struct EpisodeScreen: View {
   @Environment(PodvelinModel.self) private var model
   @State private var hasDeviceTranscript = false
   let episode: Episode
+  /// What the play button plays, when it's more than the episode on its own.
+  var target: PlaybackTarget? = nil
 
   var body: some View {
     let saved = episode.isSaved
@@ -105,7 +107,7 @@ struct EpisodeScreen: View {
 
   @ViewBuilder
   private func actions(saved: Bool) -> some View {
-    EpisodePlayButton(target: .episode(episode))
+    EpisodePlayButton(target: target ?? .episode(episode))
 
     Button {
       model.perform { try model.library.toggleSave(episode) }

@@ -20,7 +20,7 @@ struct EpisodeCell: View {
     // and the controls run beneath both, so rows line up with or without artwork.
     VStack(alignment: .leading, spacing: 2) {
       HStack(alignment: .top, spacing: 12) {
-        NavigationLink(value: PodvelinRoute.episode(episode)) {
+        NavigationLink(value: PodvelinRoute.episode(episode, target: target)) {
           VStack(alignment: .leading, spacing: 3) {
             caption
             description
@@ -33,7 +33,7 @@ struct EpisodeCell: View {
         .accessibilityElement(children: .combine)
 
         if artwork {
-          NavigationLink(value: PodvelinRoute.episode(episode)) {
+          NavigationLink(value: PodvelinRoute.episode(episode, target: target)) {
             PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 90, corner: 4)
           }
           .buttonStyle(.plain)

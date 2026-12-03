@@ -177,19 +177,20 @@ struct HomeContinuationCard: View {
 
   var body: some View {
     let episode = continuation.episode
+    let route = PodvelinRoute.episode(episode, target: .continuation(continuation))
     let layout =
       dynamicTypeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
       : AnyLayout(HStackLayout(alignment: .top, spacing: 11))
     layout {
-      NavigationLink(value: PodvelinRoute.episode(episode)) {
+      NavigationLink(value: route) {
         PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 76, corner: 9)
       }
       .buttonStyle(.plain)
       .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: 1) {
-        NavigationLink(value: PodvelinRoute.episode(episode)) {
+        NavigationLink(value: route) {
           VStack(alignment: .leading, spacing: 3) {
             ViewThatFits(in: .horizontal) {
               HStack(spacing: 6) {
