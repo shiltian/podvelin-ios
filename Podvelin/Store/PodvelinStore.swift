@@ -27,11 +27,19 @@ extension ModelContext {
     try? fetch(descriptor).first
   }
 
-  /// Saves the changes made since the last save, or discards them when the store can't take
-  /// them, so what's shown stays what's stored.
-  func saveOrDiscard() throws {
+  /// Makes and saves one edit, or undoes it when it can't be saved, so what's shown stays
+  /// what's stored and trying again makes the same edit. Changes made earlier, such as a
+  /// feed refresh's or playback progress, are saved first, so undoing leaves them alone; when
+  /// even they can't be saved, the edit isn't made.
+  ///
+  /// Changes that mustn't be undone, such as those, are saved plainly: a save that fails
+  /// keeps them for a later save.
+  func commit<Result>(_ changes: () throws -> Result) throws -> Result {
+    if hasChanges { try save() }
     do {
+      let result = try changes()
       try save()
+      return result
     } catch {
       rollback()
       throw error

@@ -18,15 +18,16 @@ final class Library {
   // MARK: Shows
 
   func toggleFollow(_ show: Show) throws {
-    if show.isFollowed {
-      show.followedAt = nil
-    } else {
-      let now = Date.now
-      show.followedAt = now
-      // Notifications start with episodes released after following again.
-      if show.notifiesAfter != nil { show.notifiesAfter = now }
+    try commit {
+      if show.isFollowed {
+        show.followedAt = nil
+      } else {
+        let now = Date.now
+        show.followedAt = now
+        // Notifications start with episodes released after following again.
+        if show.notifiesAfter != nil { show.notifiesAfter = now }
+      }
     }
-    try save()
   }
 
   func orders(for show: Show) -> EpisodeOrders {
@@ -42,17 +43,19 @@ final class Library {
 
   func setOrder(_ order: EpisodeOrder, field: EpisodeOrderField, for show: Show) throws {
     guard order != .manual else { throw LibraryError.invalidShowOrder }
-    switch field {
-    case .display: show.displayOrder = order
-    case .playback: show.playbackOrder = order
+    try commit {
+      switch field {
+      case .display: show.displayOrder = order
+      case .playback: show.playbackOrder = order
+      }
     }
-    try save()
   }
 
   func clearOrders(for show: Show) throws {
-    show.displayOrder = nil
-    show.playbackOrder = nil
-    try save()
+    try commit {
+      show.displayOrder = nil
+      show.playbackOrder = nil
+    }
   }
 
   /// The automatic download and notification settings in effect for a followed show.
@@ -74,45 +77,44 @@ final class Library {
 
   func setAutomaticDownloadPolicy(_ policy: AutomaticDownloadPolicy?, for show: Show) throws {
     guard show.automaticDownloads?.policy != policy else { return }
-    show.automaticDownloads = policy.map { AutomaticDownloadRule(policy: $0, enabledAt: .now) }
-    try save()
+    try commit {
+      show.automaticDownloads = policy.map { AutomaticDownloadRule(policy: $0, enabledAt: .now) }
+    }
   }
 
   func setRemovePlayedDownloads(_ enabled: Bool?, for show: Show) throws {
-    show.removesPlayedDownloads = enabled
-    try save()
+    try commit { show.removesPlayedDownloads = enabled }
   }
 
   func setEpisodeNotifications(_ enabled: Bool, for show: Show) throws {
     guard !enabled || show.isFollowed else { return }
-    show.notifiesAfter = enabled ? show.notifiesAfter ?? .now : nil
-    try save()
+    try commit { show.notifiesAfter = enabled ? show.notifiesAfter ?? .now : nil }
   }
 
   // MARK: Episodes
 
   func toggleSave(_ episode: Episode) throws {
-    episode.savedAt = episode.isSaved ? nil : .now
-    try save()
+    try commit { episode.savedAt = episode.isSaved ? nil : .now }
   }
 
   /// Marks episodes played or unplayed. A single episode marked from its menu also enters
   /// listening history; marking a whole show doesn't.
   func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) throws {
     let now = Date.now
-    // An episode that finished in one context is played but not yet done in the others.
-    for episode in episodes where episode.isPlayed != played || episode.isMarkedPlayed != played {
-      episode.setPlayed(played, at: now, addingToHistory: addingToHistory)
+    try commit {
+      // An episode that finished in one context is played but not yet done in the others.
+      for episode in episodes
+      where episode.isPlayed != played || episode.isMarkedPlayed != played {
+        episode.setPlayed(played, at: now, addingToHistory: addingToHistory)
+      }
     }
-    try save()
   }
 
   /// Hides an episode from history. Its listening progress is kept, and playing it again
   /// brings it back.
   func removeFromHistory(_ episode: Episode) throws {
     guard !episode.isHiddenFromHistory else { return }
-    episode.isHiddenFromHistory = true
-    try save()
+    try commit { episode.isHiddenFromHistory = true }
   }
 
   // MARK: Playlists
@@ -121,30 +123,30 @@ final class Library {
   func createPlaylist(named name: String, containing episode: Episode? = nil) throws -> Playlist {
     let playlist = Playlist(
       name: try Self.validatedName(name), orders: preferences.values.playlistOrders)
-    context.insert(playlist)
-    if let episode { append(episode, to: playlist) }
-    try save()
+    try commit {
+      context.insert(playlist)
+      if let episode { append(episode, to: playlist) }
+    }
     return playlist
   }
 
   func renamePlaylist(_ playlist: Playlist, to name: String) throws {
-    playlist.name = try Self.validatedName(name)
-    try save()
+    let name = try Self.validatedName(name)
+    try commit { playlist.name = name }
   }
 
   func deletePlaylist(_ playlist: Playlist) throws {
-    context.delete(playlist)
-    try save()
+    try commit { context.delete(playlist) }
   }
 
   func add(_ episode: Episode, to playlist: Playlist) throws {
-    append(episode, to: playlist)
-    try save()
+    try commit { append(episode, to: playlist) }
   }
 
   func removeItems(_ items: [PlaylistItem], from playlist: Playlist) throws {
-    for item in items where item.playlist === playlist { context.delete(item) }
-    try save()
+    try commit {
+      for item in items where item.playlist === playlist { context.delete(item) }
+    }
   }
 
   /// Moves items in Manual display order.
@@ -154,16 +156,18 @@ final class Library {
     guard playlist.displayOrder == .manual else { throw LibraryError.manualDisplayRequired }
     var items = Self.ranked(playlist.items)
     items.move(fromOffsets: offsets, toOffset: destination)
-    for (rank, item) in items.enumerated() where item.rank != rank { item.rank = rank }
-    try save()
+    try commit {
+      for (rank, item) in items.enumerated() where item.rank != rank { item.rank = rank }
+    }
   }
 
   func setOrder(_ order: EpisodeOrder, field: EpisodeOrderField, for playlist: Playlist) throws {
-    switch field {
-    case .display: playlist.displayOrder = order
-    case .playback: playlist.playbackOrder = order
+    try commit {
+      switch field {
+      case .display: playlist.displayOrder = order
+      case .playback: playlist.playbackOrder = order
+      }
     }
-    try save()
   }
 
   /// Items whose episodes are still in the library, in the given order.
@@ -189,9 +193,9 @@ final class Library {
     return trimmed
   }
 
-  private func save() throws {
+  private func commit(_ changes: () -> Void) throws {
     do {
-      try context.saveOrDiscard()
+      try context.commit(changes)
     } catch {
       throw LibraryError.couldNotSave
     }

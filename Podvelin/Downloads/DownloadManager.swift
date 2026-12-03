@@ -88,18 +88,13 @@ final class DownloadManager {
       guard existing.status == .failed else { return }
       try remove(existing, pinned: pinned, skippingAutomatic: false)
     }
-    if !automatic { episode.skipsAutomaticDownload = false }
     let download = Download(episode: episode, isAutomatic: automatic)
-    context.insert(download)
+    try commit {
+      if !automatic { episode.skipsAutomaticDownload = false }
+      context.insert(download)
+    }
     let task = makeTask(for: episode, automatic: automatic)
     task.taskDescription = download.id.uuidString
-    do {
-      try save()
-    } catch {
-      // The record is discarded with the failed save, so the transfer goes too.
-      task.cancel()
-      throw error
-    }
     tasks[download.id] = task
     task.resume()
   }
@@ -147,18 +142,18 @@ final class DownloadManager {
   }
 
   /// Deletes download records, then their transfers and files once the deletion is saved. A
-  /// save that fails leaves every file in place: a record that stays still has its file, and
-  /// a file whose record goes later is removed with the other unrecorded files.
+  /// deletion that can't be saved is undone, and the records keep their transfers and files.
   private func discard(_ downloads: [Download], skippingAutomatic: Bool) throws {
     guard !downloads.isEmpty else { return }
     let ids = downloads.map(\.id)
     let files = downloads.compactMap { $0.file.flatMap(url(for:)) }
     let releasesSlot = downloads.contains { $0.isAutomatic && $0.status == .transferring }
-    for download in downloads {
-      if skippingAutomatic { download.episode?.skipsAutomaticDownload = true }
-      context.delete(download)
+    try commit {
+      for download in downloads {
+        if skippingAutomatic { download.episode?.skipsAutomaticDownload = true }
+        context.delete(download)
+      }
     }
-    try save()
     for id in ids {
       tasks.removeValue(forKey: id)?.cancel()
       cancelValidation(for: id)
@@ -313,6 +308,7 @@ final class DownloadManager {
       try save()
     } catch {
       try? FileManager.default.removeItem(at: destination)
+      download.file = nil
       fail(
         download, String(localized: "The audio file could not be saved. Check available storage."))
     }
@@ -463,9 +459,20 @@ final class DownloadManager {
     return download.status == .transferring ? download : nil
   }
 
+  /// Makes and saves a change you asked for, as `ModelContext.commit` does.
+  private func commit(_ changes: () -> Void) throws {
+    do {
+      try context.commit(changes)
+    } catch {
+      Self.log.error("Could not save downloads: \(error.localizedDescription)")
+      throw DownloadError.couldNotSave
+    }
+  }
+
+  /// Saves what a transfer did. A save that fails keeps the changes for a later save.
   private func save() throws {
     do {
-      try context.saveOrDiscard()
+      try context.save()
     } catch {
       Self.log.error("Could not save downloads: \(error.localizedDescription)")
       throw DownloadError.couldNotSave

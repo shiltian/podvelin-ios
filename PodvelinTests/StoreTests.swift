@@ -244,12 +244,9 @@ struct StoreTests {
       PlaybackQueue(context: ModelContext(container)).resumePoint(for: place)?.position == 540)
   }
 
-  /// A change the store can't save is undone, so the library shows what's stored and trying
-  /// again makes the same change.
-  @Test func failedLibrarySavesUndoTheChange() throws {
-    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  /// A library over a stored episode that can't be saved to.
+  private func readOnlyLibrary(in directory: URL) throws -> (ModelContainer, Library, Episode) {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appending(path: "Podvelin.store")
     do {
       let context = ModelContext(try PodvelinStore.makeContainer(at: url))
@@ -266,6 +263,16 @@ struct StoreTests {
     let library = Library(
       context: context,
       preferences: AppPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    return (readOnly, library, stored)
+  }
+
+  /// A change the store can't save is undone, so the library shows what's stored and trying
+  /// again makes the same change.
+  @Test func failedLibrarySavesUndoTheChange() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (container, library, stored) = try readOnlyLibrary(in: directory)
+    defer { withExtendedLifetime(container) {} }
 
     for _ in 0..<2 {
       #expect(throws: LibraryError.couldNotSave) { try library.toggleSave(stored) }
@@ -275,6 +282,20 @@ struct StoreTests {
       try library.setPlayed(true, for: [stored], addingToHistory: true)
     }
     #expect(!stored.isPlayed && stored.lastListenedAt == nil)
+  }
+
+  /// Undoing a library change that can't be saved leaves the changes made before it, such as
+  /// a feed refresh's between batches, for a later save.
+  @Test func failedLibrarySavesKeepEarlierChanges() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let (container, library, stored) = try readOnlyLibrary(in: directory)
+    defer { withExtendedLifetime(container) {} }
+    stored.measuredDuration = 42
+
+    #expect(throws: LibraryError.couldNotSave) { try library.toggleSave(stored) }
+    #expect(!stored.isSaved)
+    #expect(stored.measuredDuration == 42)
   }
 
   /// A store saved before contexts recorded checkpoints opens with its places intact.
