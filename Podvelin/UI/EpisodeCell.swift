@@ -46,6 +46,10 @@ struct EpisodeCell: View {
     }
     .navigationLinkIndicatorVisibility(.hidden)
     .contextMenu { EpisodeActions(episode: episode, offersShow: showsShow) }
+    .episodeRowAccessibility(
+      episode, target: target ?? .episode(episode), source: showsShow ? episode.showTitle : nil,
+      offersShow: showsShow
+    )
     .padding(.top, dynamicTypeSize.isAccessibilitySize ? 9 : 6)
   }
 
@@ -141,6 +145,54 @@ struct EpisodeRowControls: View {
   }
 }
 
+/// What a row's play control shows for its target: its state, and the time left, or how far
+/// it played when the length isn't known.
+private struct EpisodePlaybackStatus {
+  let state: PlaybackController.ControlState
+  let position: Double
+  let duration: Double?
+  let played: Bool
+  let time: String?
+
+  @MainActor init(episode: Episode, target: PlaybackTarget, playback: PlaybackController) {
+    let current = playback.isLoaded(target)
+    let position = playback.position(of: target)
+    let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
+    state = playback.controlState(for: target)
+    played = !current && position == 0 && episode.isPlayed
+    time =
+      duration.map { Self.compactTime(max(0, $0 - position)) }
+      ?? (position > 0 ? PodvelinStyle.time(position) : nil)
+    self.position = position
+    self.duration = duration
+  }
+
+  var title: Text {
+    if state == .retry { return Text("Retry") }
+    if played { return Text("Played") }
+    return time.map { Text(verbatim: $0) } ?? Text(state.actionTitle())
+  }
+
+  /// What the control does, for VoiceOver.
+  func actionLabel(for episode: Episode) -> Text {
+    state == .play && position > 0
+      ? Text("Resume \(episode.title)") : state.actionTitle(for: episode.title)
+  }
+
+  /// Whether the episode is played, or its time left or played, for VoiceOver.
+  var spokenStatus: String? {
+    if played { return String(localized: "Played") }
+    guard let time else { return nil }
+    guard position > 0 else { return time }
+    return duration != nil
+      ? String(localized: "\(time) remaining") : String(localized: "\(time) elapsed")
+  }
+
+  private static func compactTime(_ seconds: Double) -> String {
+    seconds < 60 ? PodvelinStyle.time(seconds) : PodvelinStyle.duration(seconds, width: .narrow)
+  }
+}
+
 private struct EpisodePlaybackControl: View {
   @Environment(PodvelinModel.self) private var model
   @ScaledMetric(relativeTo: .subheadline) private var glyphSize = 18.0
@@ -149,39 +201,22 @@ private struct EpisodePlaybackControl: View {
   let style: EpisodeRowControls.Style
 
   var body: some View {
-    let playback = model.playback
-    let current = playback.isLoaded(target)
-    let state = playback.controlState(for: target)
-    let position = playback.position(of: target)
-    let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
-    let played = !current && position == 0 && episode.isPlayed
-    let time =
-      duration.map { compactTime(max(0, $0 - position)) }
-      ?? (position > 0 ? PodvelinStyle.time(position) : nil)
-    let title =
-      if state == .retry {
-        Text("Retry")
-      } else if played {
-        Text("Played")
-      } else {
-        time.map { Text(verbatim: $0) } ?? Text(state.actionTitle())
-      }
-
+    let status = EpisodePlaybackStatus(episode: episode, target: target, playback: model.playback)
     Button {
       model.playOrPause(target)
     } label: {
       HStack(spacing: style.compact ? 6 : 8) {
-        PlaybackGlyph(state: state, spinnerTint: style.tint)
+        PlaybackGlyph(state: status.state, spinnerTint: style.tint)
           .font(.subheadline.weight(.semibold))
           .frame(width: style.compact ? glyphSize - 2 : glyphSize, height: glyphSize)
-        if position > 0, let duration {
-          ProgressView(value: min(position / duration, 1))
+        if status.position > 0, let duration = status.duration {
+          ProgressView(value: min(status.position / duration, 1))
             .progressViewStyle(.linear)
             .tint(style.tint)
             .frame(width: style.compact ? 28 : 36)
             .accessibilityHidden(true)
         }
-        title
+        status.title
           .font(.subheadline.weight(.semibold))
           .monospacedDigit()
       }
@@ -193,26 +228,60 @@ private struct EpisodePlaybackControl: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(
-      state == .play && position > 0
-        ? Text("Resume \(episode.title)") : state.actionTitle(for: episode.title)
-    )
-    .accessibilityValue(
-      accessibilityStatus(
-        played: played, time: time, hasDuration: duration != nil, position: position))
+    .accessibilityLabel(status.actionLabel(for: episode))
+    .accessibilityValue(Text(verbatim: status.spokenStatus ?? ""))
   }
+}
 
-  private func accessibilityStatus(
-    played: Bool, time: String?, hasDuration: Bool, position: Double
-  ) -> Text {
-    if played { return Text("Played") }
-    guard let time else { return Text(verbatim: "") }
-    guard position > 0 else { return Text(verbatim: time) }
-    return hasDuration ? Text("\(time) remaining") : Text("\(time) elapsed")
+extension View {
+  /// Makes an episode row one element for VoiceOver, as on Apple Podcasts: it reads the
+  /// episode, opens its page, and offers the row's controls as actions. `source` names the
+  /// show or playlist the row shows. Without VoiceOver, as with Voice Control, the row's
+  /// controls stay their own elements.
+  func episodeRowAccessibility(
+    _ episode: Episode, target: PlaybackTarget, source: String?, offersShow: Bool = true
+  ) -> some View {
+    modifier(
+      EpisodeRowAccessibility(
+        episode: episode, target: target, source: source, offersShow: offersShow))
   }
+}
 
-  private func compactTime(_ seconds: Double) -> String {
-    seconds < 60 ? PodvelinStyle.time(seconds) : PodvelinStyle.duration(seconds, width: .narrow)
+/// Follows the player on its own, so only the row's description for VoiceOver is redrawn as
+/// the playing time moves.
+private struct EpisodeRowAccessibility: ViewModifier {
+  @Environment(PodvelinModel.self) private var model
+  @Environment(\.navigate) private var navigate
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  let episode: Episode
+  let target: PlaybackTarget
+  let source: String?
+  let offersShow: Bool
+
+  func body(content: Content) -> some View {
+    if voiceOver {
+      let status = EpisodePlaybackStatus(episode: episode, target: target, playback: model.playback)
+      let details = [
+        episode.numberLabel, episode.publishedAt.map { PodvelinStyle.releaseDate($0) }, source,
+        status.spokenStatus, episode.summary.isEmpty ? nil : episode.summary,
+      ]
+      content
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: episode.title))
+        .accessibilityValue(Text(verbatim: details.compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { navigate(.episode(episode, target: target)) }
+        .accessibilityActions {
+          Button {
+            model.playOrPause(target)
+          } label: {
+            status.actionLabel(for: episode)
+          }
+          EpisodeActions(episode: episode, offersShow: offersShow)
+        }
+    } else {
+      content
+    }
   }
 }
 

@@ -137,6 +137,7 @@ struct HomeReleaseCard: View {
     }
     .background(surface, in: .rect(cornerRadius: 17))
     .clipShape(.rect(cornerRadius: 17))
+    .episodeRowAccessibility(episode, target: .episode(episode), source: episode.showTitle)
     .task(id: artwork) {
       guard let artwork else {
         artworkTint = nil
@@ -222,6 +223,9 @@ struct HomeContinuationCard: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
     .background(PodvelinStyle.accent.opacity(0.065), in: .rect(cornerRadius: 15))
+    .episodeRowAccessibility(
+      episode, target: .continuation(continuation),
+      source: model.contextName(continuation.context) ?? episode.showTitle)
   }
 }
 
