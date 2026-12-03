@@ -11,8 +11,8 @@ actor PodcastService {
   private let reader: CatalogReader
   private let store: CatalogStore
   private let storefront: String
-  private var searchResults: [String: SearchResult] = [:]
-  private var episodeSearchResults: [String: EpisodeSearchResult] = [:]
+  private var searchResults = ExpiringCache<[PodcastShow]>(lifetime: 600, capacity: 32)
+  private var episodeSearchResults = ExpiringCache<[String]>(lifetime: 300, capacity: 16)
   private var feedsInFlight: [String: FeedLoad] = [:]
 
   /// A feed load shared by everyone asking for the same show. It stops once none of them
@@ -39,20 +39,13 @@ actor PodcastService {
     let term = Self.searchTerm(query)
     guard !term.isEmpty else { return [] }
     let key = term.lowercased()
-    if let existing = searchResults[key], existing.expires > .now {
-      return await resolved(existing.shows)
-    }
+    if let shows = searchResults[key] { return await resolved(shows) }
     let response = try await searchDirectory([
       URLQueryItem(name: "term", value: term), URLQueryItem(name: "entity", value: "podcast"),
       URLQueryItem(name: "limit", value: "35"),
     ])
     let shows = response.results.compactMap { $0.kind == "podcast" ? $0.show : nil }
-    if searchResults.count >= 32,
-      let oldest = searchResults.min(by: { $0.value.expires < $1.value.expires })
-    {
-      searchResults.removeValue(forKey: oldest.key)
-    }
-    searchResults[key] = SearchResult(shows: shows)
+    searchResults[key] = shows
     return await resolved(shows)
   }
 
@@ -129,9 +122,7 @@ actor PodcastService {
     let term = Self.searchTerm(query)
     guard !term.isEmpty else { return [] }
     let key = term.lowercased()
-    if let existing = episodeSearchResults[key], existing.expires > .now {
-      return existing.episodeIDs
-    }
+    if let ids = episodeSearchResults[key] { return ids }
     let response = try await searchDirectory([
       URLQueryItem(name: "term", value: term),
       URLQueryItem(name: "entity", value: "podcastEpisode"),
@@ -167,12 +158,7 @@ actor PodcastService {
       else { continue }
       ids.append(episode.id)
     }
-    if episodeSearchResults.count >= 16,
-      let oldest = episodeSearchResults.min(by: { $0.value.expires < $1.value.expires })
-    {
-      episodeSearchResults.removeValue(forKey: oldest.key)
-    }
-    episodeSearchResults[key] = EpisodeSearchResult(episodeIDs: ids)
+    episodeSearchResults[key] = ids
     return ids
   }
 
@@ -305,14 +291,36 @@ enum PodcastServiceError: LocalizedError, Equatable {
   }
 }
 
-private struct SearchResult {
-  let shows: [PodcastShow]
-  let expires = Date.now.addingTimeInterval(600)
-}
+/// Results kept for a while, up to a number of them. A full cache gives up the one that
+/// expires first.
+private struct ExpiringCache<Value> {
+  let lifetime: TimeInterval
+  let capacity: Int
+  private var entries: [String: (value: Value, expires: Date)] = [:]
 
-private struct EpisodeSearchResult {
-  let episodeIDs: [String]
-  let expires = Date.now.addingTimeInterval(300)
+  init(lifetime: TimeInterval, capacity: Int) {
+    self.lifetime = lifetime
+    self.capacity = capacity
+  }
+
+  subscript(key: String) -> Value? {
+    get {
+      guard let entry = entries[key], entry.expires > .now else { return nil }
+      return entry.value
+    }
+    set {
+      guard let newValue else {
+        entries.removeValue(forKey: key)
+        return
+      }
+      if entries[key] == nil, entries.count >= capacity,
+        let first = entries.min(by: { $0.value.expires < $1.value.expires })
+      {
+        entries.removeValue(forKey: first.key)
+      }
+      entries[key] = (newValue, .now.addingTimeInterval(lifetime))
+    }
+  }
 }
 
 private struct DirectoryResponse: Decodable {
