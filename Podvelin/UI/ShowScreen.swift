@@ -249,33 +249,10 @@ private struct ShowPage: View {
 
       // As on Apple Podcasts, the episode the play button plays, introduced by its title.
       if let episode = model.episode(for: .place(.show(show.id))) {
-        Button {
-          withAnimation { expandsSummary.toggle() }
-        } label: {
-          let title = Text(episode.title).fontWeight(.semibold)
-          (episode.summary.isEmpty ? title : Text("\(title): \(episode.summary)"))
-            .font(.subheadline)
-            .lineLimit(expandsSummary ? nil : 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .multilineTextAlignment(.leading)
-            .overlay(alignment: .bottomTrailing) {
-              if !expandsSummary {
-                Text("more")
-                  .font(.subheadline.weight(.semibold))
-                  .foregroundStyle(.primary)
-                  .padding(.leading, 24)
-                  .background(
-                    LinearGradient(
-                      stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: Color(uiColor: .systemBackground), location: 0.4),
-                      ],
-                      startPoint: .leading, endPoint: .trailing))
-              }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(expandsSummary ? "Shows less" : "Shows the full description")
+        let title = Text(episode.title).fontWeight(.semibold)
+        ExpandableText(
+          episode.summary.isEmpty ? title : Text("\(title): \(episode.summary)"),
+          lineLimit: 2, isExpanded: $expandsSummary)
       }
 
       if !show.author.isEmpty {
@@ -478,6 +455,77 @@ private struct ShowPlaybackButton: View {
       .buttonStyle(.borderedProminent)
       .buttonBorderShape(.capsule)
       .accessibilityIdentifier("show-playback")
+    }
+  }
+}
+
+/// Text cut to a few lines that fades out under MORE, as on Apple Podcasts, and shows in
+/// full when tapped. The fade is a mask, so it works over any background.
+private struct ExpandableText: View {
+  @ScaledMetric(relativeTo: .subheadline) private var fadeWidth = 28.0
+  @State private var fullHeight: CGFloat = 0
+  @State private var shownHeight: CGFloat = 0
+  @State private var moreSize = CGSize.zero
+  @Binding var isExpanded: Bool
+  let text: Text
+  let lineLimit: Int
+
+  init(_ text: Text, lineLimit: Int, isExpanded: Binding<Bool>) {
+    self.text = text
+    self.lineLimit = lineLimit
+    _isExpanded = isExpanded
+  }
+
+  var body: some View {
+    let truncated = !isExpanded && fullHeight > shownHeight + 1
+    Button {
+      withAnimation { isExpanded.toggle() }
+    } label: {
+      text
+        .font(.subheadline)
+        .lineLimit(isExpanded ? nil : lineLimit)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { shownHeight = $0 }
+        .background(alignment: .top) {
+          // The whole text, to tell whether the shown lines cut it.
+          text
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
+        }
+        .mask {
+          if truncated { fade } else { Rectangle() }
+        }
+        .overlay(alignment: .bottomTrailing) {
+          if truncated {
+            Text("MORE")
+              .font(.subheadline.weight(.semibold))
+              .padding(.leading, 6)
+              .onGeometryChange(for: CGSize.self, of: \.size) { moreSize = $0 }
+          }
+        }
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .allowsHitTesting(truncated || isExpanded)
+    .accessibilityHint(
+      truncated ? Text("Shows the full description") : isExpanded ? Text("Shows less") : Text(""))
+  }
+
+  /// Keeps the text except the end of its last line, which fades out before MORE.
+  private var fade: some View {
+    VStack(spacing: 0) {
+      Rectangle()
+      HStack(spacing: 0) {
+        Rectangle()
+        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+          .frame(width: fadeWidth)
+        Color.clear.frame(width: moreSize.width)
+      }
+      .frame(height: moreSize.height)
     }
   }
 }
