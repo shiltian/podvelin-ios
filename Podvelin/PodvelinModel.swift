@@ -200,7 +200,7 @@ final class PodvelinModel {
       playback.selectQueueItem(item.id)
     case .place(let context):
       guard let entries = playbackEntries(for: context) else { return }
-      if playback.resumePoint(for: context) != nil {
+      if playback.resumes(context) {
         playback.resume(context: context, entries: entries)
       } else if let first = entries.first {
         playback.play(context: context, entries: entries, startingAt: first.id)
@@ -217,7 +217,7 @@ final class PodvelinModel {
     case .continuation(let continuation): return continuation.episode
     case .queued(let item): return item.entry.episode
     case .place(let context):
-      return playback.resumePoint(for: context)?.entry.episode
+      return playback.queue.resumePoint(for: context)?.entry.episode
         ?? playbackEntries(for: context, limit: 1)?.first?.episode
     }
   }

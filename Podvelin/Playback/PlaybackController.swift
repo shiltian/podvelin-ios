@@ -160,6 +160,12 @@ final class PlaybackController {
     return loadedEdition.map { $0.matches(edition) } ?? true
   }
 
+  /// Whether a show's or playlist's play button resumes its place rather than starting it.
+  /// It reads the stored place, so a view showing it doesn't follow the playing time.
+  func resumes(_ context: PlaybackContextID) -> Bool {
+    queue.resumePoint(for: context) != nil
+  }
+
   /// A context's place as it stands: at the playing position while the player has it.
   func resumePoint(for context: PlaybackContextID) -> PlaybackResumePoint? {
     guard var point = queue.resumePoint(for: context) else { return nil }

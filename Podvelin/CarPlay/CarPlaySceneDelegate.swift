@@ -399,7 +399,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let playback = model.playback
     let point = playback.queue.resumePoint(for: context)
     let isLoaded = playback.isLoaded(.place(context))
-    let resumes = point != nil || isLoaded
+    let resumes = playback.resumes(context)
     guard resumes || !episodes.isEmpty else { return [] }
     // While it plays, the row is marked playing instead of showing a time that keeps moving.
     let place = playbackRow(

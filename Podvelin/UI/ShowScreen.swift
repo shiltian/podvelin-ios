@@ -447,8 +447,7 @@ private struct ShowPlaybackButton: View {
 
   var body: some View {
     let place = PlaybackTarget.place(.show(show.id))
-    let resumes =
-      model.playback.isLoaded(place) || model.playback.resumePoint(for: .show(show.id)) != nil
+    let resumes = model.playback.resumes(.show(show.id))
     if resumes || hasEpisodes {
       Button {
         model.playOrPause(place)
