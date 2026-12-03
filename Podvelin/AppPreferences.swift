@@ -36,15 +36,17 @@ final class AppPreferences {
   }
 
   private let defaults: UserDefaults
+  private let notifications: NotificationCenter
   private(set) var values = Values()
   @ObservationIgnored private var observer: NSObjectProtocol?
 
   /// Settings → Apps → Podvelin edits these defaults while Podvelin is in the background,
-  /// so they are read again whenever the app becomes active.
-  init(defaults: UserDefaults = .standard) {
+  /// so they are read again whenever the app becomes active, as `notifications` reports.
+  init(defaults: UserDefaults = .standard, notifications: NotificationCenter = .default) {
     self.defaults = defaults
+    self.notifications = notifications
     reload()
-    observer = NotificationCenter.default.addObserver(
+    observer = notifications.addObserver(
       forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.reload() }
@@ -52,7 +54,7 @@ final class AppPreferences {
   }
 
   isolated deinit {
-    if let observer { NotificationCenter.default.removeObserver(observer) }
+    if let observer { notifications.removeObserver(observer) }
   }
 
   /// Reads the settings, using the default for any that's unset or unreadable.

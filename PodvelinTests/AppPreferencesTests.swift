@@ -13,13 +13,16 @@ struct AppPreferencesTests {
     return defaults
   }
 
+  /// Its own notifications, so becoming active doesn't reach the stores other tests use.
+  private let notifications = NotificationCenter()
+
   private func becomeActive() {
-    NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+    notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
   }
 
   @Test func appliesChangesMadeInSettingsWhenTheAppBecomesActive() {
     let defaults = isolatedDefaults()
-    let preferences = AppPreferences(defaults: defaults)
+    let preferences = AppPreferences(defaults: defaults, notifications: notifications)
     #expect(preferences.values.playbackRate == 1)
 
     // Settings → Apps → Podvelin writes the same keys.
