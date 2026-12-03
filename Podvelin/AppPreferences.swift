@@ -19,6 +19,8 @@ final class AppPreferences {
     }
   }
 
+  /// The app's settings. A new value holds the defaults, which Settings → Apps → Podvelin
+  /// shows too.
   struct Values: Equatable {
     var downloads = DownloadDefaults()
     var playbackRate: Double = 1
@@ -53,25 +55,28 @@ final class AppPreferences {
     if let observer { NotificationCenter.default.removeObserver(observer) }
   }
 
+  /// Reads the settings, using the default for any that's unset or unreadable.
   private func reload() {
+    let standard = Values()
     let policy =
       defaults.string(forKey: Key.automaticDownloads.rawValue)
-      .flatMap(AutomaticDownloadPolicy.init(rawValue:)) ?? .off
+      .flatMap(AutomaticDownloadPolicy.init(rawValue:)) ?? standard.downloads.automatic.policy
     let downloadRule = AutomaticDownloadRule(policy: policy, enabledAt: activationDate(for: policy))
     let updated = Values(
       downloads: DownloadDefaults(
         automatic: downloadRule,
-        removePlayed: defaults.object(forKey: Key.removePlayedDownloads.rawValue) as? Bool ?? true),
+        removePlayed: defaults.object(forKey: Key.removePlayedDownloads.rawValue) as? Bool
+          ?? standard.downloads.removePlayed),
       playbackRate: PlaybackController.boundedRate(
-        defaults.object(forKey: Key.playbackSpeed.rawValue) as? Double ?? 1),
+        defaults.object(forKey: Key.playbackSpeed.rawValue) as? Double ?? standard.playbackRate),
       playbackGain: PlaybackController.boundedGain(
-        defaults.double(forKey: Key.playbackGain.rawValue)),
+        defaults.object(forKey: Key.playbackGain.rawValue) as? Double ?? standard.playbackGain),
       showOrders: ShowOrders(
-        display: showOrder(readOrder(.showDisplayOrder)),
-        playback: showOrder(readOrder(.showPlaybackOrder))),
+        display: showOrder(readOrder(.showDisplayOrder)) ?? standard.showOrders.display,
+        playback: showOrder(readOrder(.showPlaybackOrder)) ?? standard.showOrders.playback),
       playlistOrders: EpisodeOrders(
-        display: readOrder(.playlistDisplayOrder) ?? .manual,
-        playback: readOrder(.playlistPlaybackOrder) ?? .manual))
+        display: readOrder(.playlistDisplayOrder) ?? standard.playlistOrders.display,
+        playback: readOrder(.playlistPlaybackOrder) ?? standard.playlistOrders.playback))
     if updated != values { values = updated }
   }
 

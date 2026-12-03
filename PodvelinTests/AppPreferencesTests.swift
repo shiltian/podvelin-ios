@@ -33,6 +33,31 @@ struct AppPreferencesTests {
     #expect(preferences.values.showOrders.playback == .oldest)
   }
 
+  /// Settings → Apps → Podvelin shows the defaults the app uses.
+  @Test func settingsShowTheAppsDefaults() throws {
+    let url = try #require(
+      Bundle.main.url(
+        forResource: "Root", withExtension: "plist",
+        subdirectory: "Settings.bundle"))
+    let root = try #require(NSDictionary(contentsOf: url) as? [String: Any])
+    let specifiers = try #require(root["PreferenceSpecifiers"] as? [[String: Any]])
+    let shown = Dictionary(
+      uniqueKeysWithValues: specifiers.compactMap { specifier in
+        (specifier["Key"] as? String).flatMap { key in
+          specifier["DefaultValue"].map { (key, "\($0)") }
+        }
+      })
+    let standard = AppPreferences.Values()
+    #expect(shown["automaticDownloads"] == standard.downloads.automatic.policy.rawValue)
+    #expect(shown["removePlayedDownloads"] == "\(standard.downloads.removePlayed ? 1 : 0)")
+    #expect(Double(shown["playbackSpeed"] ?? "") == standard.playbackRate)
+    #expect(Double(shown["playbackGain"] ?? "") == standard.playbackGain)
+    #expect(shown["showDisplayOrder"] == "showType" && standard.showOrders.display == nil)
+    #expect(shown["showPlaybackOrder"] == "showType" && standard.showOrders.playback == nil)
+    #expect(shown["playlistDisplayOrder"] == standard.playlistOrders.display.rawValue)
+    #expect(shown["playlistPlaybackOrder"] == standard.playlistOrders.playback.rawValue)
+  }
+
   @Test func boundsValuesOutsideTheSupportedRange() {
     let defaults = isolatedDefaults()
     defaults.set(9.0, forKey: "playbackSpeed")
