@@ -41,6 +41,24 @@ struct PodcastFeedParserTests {
       try parse(Data(moved.utf8)).show.feedURL == URL(string: "https://new.example.com/feed.xml"))
   }
 
+  @Test func readsSeasonsNumbersAndTypes() throws {
+    let rss = String(
+      decoding: Fixtures.rss(items: [
+        ("a", "First", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000"),
+        ("b", "Second", "https://cdn.example.com/2.mp3", "Mon, 02 Nov 2026 10:00:00 +0000"),
+      ]), as: UTF8.self)
+    let numbered = rss.replacingOccurrences(
+      of: "<title>First</title>",
+      with: "<title>First</title><itunes:season>2</itunes:season><itunes:episode>5</itunes:episode>"
+        + "<itunes:episodeType>Bonus</itunes:episodeType>"
+    ).replacingOccurrences(
+      of: "<title>Second</title>", with: "<title>Second</title><itunes:episode>0</itunes:episode>")
+    let episodes = try parse(Data(numbered.utf8)).episodes
+    #expect(episodes.map(\.season) == [2, nil])
+    #expect(episodes.map(\.episodeNumber) == [5, nil])
+    #expect(episodes.map(\.kind) == [.bonus, nil])
+  }
+
   @Test(arguments: [
     ("Mon, 02 Nov 2026 10:00:00 EST", "2026-11-02T15:00:00Z"),
     ("Mon, 02 Nov 2026 10:00:00 PDT", "2026-11-02T17:00:00Z"),

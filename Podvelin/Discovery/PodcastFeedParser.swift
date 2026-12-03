@@ -12,7 +12,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
   ]
   private static let episodeFields: Set<String> = [
     "title", "description", "summary", "encoded", "content", "guid", "id", "link", "pubdate",
-    "published", "date", "updated", "duration",
+    "published", "date", "updated", "duration", "season", "episode", "episodetype",
   ]
 
   private let baseURL: URL
@@ -225,9 +225,17 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         websiteURL: candidate.draft.websiteURL, isVideo: candidate.media.isVideo,
         audioMediaType: candidate.media.type, publisherIdentity: candidate.identity,
         notes: notes.localizedCaseInsensitiveContains("<a ")
-          ? HTMLText.markdown(notes, limit: 12_000) : nil)
+          ? HTMLText.markdown(notes, limit: 12_000) : nil,
+        season: Self.number(candidate.draft.text("season")),
+        episodeNumber: Self.number(candidate.draft.text("episode")),
+        kind: EpisodeKind(rawValue: candidate.draft.text("episodetype").lowercased()))
     }
     return PodcastFeed(show: resultShow, episodes: resultEpisodes)
+  }
+
+  /// A season or episode number, which counts from 1.
+  private static func number(_ source: String) -> Int? {
+    Int(source).flatMap { $0 > 0 ? $0 : nil }
   }
 
   private static func duration(_ source: String) -> TimeInterval? {
