@@ -216,19 +216,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let items = items(for: current)
     let template = CPListTemplate(title: title, sections: sections(current, items: items))
     template.emptyViewTitleVariants = [empty]
-    // Lists popped since the last push stop following; this one is pushed next.
-    let presented = presentedTemplates
-    liveLists.removeAll { list in !presented.contains { $0 === list.template } }
     liveLists.append(
       LiveList(template: template, groups: groups, shown: current.map(\.shown), items: items))
     return template
-  }
-
-  /// The tabs and the templates pushed over them.
-  private var presentedTemplates: [CPTemplate] {
-    guard let controller = interfaceController else { return [] }
-    let tabs = (controller.rootTemplate as? CPTabBarTemplate)?.templates ?? []
-    return tabs + controller.templates
   }
 
   private func follow(
@@ -255,6 +245,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// Redraws a followed list, or the selected tab's, if its rows show something new.
   private func refresh(_ shown: CPTemplate) {
     let template = (shown as? CPTabBarTemplate)?.selectedTemplate ?? shown
+    // A list stops following once CarPlay lets go of it.
     liveLists.removeAll { $0.template == nil }
     guard let index = liveLists.firstIndex(where: { $0.template === template }),
       let list = liveLists[index].template
