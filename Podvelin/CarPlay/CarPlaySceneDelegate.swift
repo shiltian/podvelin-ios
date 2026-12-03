@@ -65,16 +65,23 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     struct Shown: Equatable {
       let header: String?
       let rows: [ListRow.Content]
+
+      /// Whether the group lists the same things, so its items can show the new content.
+      func listsSameRows(as other: Shown) -> Bool {
+        header == other.header && rows.map(\.id) == other.rows.map(\.id)
+      }
     }
   }
 
   /// A list that follows the store and playback. Its rows are worked out again after each
-  /// change while it's on screen, and when it comes back into view. It's redrawn only when
-  /// what they show changed, such as a finished download or a title the publisher edited.
+  /// change while it's on screen, and when it comes back into view. When what they show
+  /// changes, such as a finished download or a title the publisher edited, its items change
+  /// in place while it lists the same things, and are replaced otherwise.
   private struct LiveList {
     weak var template: CPListTemplate?
     let groups: (CarPlaySceneDelegate) -> [RowGroup]
     var shown: [RowGroup.Shown]?
+    var items: [[CPListItem]] = []
   }
 
   private struct Selection: Equatable, Sendable {
@@ -206,12 +213,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     _ title: String, empty: String, groups: @escaping (CarPlaySceneDelegate) -> [RowGroup]
   ) -> CPListTemplate {
     let current = groups(self)
-    let template = CPListTemplate(title: title, sections: sections(current))
+    let items = items(for: current)
+    let template = CPListTemplate(title: title, sections: sections(current, items: items))
     template.emptyViewTitleVariants = [empty]
     // Lists popped since the last push stop following; this one is pushed next.
     let presented = presentedTemplates
     liveLists.removeAll { list in !presented.contains { $0 === list.template } }
-    liveLists.append(LiveList(template: template, groups: groups, shown: current.map(\.shown)))
+    liveLists.append(
+      LiveList(template: template, groups: groups, shown: current.map(\.shown), items: items))
     return template
   }
 
@@ -252,9 +261,23 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     else { return }
     let current = liveLists[index].groups(self)
     let rows = current.map(\.shown)
-    guard rows != liveLists[index].shown else { return }
+    let previous = liveLists[index].shown
+    guard rows != previous else { return }
     liveLists[index].shown = rows
-    update(list, sections: sections(current))
+    if let previous, previous.count == rows.count,
+      zip(previous, rows).allSatisfy({ $0.listsSameRows(as: $1) })
+    {
+      for (group, (old, items)) in zip(current, zip(previous, liveLists[index].items)) {
+        for (row, (content, item)) in zip(group.rows, zip(old.rows, items))
+        where row.content != content {
+          update(item, from: content, to: row)
+        }
+      }
+    } else {
+      let items = items(for: current)
+      liveLists[index].items = items
+      update(list, sections: sections(current, items: items))
+    }
   }
 
   private func homeGroups() -> [RowGroup] {
@@ -374,14 +397,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     _ context: PlaybackContextID, playTitle: String, order: EpisodeOrder, episodes: [ListRow]
   ) -> [RowGroup] {
     let playback = model.playback
-    let point = playback.resumePoint(for: context)
-    let resumes = point != nil || playback.isLoaded(.place(context))
+    let point = playback.queue.resumePoint(for: context)
+    let isLoaded = playback.isLoaded(.place(context))
+    let resumes = point != nil || isLoaded
     guard resumes || !episodes.isEmpty else { return [] }
+    // While it plays, the row is marked playing instead of showing a time that keeps moving.
     let place = playbackRow(
       ListRow.Content(
         id: context, title: resumes ? String(localized: "Resume") : playTitle,
         detail: point.map {
-          String(localized: "\($0.entry.episode.title) · At \(PodvelinStyle.time($0.position))")
+          isLoaded && playback.isPlaying
+            ? $0.entry.episode.title
+            : String(localized: "\($0.entry.episode.title) · At \(PodvelinStyle.time($0.position))")
         } ?? String(localized: "Playback order: \(order.title)"),
         symbol: "play.circle"),
       target: .place(context))
@@ -570,10 +597,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   private func sections(_ groups: [RowGroup]) -> [CPListSection] {
-    groups.filter { !$0.rows.isEmpty }.map { group in
-      CPListSection(
-        items: group.rows.map(item(for:)), header: group.header, sectionIndexTitle: nil)
+    sections(groups, items: items(for: groups))
+  }
+
+  private func sections(_ groups: [RowGroup], items: [[CPListItem]]) -> [CPListSection] {
+    zip(groups, items).filter { !$0.0.rows.isEmpty }.map { group, items in
+      CPListSection(items: items, header: group.header, sectionIndexTitle: nil)
     }
+  }
+
+  private func items(for groups: [RowGroup]) -> [[CPListItem]] {
+    groups.map { $0.rows.map(item(for:)) }
   }
 
   private func update(_ template: CPListTemplate, sections: [CPListSection]) {
@@ -610,9 +644,28 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let item = CPListItem(
       text: content.title, detailText: content.detail,
       image: content.symbol.flatMap(UIImage.init(systemName:)))
-    item.accessoryType = content.disclosure ? .disclosureIndicator : .none
-    item.isPlaying = content.isPlaying
     if let artwork = content.artwork { loadArtwork(artwork, into: item) }
+    configure(item, for: row)
+    return item
+  }
+
+  /// Shows a row's new content in the item that showed the same thing before.
+  private func update(_ item: CPListItem, from old: ListRow.Content, to row: ListRow) {
+    let content = row.content
+    if content.title != old.title { item.setText(content.title) }
+    if content.detail != old.detail { item.setDetailText(content.detail) }
+    if content.symbol != old.symbol || content.artwork != old.artwork {
+      item.setImage(content.symbol.flatMap(UIImage.init(systemName:)))
+      if let artwork = content.artwork { loadArtwork(artwork, into: item) }
+    }
+    configure(item, for: row)
+  }
+
+  /// The parts of an item set the same way when it's made and when it's updated.
+  private func configure(_ item: CPListItem, for row: ListRow) {
+    let accessory: CPListItemAccessoryType = row.content.disclosure ? .disclosureIndicator : .none
+    if item.accessoryType != accessory { item.accessoryType = accessory }
+    if item.isPlaying != row.content.isPlaying { item.isPlaying = row.content.isPlaying }
     let action = row.action
     item.handler = { [weak self] _, complete in
       guard let self, self.interfaceController != nil else {
@@ -621,7 +674,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       }
       action(self, complete)
     }
-    return item
   }
 
   /// Fills in a row's artwork from the shared artwork cache.
