@@ -101,22 +101,24 @@ struct SearchScreen: View {
     .scrollContentBackground(.hidden)
   }
 
+  /// Searches as you type, after a pause, and right away when you submit. The results on
+  /// screen stay until the new term's replace them, so typing doesn't flash the list empty.
   private func search(_ request: SearchRequest) async {
     let term = request.term
-    shows = []
-    episodes = []
-    showsError = nil
-    episodesError = nil
     loading = !term.isEmpty
-    guard !term.isEmpty else { return }
+    guard !term.isEmpty else {
+      showResults(shows: [], episodes: [])
+      return
+    }
     defer { if !Task.isCancelled { loading = false } }
 
     if !request.submitted {
       do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
     }
     let catalog = model.catalog
-    if request.scope != .episodes { shows = storedShows(matching: term) }
-    if request.scope != .shows { mergeEpisodes(storedEpisodes(matching: term)) }
+    showResults(
+      shows: request.scope != .episodes ? storedShows(matching: term) : [],
+      episodes: request.scope != .shows ? storedEpisodes(matching: term) : [])
 
     await withTaskGroup(of: DirectoryOutcome.self) { group in
       if request.scope != .episodes {
@@ -144,6 +146,14 @@ struct SearchScreen: View {
         }
       }
     }
+  }
+
+  /// Replaces the results and their problems with a new term's.
+  private func showResults(shows: [PodcastShow], episodes: [Episode]) {
+    self.shows = shows
+    self.episodes = episodes
+    showsError = nil
+    episodesError = nil
   }
 
   /// Shows already in the library or catalog, followed shows first.
