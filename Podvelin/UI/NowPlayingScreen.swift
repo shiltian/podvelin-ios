@@ -71,7 +71,7 @@ struct NowPlayingScreen: View {
   let closePlayer: () -> Void
 
   private enum Panel: String, Identifiable {
-    case queue, gain, transcript, video, playlists
+    case queue, gain, transcript, video
 
     var id: Self { self }
   }
@@ -104,7 +104,8 @@ struct NowPlayingScreen: View {
     } message: {
       Text(model.playback.errorMessage ?? "")
     }
-    .podvelinIssueAlert(enabled: panel == nil)
+    .podvelinIssueAlert(enabled: panel == nil && model.sheet == nil)
+    .podvelinSheets(presenting: true)
     .sheet(item: $panel) { panel in
       switch panel {
       case .queue:
@@ -117,10 +118,6 @@ struct NowPlayingScreen: View {
         }
       case .video:
         VideoPlaybackSheet(player: model.playback.videoPlayer)
-      case .playlists:
-        if let episode = model.playback.currentEpisode {
-          PlaylistPicker(episode: episode)
-        }
       }
     }
   }
@@ -248,19 +245,15 @@ struct NowPlayingScreen: View {
 
   @ViewBuilder
   private func nowPlayingMenu(_ episode: Episode) -> some View {
-    SaveEpisodeAction(episode: episode)
-    Button("Add to Playlist", systemImage: "text.badge.plus") { panel = .playlists }
-    if episode.isVideo {
-      Button("Watch Video", systemImage: "play.rectangle") { panel = .video }
-    }
-    DownloadAction(episode: episode)
     if model.playback.errorMessage != nil {
       Button("Playback Issue", systemImage: "exclamationmark.circle") {
         showsPlaybackIssue = true
       }
     }
-    Divider()
-    GoToShowAction(episode: episode)
+    if episode.isVideo {
+      Button("Watch Video", systemImage: "play.rectangle") { panel = .video }
+    }
+    EpisodeActions(episode: episode, isPlaying: true)
   }
 }
 

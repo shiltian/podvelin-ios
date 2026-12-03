@@ -52,16 +52,7 @@ struct PodvelinTabs: View {
     .onChange(of: hasPlayer) { _, hasPlayer in
       if !hasPlayer { showsPlayer = false }
     }
-    .sheet(item: $model.sheet) { sheet in
-      switch sheet {
-      case .addToPlaylist(let episode):
-        PlaylistPicker(episode: episode)
-      case .transcript(let episode):
-        EpisodeTranscript(episode: episode)
-      case .showSettings(let show):
-        ShowSettingsScreen(show: show)
-      }
-    }
+    .podvelinSheets(presenting: !showsPlayer)
     .podvelinIssueAlert(enabled: model.sheet == nil && !showsPlayer)
     .task(id: scenePhase == .active ? followedShows.map(\.id) : nil) {
       guard scenePhase == .active else { return }
@@ -118,6 +109,12 @@ extension View {
     modifier(PodvelinIssueAlert(enabled: enabled))
   }
 
+  /// Presents the app's sheets, such as Add to Playlist, from here while `presenting`. The
+  /// tabs present them, and the player while it's open over the tabs.
+  func podvelinSheets(presenting: Bool) -> some View {
+    modifier(PodvelinSheets(presenting: presenting))
+  }
+
   func podvelinDestinations() -> some View {
     navigationDestination(for: PodvelinRoute.self) { route in
       switch route {
@@ -132,6 +129,25 @@ extension View {
       case .saved: SavedEpisodesScreen()
       case .downloads: DownloadsScreen()
       case .history: HistoryScreen()
+      }
+    }
+  }
+}
+
+private struct PodvelinSheets: ViewModifier {
+  @Environment(PodvelinModel.self) private var model
+  let presenting: Bool
+
+  func body(content: Content) -> some View {
+    @Bindable var model = model
+    content.sheet(item: presenting ? $model.sheet : .constant(nil)) { sheet in
+      switch sheet {
+      case .addToPlaylist(let episode):
+        PlaylistPicker(episode: episode)
+      case .transcript(let episode):
+        EpisodeTranscript(episode: episode)
+      case .showSettings(let show):
+        ShowSettingsScreen(show: show)
       }
     }
   }

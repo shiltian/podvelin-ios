@@ -50,28 +50,33 @@ private struct StoredShowRow: View {
   }
 }
 
+/// An episode's menu, wherever it's offered.
 struct EpisodeActions: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
   /// Offers Go to Show, except in the show's own lists.
   var offersShow = true
+  /// The menu of the player, which plays the episode and has a control for its transcript.
+  var isPlaying = false
 
   var body: some View {
     SaveEpisodeAction(episode: episode)
     Button("Add to Playlist", systemImage: "text.badge.plus") {
       model.sheet = .addToPlaylist(episode)
     }
-    if model.playback.currentEpisode != nil {
-      Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-        model.playback.playNext(episode)
+    if !isPlaying {
+      if model.playback.currentEpisode != nil {
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+          model.playback.playNext(episode)
+        }
       }
-    }
-    Button("Add to Queue", systemImage: "text.append") {
-      model.playback.addToQueue(episode)
+      Button("Add to Queue", systemImage: "text.append") {
+        model.playback.addToQueue(episode)
+      }
     }
     DownloadAction(episode: episode)
     PlayedEpisodeAction(episode: episode)
-    if !episode.transcriptSources.isEmpty || episode.isDownloaded {
+    if !isPlaying, !episode.transcriptSources.isEmpty || episode.isDownloaded {
       Button("Transcript", systemImage: "text.quote") {
         model.sheet = .transcript(episode)
       }
