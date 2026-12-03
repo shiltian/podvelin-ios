@@ -6,7 +6,7 @@ import UIKit
 
 @MainActor
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate,
-  CPNowPlayingTemplateObserver
+  CPInterfaceControllerDelegate, CPTabBarTemplateDelegate, CPNowPlayingTemplateObserver
 {
   private enum LibraryPage: CaseIterable {
     case downloads, saved, shows, playlists
@@ -69,8 +69,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   /// A list that follows the store and playback. Its rows are worked out again after each
-  /// change, and it's redrawn only when what they show changed, such as a finished download
-  /// or a title the publisher edited.
+  /// change while it's on screen, and when it comes back into view. It's redrawn only when
+  /// what they show changed, such as a finished download or a title the publisher edited.
   private struct LiveList {
     weak var template: CPListTemplate?
     let groups: (CarPlaySceneDelegate) -> [RowGroup]
@@ -125,8 +125,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     ])
     CPNowPlayingTemplate.shared.isUpNextButtonEnabled = true
     CPNowPlayingTemplate.shared.isAlbumArtistButtonEnabled = true
-    interfaceController.setRootTemplate(
-      CPTabBarTemplate(templates: [home, library]), animated: false, completion: Self.reportFailure)
+    let tabs = CPTabBarTemplate(templates: [home, library])
+    tabs.delegate = self
+    interfaceController.delegate = self
+    interfaceController.setRootTemplate(tabs, animated: false, completion: Self.reportFailure)
 
     startup = Task { [weak self, model] in
       guard let self, !Task.isCancelled else { return }
@@ -175,7 +177,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     CPNowPlayingTemplate.shared.isAlbumArtistButtonEnabled = false
   }
 
-  /// Keeps Home and the other followed lists current as playback and the store change.
+  /// Keeps the followed list on screen current as playback and the store change.
   private func observePlayback(in home: CPListTemplate) {
     follow(home, groups: { $0.homeGroups() })
     storeChanges = Task { [weak self] in
@@ -224,20 +226,35 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     _ template: CPListTemplate, groups: @escaping (CarPlaySceneDelegate) -> [RowGroup]
   ) {
     liveLists.append(LiveList(template: template, groups: groups))
-    refreshLists()
+    refresh(template)
   }
 
-  /// Redraws each followed list whose rows show something new.
+  /// Redraws the followed list on screen if its rows show something new. Lists out of sight
+  /// catch up as they come back into view.
   private func refreshLists() {
+    if let top = interfaceController?.topTemplate { refresh(top) }
+  }
+
+  func templateWillAppear(_ aTemplate: CPTemplate, animated: Bool) {
+    refresh(aTemplate)
+  }
+
+  func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
+    refresh(selectedTemplate)
+  }
+
+  /// Redraws a followed list, or the selected tab's, if its rows show something new.
+  private func refresh(_ shown: CPTemplate) {
+    let template = (shown as? CPTabBarTemplate)?.selectedTemplate ?? shown
     liveLists.removeAll { $0.template == nil }
-    for index in liveLists.indices {
-      guard let template = liveLists[index].template else { continue }
-      let current = liveLists[index].groups(self)
-      let shown = current.map(\.shown)
-      guard shown != liveLists[index].shown else { continue }
-      liveLists[index].shown = shown
-      update(template, sections: sections(current))
-    }
+    guard let index = liveLists.firstIndex(where: { $0.template === template }),
+      let list = liveLists[index].template
+    else { return }
+    let current = liveLists[index].groups(self)
+    let rows = current.map(\.shown)
+    guard rows != liveLists[index].shown else { return }
+    liveLists[index].shown = rows
+    update(list, sections: sections(current))
   }
 
   private func homeGroups() -> [RowGroup] {
