@@ -1,3 +1,4 @@
+import CoreData
 import Foundation
 import SwiftData
 import Synchronization
@@ -296,6 +297,18 @@ struct StoreTests {
     #expect(throws: LibraryError.couldNotSave) { try library.toggleSave(stored) }
     #expect(!stored.isSaved)
     #expect(stored.measuredDuration == 42)
+  }
+
+  /// Each released schema keeps the shape stores were saved with. A change to a type they
+  /// share, such as a stored Codable value, belongs in a new version instead.
+  @Test func releasedSchemasKeepTheirShape() throws {
+    func checksum(_ version: any VersionedSchema.Type) throws -> String {
+      try #require(
+        NSManagedObjectModel.makeManagedObjectModel(for: Schema(versionedSchema: version))
+      ).versionChecksum
+    }
+    #expect(try checksum(PodvelinSchemaV1.self) == "JQrVbWZ+AZzJSBoCLXdwchSi1kyjOVth/WvD2CzD9Xw=")
+    #expect(try checksum(PodvelinSchemaV2.self) == "6Ky/82CrlUGxykeM8CN2MCdh8CwMRzPLPqlR5PlpRsU=")
   }
 
   /// A store saved before contexts recorded checkpoints opens with its places intact.
