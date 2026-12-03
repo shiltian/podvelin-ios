@@ -601,6 +601,13 @@ final class PlaybackController {
         self.refreshTransport()
       } catch {
         guard !Task.isCancelled, let self, self.generation == token else { return }
+        // An interruption, such as a call, pauses playback and cancels the audio session's
+        // start. Playing again starts it then.
+        guard self.isPlaybackRequested else {
+          self.completeOperation()
+          self.refreshTransport()
+          return
+        }
         self.fail(
           String(localized: "The audio output couldn’t be started. Try playing the episode again."))
       }
