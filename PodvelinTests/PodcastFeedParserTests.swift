@@ -26,6 +26,21 @@ struct PodcastFeedParserTests {
     #expect(episode.publishedAt != nil)
   }
 
+  /// A feed that names its new address moves there, as after a permanent redirect.
+  @Test func followsTheFeedsNewAddress() throws {
+    let rss = String(
+      decoding: Fixtures.rss(items: [
+        ("a", "First", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000")
+      ]), as: UTF8.self)
+    #expect(try parse(Data(rss.utf8)).show.feedURL == Fixtures.show.feedURL)
+    let moved = rss.replacingOccurrences(
+      of: "<title>Example Show</title>",
+      with: "<title>Example Show</title>\n<itunes:new-feed-url> http://new.example.com/feed.xml "
+        + "</itunes:new-feed-url>")
+    #expect(
+      try parse(Data(moved.utf8)).show.feedURL == URL(string: "https://new.example.com/feed.xml"))
+  }
+
   @Test(arguments: [
     ("Mon, 02 Nov 2026 10:00:00 EST", "2026-11-02T15:00:00Z"),
     ("Mon, 02 Nov 2026 10:00:00 PDT", "2026-11-02T17:00:00Z"),

@@ -8,7 +8,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
   private static let itunesNamespace = "http://www.itunes.com/dtds/podcast-1.0.dtd"
   private static let feedFields: Set<String> = [
     "title", "description", "summary", "subtitle", "author", "creator", "language", "link", "type",
-    "logo", "icon", "managingeditor",
+    "logo", "icon", "managingeditor", "new-feed-url",
   ]
   private static let episodeFields: Set<String> = [
     "title", "description", "summary", "encoded", "content", "guid", "id", "link", "pubdate",
@@ -185,7 +185,8 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     let resultShow = PodcastShow(
       id: source.id, title: title, author: author.isEmpty ? source.author : author,
       summary: HTMLText.plain(show.text("description", "summary", "subtitle"), limit: 8_000),
-      feedURL: source.feedURL, artworkURL: show.artworkURL ?? source.artworkURL,
+      feedURL: show.movedFeedURL ?? source.feedURL,
+      artworkURL: show.artworkURL ?? source.artworkURL,
       websiteURL: show.websiteURL ?? source.websiteURL, directoryID: source.directoryID,
       isSerial: show.text("type").lowercased() == "serial")
 
@@ -279,6 +280,9 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     var fields: [String: String] = [:]
     var artworkURL: URL?
     var websiteURL: URL?
+    /// The address a publisher moved the feed to. The show loads from there from now on, as
+    /// after a permanent redirect.
+    var movedFeedURL: URL?
     var media: [Enclosure] = []
     var alternateMedia: [Enclosure] = []
     var transcripts: [EpisodeTranscriptSource] = []
@@ -333,6 +337,8 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         artworkURL = artworkURL ?? element.url(text)
       case "name" where element.position == .showAuthor:
         fields["author"] = fields["author"] ?? text
+      case "new-feed-url" where element.namespace == PodcastFeedParser.itunesNamespace:
+        movedFeedURL = movedFeedURL ?? element.url(text)
       default:
         fields[element.name] = fields[element.name] ?? text
       }
