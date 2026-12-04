@@ -220,15 +220,18 @@ final class PlaybackQueue {
     return true
   }
 
-  /// Adds an episode to Up Next, first or last, while something plays.
+  /// Adds an episode to Up Next, first or last, while something plays. An episode already
+  /// there moves, so it plays once.
   func enqueue(_ episode: Episode, first: Bool) -> Bool {
     guard active?.state.current != nil else { return false }
+    var items = upNext.items.filter { $0.episodeID != episode.id }
     let reference = PlaybackReference(id: UUID().uuidString, episodeID: episode.id)
     if first {
-      upNext.items.insert(reference, at: 0)
+      items.insert(reference, at: 0)
     } else {
-      upNext.items.append(reference)
+      items.append(reference)
     }
+    upNext.items = items
     return true
   }
 

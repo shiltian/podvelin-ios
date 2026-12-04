@@ -239,10 +239,6 @@ final class PlaybackController {
   /// Queues the show's next unplayed episode in its playback order.
   func playNext(from show: Show, in order: EpisodeOrder) {
     guard let episode = nextCandidate(in: show, order: order) else { return }
-    if let existing = queue.items.first(where: { $0.entry.episode.id == episode.id }) {
-      guard existing.id != queue.items.first?.id else { return }
-      _ = queue.removeQueueItem(existing.id)
-    }
     playNext(episode)
   }
 

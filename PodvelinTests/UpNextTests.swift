@@ -61,6 +61,15 @@ struct UpNextTests {
     #expect(queue.items.map(\.entry.episode.id) == ["e3"])
   }
 
+  /// Queueing an episode that's already in Up Next moves it, so it plays once.
+  @Test func queueingAgainMovesTheEpisode() {
+    for episode in [x, y] { #expect(queue.enqueue(episode, first: false)) }
+    #expect(queue.enqueue(x, first: false))
+    #expect(queue.items.map(\.entry.episode.id) == ["y", "x", "e2", "e3"])
+    #expect(queue.enqueue(x, first: true))
+    #expect(queue.items.map(\.entry.episode.id) == ["x", "y", "e2", "e3"])
+  }
+
   /// Playing something else keeps Up Next, which belongs to no show or playlist.
   @Test func upNextOutlastsPlayingSomethingElse() {
     #expect(queue.enqueue(x, first: false))
