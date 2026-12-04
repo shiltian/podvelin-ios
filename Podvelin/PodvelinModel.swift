@@ -224,17 +224,20 @@ final class PodvelinModel {
   }
 
   /// Where a show or playlist starts without a place: its first episode in playback order.
-  /// A serial show played from the start begins its latest season, as Apple Podcasts does.
+  /// A show starts where Apple Podcasts' Play does: with its trailer for someone who doesn't
+  /// follow it yet, and in a serial show played in its sequence, at its latest season.
   private func startingEntry(of context: PlaybackContextID, in entries: [PlaybackEntry]? = nil)
     -> PlaybackEntry?
   {
-    if case .show(let id) = context, let show = try? storedShow(id: id), show.isSerial,
-      library.orders(for: show).playback == .oldest, let season = show.latestSeason
-    {
-      let entries = entries ?? playbackEntries(for: show)
-      return entries.first { $0.episode.season == season } ?? entries.first
+    guard case .show(let id) = context, let show = try? storedShow(id: id) else {
+      return (entries ?? playbackEntries(for: context, limit: 1))?.first
     }
-    return (entries ?? playbackEntries(for: context, limit: 1))?.first
+    if let trailer = show.presentedTrailer { return PlaybackEntry(episode: trailer) }
+    guard show.isSerial, library.orders(for: show).playback == .oldest else {
+      return (entries ?? playbackEntries(for: show, limit: 1)).first
+    }
+    let sequence = (entries ?? playbackEntries(for: show)).map(\.episode)
+    return Show.seasonStart(in: sequence).map { PlaybackEntry(episode: $0) }
   }
 
   /// Whether a show's Play starts its latest episode, as an episodic show's does.

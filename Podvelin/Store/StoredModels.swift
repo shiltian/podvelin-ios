@@ -210,6 +210,37 @@ extension Show {
     return modelContext?.first(descriptor)?.season
   }
 
+  /// The trailer Apple Podcasts presents for the show: in a serial show the latest season's,
+  /// and otherwise, or failing that, the oldest.
+  var trailer: Episode? {
+    guard let modelContext else { return nil }
+    let showID = id
+    let trailerKind: EpisodeKind? = .trailer
+    let descriptor = FetchDescriptor<Episode>(
+      predicate: #Predicate {
+        $0.show?.id == showID && $0.isListedInFeed && $0.kind == trailerKind
+      })
+    let trailers = EpisodeOrder.oldest.arrange(
+      (try? modelContext.fetch(descriptor)) ?? [], date: \.publishedAt, identifier: \.id)
+    guard isSerial, let season = latestSeason else { return trailers.first }
+    return trailers.first { $0.season == season } ?? trailers.first
+  }
+
+  /// The trailer Play starts for someone who doesn't follow the show yet, as Apple Podcasts
+  /// presents a show's trailer to help listeners discover it, until it's played.
+  var presentedTrailer: Episode? {
+    guard !isFollowed, let trailer, !trailer.isPlayed else { return nil }
+    return trailer
+  }
+
+  /// Where a serial show played in its sequence starts, as Apple Podcasts' Play does: the
+  /// first full episode of its latest season, passing over trailers and bonus episodes.
+  static func seasonStart(in sequence: [Episode]) -> Episode? {
+    let full = sequence.filter { ($0.kind ?? .full) == .full }
+    let season = full.compactMap(\.season).max()
+    return full.first { $0.season == season } ?? full.first ?? sequence.first
+  }
+
   /// The listed episodes in an order. They are fetched rather than read through `episodes`,
   /// which can miss episodes a feed refresh just saved from the catalog's context.
   func episodes(in order: EpisodeOrder, filter: EpisodeFilter = .all, limit: Int? = nil)

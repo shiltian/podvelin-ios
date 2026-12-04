@@ -782,6 +782,41 @@ struct StoreTests {
     #expect(show.episodes(in: .oldest).first?.id == "unseasoned")
   }
 
+  /// Play starts a show where Apple Podcasts' does: its trailer for someone new to the show,
+  /// the latest season's in a serial show, and otherwise a serial show's latest season.
+  @Test func playStartsWhereApplePodcastsDoes() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    show.isSerial = true
+    context.insert(show)
+    let episodes: [(String, Int?, Int?, EpisodeKind?, Double)] = [
+      ("s1-trailer", 1, nil, .trailer, 100), ("s1e1", 1, 1, .full, 90),
+      ("s2-trailer", 2, nil, .trailer, 50), ("s2-bonus", 2, 1, .bonus, 45), ("s2e1", 2, 1, nil, 40),
+      ("s2e2", 2, 2, nil, 30), ("s3-trailer", 3, nil, .trailer, 1),
+    ]
+    var stored: [String: Episode] = [:]
+    for (id, season, number, kind, daysAgo) in episodes {
+      var metadata = Fixtures.episode(id, published: Fixtures.date(daysAgo: daysAgo))
+      metadata.season = season
+      metadata.episodeNumber = number
+      metadata.kind = kind
+      stored[id] = Episode(metadata, show: show)
+      context.insert(stored[id]!)
+    }
+
+    #expect(Show.seasonStart(in: show.episodes(in: .oldest))?.id == "s2e1")
+    #expect(show.presentedTrailer?.id == "s3-trailer")
+    show.isSerial = false
+    #expect(show.trailer?.id == "s1-trailer")
+    show.isSerial = true
+    stored["s3-trailer"]?.playedAt = .now
+    #expect(show.presentedTrailer == nil)
+    stored["s3-trailer"]?.playedAt = nil
+    show.followedAt = .now
+    #expect(show.presentedTrailer == nil)
+  }
+
   /// A directory result can still list the address a publisher moved away from. Whichever
   /// address opens first, both end up as one show.
   @Test(arguments: [false, true])

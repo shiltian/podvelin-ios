@@ -454,8 +454,7 @@ private struct ShowPlaybackButton: View {
       } label: {
         PlaybackActionLabel(
           state: model.playback.controlState(for: place),
-          idleTitle: resumes
-            ? "Resume" : model.playsLatestEpisode(of: show) ? "Latest Episode" : "Play",
+          idleTitle: idleTitle(resumes: resumes),
           spinnerTint: PodvelinStyle.onAccent
         )
         .foregroundStyle(PodvelinStyle.onAccent)
@@ -465,6 +464,13 @@ private struct ShowPlaybackButton: View {
       .buttonBorderShape(.capsule)
       .accessibilityIdentifier("show-playback")
     }
+  }
+
+  /// What Play starts, as Apple Podcasts names it.
+  private func idleTitle(resumes: Bool) -> LocalizedStringKey {
+    if resumes { return "Resume" }
+    if show.presentedTrailer != nil { return "Trailer" }
+    return model.playsLatestEpisode(of: show) ? "Latest Episode" : "Play"
   }
 }
 
