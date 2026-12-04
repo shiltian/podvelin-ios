@@ -29,9 +29,9 @@ struct PodcastArtwork: View {
     Color.clear
       .aspectRatio(aspectRatio, contentMode: .fit)
       .overlay {
-        if let artwork, artwork.request.url == request?.url {
+        if let image = image(for: request) {
           GeometryReader { geometry in
-            Image(decorative: artwork.image, scale: displayScale)
+            Image(decorative: image, scale: displayScale)
               .resizable()
               .scaledToFill()
               .frame(width: geometry.size.width, height: geometry.size.height)
@@ -59,6 +59,13 @@ struct PodcastArtwork: View {
 
   private var request: ArtworkStore.Request? {
     url.map { ArtworkStore.Request(url: $0, side: size ?? 520, scale: displayScale) }
+  }
+
+  /// The artwork loaded for this view, or else the artwork kept in memory, so artwork shown
+  /// before shows at once when its view is made again, instead of after its placeholder.
+  private func image(for request: ArtworkStore.Request?) -> CGImage? {
+    if let artwork, artwork.request.url == request?.url { return artwork.image }
+    return request.flatMap { ArtworkStore.shared.cachedImage(for: $0) }
   }
 
   private var placeholder: some View {
