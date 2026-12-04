@@ -93,6 +93,15 @@ struct PlaybackContinuation: Identifiable, Hashable {
     if let context, context != .episode(episode.id) { return .context(context) }
     return .episode(episode.id)
   }
+
+  /// What playing the item later plays: the episode in its show or playlist, which stays
+  /// right after the show or playlist moves on, or else the episode on its own.
+  var lastingTarget: PlaybackTarget {
+    guard let occurrence, occurrence.context != .episode(episode.id) else {
+      return .episode(episode)
+    }
+    return .occurrence(episode, occurrence)
+  }
 }
 
 struct PlaybackQueueItem: Identifiable, Hashable {

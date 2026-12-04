@@ -7,6 +7,13 @@ struct EpisodeScreen: View {
   /// What the play button plays, when it's more than the episode on its own.
   var target: PlaybackTarget? = nil
 
+  /// What the play button plays. A Continue Playing item is kept as the episode in its show
+  /// or playlist, since the page outlasts the item once something else plays.
+  private var playTarget: PlaybackTarget {
+    if case .continuation(let continuation) = target { return continuation.lastingTarget }
+    return target ?? .episode(episode)
+  }
+
   var body: some View {
     let saved = episode.isSaved
     ScrollView {
@@ -107,7 +114,7 @@ struct EpisodeScreen: View {
 
   @ViewBuilder
   private func actions(saved: Bool) -> some View {
-    EpisodePlayButton(target: target ?? .episode(episode))
+    EpisodePlayButton(target: playTarget)
 
     Button {
       model.perform { try model.library.toggleSave(episode) }

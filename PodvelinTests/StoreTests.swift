@@ -383,6 +383,11 @@ struct StoreTests {
     #expect(continuations.map(\.episode.id) == ["e1", "e3"])
     #expect(continuations.first?.context == .show(show.id))
     #expect(continuations.last?.context == nil)
+    // Kept for later, as by an episode page, each plays its episode, in the show if it was
+    // playing there.
+    let occurrence = PlaybackOccurrence(context: .show(show.id), entryID: "e1")
+    #expect(continuations.first?.lastingTarget == .occurrence(episodes[0], occurrence))
+    #expect(continuations.last?.lastingTarget == .episode(episodes[2]))
   }
 
   /// An episode two contexts hold is listed once, where you last listened to it.
