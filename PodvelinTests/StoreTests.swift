@@ -749,6 +749,39 @@ struct StoreTests {
     #expect(show.episodes(in: .newest).map(\.episodeNumber) == [3, 2, 1])
   }
 
+  /// A serial show goes in its sequence by season and number, as Apple Podcasts orders one,
+  /// whenever each episode came out.
+  @Test func serialShowsGoInSequence() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    show.isSerial = true
+    context.insert(show)
+    let episodes: [(String, Int?, Int?, EpisodeKind?, Double)] = [
+      ("unseasoned", nil, 5, .full, 200), ("s1-trailer", 1, nil, .trailer, 100),
+      ("s1e2", 1, 2, .full, 99), ("s1e1-bonus", 1, 1, .bonus, 98), ("s1-bonus", 1, nil, .bonus, 97),
+      ("s1e1", 1, 1, .full, 90), ("s2e2", 2, 2, nil, 30), ("s2e1", 2, 1, nil, 40),
+      ("s2-trailer", 2, nil, .trailer, 50),
+    ]
+    for (id, season, number, kind, daysAgo) in episodes {
+      var metadata = Fixtures.episode(id, published: Fixtures.date(daysAgo: daysAgo))
+      metadata.season = season
+      metadata.episodeNumber = number
+      metadata.kind = kind
+      context.insert(Episode(metadata, show: show))
+    }
+    let sequence = [
+      "s1-trailer", "s1e1", "s1e1-bonus", "s1e2", "s1-bonus", "s2-trailer", "s2e1", "s2e2",
+      "unseasoned",
+    ]
+
+    #expect(show.episodes(in: .oldest).map(\.id) == sequence)
+    #expect(show.episodes(in: .newest).map(\.id) == sequence.reversed())
+    #expect(show.episodes(in: .oldest, limit: 2).map(\.id) == ["s1-trailer", "s1e1"])
+    show.isSerial = false
+    #expect(show.episodes(in: .oldest).first?.id == "unseasoned")
+  }
+
   /// A directory result can still list the address a publisher moved away from. Whichever
   /// address opens first, both end up as one show.
   @Test(arguments: [false, true])

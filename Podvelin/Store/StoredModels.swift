@@ -11,12 +11,19 @@ enum EpisodeFilter: CaseIterable, Identifiable, Sendable {
 /// Fetches a show's listed episodes newest or oldest first, for views and model code alike.
 /// Undated episodes come after dated ones in both orders, as `EpisodeOrder` arranges them,
 /// so they are a separate fetch. Episodes released together go by their season and number.
+/// A serial show's episodes can go in its sequence instead, which the store can't sort by,
+/// so `arrange` puts them in it after fetching.
 struct EpisodeListing {
   let dated: FetchDescriptor<Episode>
   let undated: FetchDescriptor<Episode>
+  /// Which way a serial show's sequence runs, when the listing follows one.
+  private let sequence: EpisodeOrder?
 
-  /// Shows have no manual order; it lists newest first.
-  init(showID: String, order: EpisodeOrder, filter: EpisodeFilter = .all) {
+  /// Shows have no manual order; it lists newest first, or a sequence from its end.
+  init(
+    showID: String, order: EpisodeOrder, filter: EpisodeFilter = .all, inSequence: Bool = false
+  ) {
+    sequence = inSequence ? order : nil
     let direction: SortOrder = order == .oldest ? .forward : .reverse
     let numbered = [
       SortDescriptor(\Episode.season, order: direction),
@@ -26,6 +33,42 @@ struct EpisodeListing {
       showID: showID, dated: true, filter: filter,
       sortBy: [SortDescriptor(\.publishedAt, order: direction)] + numbered)
     undated = Self.descriptor(showID: showID, dated: false, filter: filter, sortBy: numbered)
+  }
+
+  /// How many of each fetch the first `limit` episodes need. A sequence is arranged after
+  /// fetching, so it needs them all.
+  func fetchLimit(for limit: Int?) -> Int? { sequence == nil ? limit : nil }
+
+  /// The fetched episodes in the listing's order.
+  func arrange(dated: [Episode], undated: [Episode]) -> [Episode] {
+    guard let sequence else { return dated + undated }
+    let ordered = Self.serialSequence(dated + undated)
+    return sequence == .oldest ? ordered : ordered.reversed()
+  }
+
+  /// Episodes in a serial show's sequence, which Apple Podcasts orders by season and number
+  /// rather than date. Seasons go in order, and episodes without one come after them. In a
+  /// season, trailers without a number come first, then episodes by number, with a bonus
+  /// after the episode it shares its number with, then episodes without a number, and bonus
+  /// episodes without one last. Others go by date.
+  static func serialSequence(_ episodes: [Episode]) -> [Episode] {
+    episodes.map { episode in
+      let kind = episode.kind ?? .full
+      let group =
+        switch (kind, episode.episodeNumber != nil) {
+        case (.trailer, false): 0
+        case (_, true): 1
+        case (.full, false): 2
+        case (.bonus, false): 3
+        }
+      let key = (
+        episode.season ?? .max, group, episode.episodeNumber ?? 0, kind == .bonus ? 1 : 0,
+        episode.publishedAt ?? .distantFuture, episode.id
+      )
+      return (key, episode)
+    }
+    .sorted { $0.0 < $1.0 }
+    .map(\.1)
   }
 
   private static func descriptor(
@@ -173,14 +216,19 @@ extension Show {
     -> [Episode]
   {
     guard let modelContext else { return [] }
-    let listing = EpisodeListing(showID: id, order: order, filter: filter)
+    let listing = EpisodeListing(showID: id, order: order, filter: filter, inSequence: isSerial)
+    let fetchLimit = listing.fetchLimit(for: limit)
     var dated = listing.dated
-    dated.fetchLimit = limit
-    let episodes = (try? modelContext.fetch(dated)) ?? []
-    if let limit, episodes.count >= limit { return episodes }
-    var undated = listing.undated
-    undated.fetchLimit = limit.map { $0 - episodes.count }
-    return episodes + ((try? modelContext.fetch(undated)) ?? [])
+    dated.fetchLimit = fetchLimit
+    let datedEpisodes = (try? modelContext.fetch(dated)) ?? []
+    var undatedEpisodes: [Episode] = []
+    if fetchLimit.map({ datedEpisodes.count < $0 }) ?? true {
+      var undated = listing.undated
+      undated.fetchLimit = fetchLimit.map { $0 - datedEpisodes.count }
+      undatedEpisodes = (try? modelContext.fetch(undated)) ?? []
+    }
+    let episodes = listing.arrange(dated: datedEpisodes, undated: undatedEpisodes)
+    return limit.map { Array(episodes.prefix($0)) } ?? episodes
   }
 
   /// Applies feed or directory metadata, assigning only what changed so unchanged shows

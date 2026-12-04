@@ -24,6 +24,7 @@ struct ShowEpisodeSection: View {
   let preview: Bool
   /// Every episode the show lists that passes the filter, for See All.
   let episodeCount: Int
+  private let listing: EpisodeListing
   @Query private var dated: [Episode]
   @Query private var undated: [Episode]
 
@@ -36,12 +37,14 @@ struct ShowEpisodeSection: View {
     self.query = query
     self.preview = preview
     self.episodeCount = episodeCount
-    let listing = EpisodeListing(showID: show.id, order: order, filter: filter)
+    let listing = EpisodeListing(
+      showID: show.id, order: order, filter: filter, inSequence: show.isSerial)
+    self.listing = listing
     var dated = listing.dated
     var undated = listing.undated
     if preview {
-      dated.fetchLimit = Self.previewCount
-      undated.fetchLimit = Self.previewCount
+      dated.fetchLimit = listing.fetchLimit(for: Self.previewCount)
+      undated.fetchLimit = listing.fetchLimit(for: Self.previewCount)
     }
     _dated = Query(dated)
     _undated = Query(undated)
@@ -115,7 +118,7 @@ struct ShowEpisodeSection: View {
   }
 
   private func visibleEpisodes(matching term: String) -> [Episode] {
-    let listed = undated.isEmpty ? dated : dated + undated
+    let listed = listing.arrange(dated: dated, undated: undated)
     let matching =
       term.isEmpty ? listed : listed.filter { $0.title.localizedStandardContains(term) }
     return preview ? Array(matching.prefix(Self.previewCount)) : matching

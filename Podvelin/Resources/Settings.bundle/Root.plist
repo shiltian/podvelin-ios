@@ -222,7 +222,7 @@
 			<key>Title</key>
 			<string>Default Show Order</string>
 			<key>FooterText</key>
-			<string>By Show Type lists and plays episodic shows newest first and serial shows oldest first.</string>
+			<string>By Show Type lists and plays episodic shows newest first and serial shows in order from the first episode.</string>
 		</dict>
 		<dict>
 			<key>Type</key>
