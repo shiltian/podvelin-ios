@@ -20,6 +20,9 @@ actor ArtworkStore {
   private static let maximumSourceBytes = 64 * 1_024 * 1_024
   /// Artwork larger than it's shown is kept at this size, so it's quick to show again.
   private static let maximumStoredPixels = Request.largestPixelSize
+  /// Room for the artwork of the screens a session moves between. Artwork made at the
+  /// largest size takes 4 MB.
+  private static let memoryCapacity = 96 * 1_024 * 1_024
 
   private let cache: URLCache
   private let http: PodcastHTTPClient
@@ -43,7 +46,7 @@ actor ArtworkStore {
     configuration.httpMaximumConnectionsPerHost = 4
     self.cache = cache
     http = PodcastHTTPClient(configuration: configuration, cache: cache)
-    images.totalCostLimit = 32 * 1_024 * 1_024
+    images.totalCostLimit = Self.memoryCapacity
   }
 
   /// The image made for a request, if it's still kept in memory. It's read without waiting, so
@@ -142,8 +145,8 @@ extension ArtworkStore.Request {
   /// The largest size artwork is shown at.
   fileprivate static let largestPixelSize = 1_024
   /// The sizes artwork is made at, so artwork shown at similar sizes, such as in an iPhone row
-  /// and a CarPlay row, is made once.
-  private static let pixelSizes = [128, 256, 512, largestPixelSize]
+  /// and a CarPlay row, is made once, while none is made at much more than it's shown.
+  private static let pixelSizes = [128, 256, 384, 512, 768, largestPixelSize]
 
   /// Artwork shown `side` points wide on a screen of `scale`.
   init(url: URL, side: CGFloat, scale: CGFloat) {

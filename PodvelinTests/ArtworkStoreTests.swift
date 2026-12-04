@@ -87,6 +87,19 @@ struct ArtworkStoreTests {
     #expect(try keptWidth(of: url) == 1_024)
   }
 
+  /// Where artwork is shown, in points on a screen of a scale, and the size it's made at.
+  private static let shownSizes: [(side: CGFloat, scale: CGFloat, pixels: Int)] = [
+    (44, 3, 256), (76, 3, 256), (90, 3, 384), (132, 3, 512), (220, 3, 768), (520, 3, 1_024),
+  ]
+
+  /// Artwork is made at the next size up from where it's shown, so an episode row's artwork
+  /// isn't made at more than twice the pixels it shows.
+  @Test(arguments: shownSizes)
+  func makesArtworkNearTheSizeItsShown(side: CGFloat, scale: CGFloat, pixels: Int) {
+    let url = URL(string: "https://example.com/artwork.jpeg")!
+    #expect(ArtworkStore.Request(url: url, side: side, scale: scale).maximumPixels == pixels)
+  }
+
   /// Artwork kept in memory is read without waiting, so a CarPlay list shows it as it shows
   /// its rows, and artwork shown at similar sizes, as on the Home shelf and in CarPlay, is
   /// made once.
