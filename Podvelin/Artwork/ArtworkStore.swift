@@ -2,8 +2,8 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Loads artwork through a cache that keeps it as its HTTP headers allow, and keeps the
-/// images made from it at each size they're shown in memory.
+/// Loads artwork through a cache that keeps it as its HTTP headers allow, no larger than it's
+/// shown, and keeps the images made from it at each size they're shown in memory.
 actor ArtworkStore {
   struct Request: Hashable, Sendable {
     let url: URL
@@ -18,8 +18,8 @@ actor ArtworkStore {
   /// The largest response the cache keeps, which `URLCache` sets at a twentieth of its size.
   private static let maximumCachedBytes = cacheCapacity / 20
   private static let maximumSourceBytes = 64 * 1_024 * 1_024
-  /// Artwork too large to cache is kept at this size, beyond any it's shown at.
-  private static let maximumStoredPixels = 2_048
+  /// Artwork larger than it's shown is kept at this size, so it's quick to show again.
+  private static let maximumStoredPixels = Request.largestPixelSize
 
   private let cache: URLCache
   private let http: PodcastHTTPClient
@@ -70,16 +70,17 @@ actor ArtworkStore {
     return image
   }
 
-  /// The artwork as the cache keeps it. Artwork too large for the cache is kept scaled down
-  /// instead, so it isn't downloaded each time it's shown.
+  /// The artwork as the cache keeps it. Artwork larger than it's shown, or too large for the
+  /// cache, is kept scaled down instead, so it's quick to show again and isn't downloaded each
+  /// time it's shown.
   private func source(for url: URL) async -> Data? {
     if let running = sources[url] { return await running.value }
     let task = Task<Data?, Never>(priority: .utility) { [http, cache] in
       let request = URLRequest(url: url)
       guard let response = try? await http.fetch(request, limit: Self.maximumSourceBytes),
-        Self.imageSource(from: response.data) != nil
+        let source = Self.imageSource(from: response.data)
       else { return nil }
-      guard response.data.count > Self.maximumCachedBytes else { return response.data }
+      guard Self.isOversized(source, bytes: response.data.count) else { return response.data }
       guard let scaled = await Self.scaledDown(response.data) else { return nil }
       cache.storeCachedResponse(
         CachedURLResponse(response: response.http, data: scaled), for: request)
@@ -98,6 +99,15 @@ actor ArtworkStore {
       CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
     else { return nil }
     return source
+  }
+
+  /// Whether artwork is larger than it's shown, or too large for the cache.
+  private static func isOversized(_ source: CGImageSource, bytes: Int) -> Bool {
+    guard bytes <= maximumCachedBytes else { return true }
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
+    let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+    return max(width, height) > maximumStoredPixels
   }
 
   @concurrent
@@ -129,13 +139,17 @@ actor ArtworkStore {
 }
 
 extension ArtworkStore.Request {
+  /// The largest size artwork is shown at.
+  fileprivate static let largestPixelSize = 1_024
   /// The sizes artwork is made at, so artwork shown at similar sizes, such as in an iPhone row
   /// and a CarPlay row, is made once.
-  private static let pixelSizes = [128, 256, 512, 1_024]
+  private static let pixelSizes = [128, 256, 512, largestPixelSize]
 
   /// Artwork shown `side` points wide on a screen of `scale`.
   init(url: URL, side: CGFloat, scale: CGFloat) {
     let pixels = side * scale
-    self.init(url: url, maximumPixels: Self.pixelSizes.first { CGFloat($0) >= pixels } ?? 1_024)
+    self.init(
+      url: url,
+      maximumPixels: Self.pixelSizes.first { CGFloat($0) >= pixels } ?? Self.largestPixelSize)
   }
 }
