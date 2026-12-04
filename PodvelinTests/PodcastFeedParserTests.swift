@@ -48,6 +48,63 @@ struct PodcastFeedParserTests {
       try parse(Data(spelled.utf8)).show.feedURL == URL(string: "https://new.example.com/feed.xml"))
   }
 
+  /// A feed's images, and the one its artwork comes from.
+  private static let coverArtCases: [(images: String, expected: String)] = [
+    (
+      #"<itunes:image href="https://example.com/art.jpg"/>"#
+        + #"<podcast:image href="https://example.com/banner.jpg" aspect-ratio="16/9" purpose="banner"/>"#,
+      "art.jpg"
+    ),
+    (
+      #"<podcast:image href="https://example.com/banner.jpg" aspect-ratio="4/1"/>"#
+        + #"<podcast:image href="https://example.com/cover.jpg" aspect-ratio="1/1" purpose="Artwork social"/>"#,
+      "cover.jpg"
+    ),
+    (
+      #"<podcast:image href="https://example.com/social.jpg" purpose="social"/>"#
+        + #"<podcast:image href="https://example.com/cover.jpg"/>"#,
+      "cover.jpg"
+    ),
+    (
+      #"<image><url>https://example.com/rss.jpg</url></image>"#
+        + #"<podcast:image href="https://example.com/cover.jpg" width="1400" height="1400"/>"#,
+      "cover.jpg"
+    ),
+    (
+      #"<podcast:image href="https://example.com/wide.jpg" width="1920" height="1080"/>"#
+        + #"<image><url>https://example.com/rss.jpg</url></image>"#,
+      "rss.jpg"
+    ),
+  ]
+
+  /// Apple's artwork is the cover. A Podcasting 2.0 image stands in for it only when it's
+  /// square cover art, and an RSS image only when there's neither.
+  @Test(arguments: coverArtCases)
+  func choosesSquareCoverArt(_ images: String, _ expected: String) throws {
+    let rss = String(
+      decoding: Fixtures.rss(items: [
+        ("a", "First", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000")
+      ]), as: UTF8.self
+    ).replacingOccurrences(
+      of: #"<itunes:image href="https://example.com/art.jpg"/>"#, with: images)
+    #expect(try parse(Data(rss.utf8)).show.artworkURL?.lastPathComponent == expected)
+  }
+
+  /// An episode's own artwork isn't replaced by a Podcasting 2.0 image made for sharing.
+  @Test func keepsAnEpisodesSquareArtwork() throws {
+    let rss = String(
+      decoding: Fixtures.rss(items: [
+        ("a", "First", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000")
+      ]), as: UTF8.self
+    ).replacingOccurrences(
+      of: "<title>First</title>",
+      with: #"<title>First</title><itunes:image href="https://example.com/episode.jpg"/>"#
+        + #"<podcast:image href="https://example.com/share.jpg" aspect-ratio="1.91/1" purpose="social"/>"#
+    )
+    #expect(
+      try parse(Data(rss.utf8)).episodes.first?.artworkURL?.lastPathComponent == "episode.jpg")
+  }
+
   @Test func readsSeasonsNumbersAndTypes() throws {
     let rss = String(
       decoding: Fixtures.rss(items: [

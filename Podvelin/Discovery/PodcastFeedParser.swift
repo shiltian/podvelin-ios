@@ -284,7 +284,12 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
 
   private struct Draft {
     var fields: [String: String] = [:]
-    var artworkURL: URL?
+    /// Apple's artwork, which is square.
+    private var iTunesArtworkURL: URL?
+    /// A Podcasting 2.0 image that is square cover art.
+    private var coverImageURL: URL?
+    /// An RSS or Atom image, which can be small or not square.
+    private var feedImageURL: URL?
     var websiteURL: URL?
     /// The address a publisher moved the feed to. The show loads from there from now on, as
     /// after a permanent redirect.
@@ -298,6 +303,9 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     }
 
     func text(_ keys: String...) -> String { keys.lazy.compactMap { fields[$0] }.first ?? "" }
+
+    /// The artwork the feed names, from the most reliable kind of image it lists.
+    var artworkURL: URL? { iTunesArtworkURL ?? coverImageURL ?? feedImageURL }
 
     mutating func readAttributes(_ attributes: [String: String], for element: Element) {
       switch element.name {
@@ -317,9 +325,11 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         } else if relation == "alternate" {
           websiteURL = websiteURL ?? element.url(attributes["href"])
         }
-      case "image"
-      where element.isITunesTag || element.isPodcastTag:
-        artworkURL = element.url(attributes["href"]) ?? element.url(attributes["url"]) ?? artworkURL
+      case "image" where element.isITunesTag:
+        iTunesArtworkURL =
+          iTunesArtworkURL ?? element.url(attributes["href"]) ?? element.url(attributes["url"])
+      case "image" where element.isPodcastTag && Self.isCoverArt(attributes):
+        coverImageURL = coverImageURL ?? element.url(attributes["href"])
       case "transcript" where element.isPodcastTag:
         if let url = element.url(attributes["url"]),
           let type = attributes["type"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -340,7 +350,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
       switch element.name {
       case "link": websiteURL = websiteURL ?? element.url(text)
       case "url" where element.position == .showImage, "logo", "icon":
-        artworkURL = artworkURL ?? element.url(text)
+        feedImageURL = feedImageURL ?? element.url(text)
       case "name" where element.position == .showAuthor:
         fields["author"] = fields["author"] ?? text
       case "new-feed-url" where element.isITunesTag:
@@ -348,6 +358,27 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
       default:
         fields[element.name] = fields[element.name] ?? text
       }
+    }
+
+    /// Whether a Podcasting 2.0 image is cover art: meant as artwork if it says what it's for,
+    /// and square, which the namespace takes an image to be unless it says otherwise.
+    private static func isCoverArt(_ attributes: [String: String]) -> Bool {
+      let purposes = attributes["purpose"]?.lowercased().split(whereSeparator: \.isWhitespace)
+      guard purposes.map({ $0.isEmpty || $0.contains("artwork") }) ?? true else { return false }
+      if let ratio = attributes["aspect-ratio"] {
+        // Written as in CSS, such as 1/1 or 16/9.
+        let terms = ratio.split(whereSeparator: { "/:".contains($0) }).map {
+          Double($0.trimmingCharacters(in: .whitespaces))
+        }
+        return terms.count == 2 && terms[0] != nil && terms[0] == terms[1]
+          || terms.count == 1 && terms[0] == 1
+      }
+      if let width = attributes["width"].flatMap(Int.init),
+        let height = attributes["height"].flatMap(Int.init)
+      {
+        return width == height
+      }
+      return true
     }
   }
 
