@@ -129,7 +129,9 @@ final class PlaybackController {
       }
       return occurrence.context == context && occurrence.entryID == currentEntryID
     case .queued(let item):
-      return item.id == currentEntryID
+      // An episode you queued plays on its own once chosen.
+      guard item.isManual else { return item.id == currentEntryID }
+      return context == .episode(item.entry.episode.id)
     case .place(let place):
       return place == context && currentEpisode != nil
     }

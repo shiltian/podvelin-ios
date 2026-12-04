@@ -37,6 +37,32 @@ struct PlaybackControllerTests {
     #expect(playback.defaultRate == 1.25)
   }
 
+  /// A queued episode, once chosen, is what's loaded, as CarPlay waits for it to be.
+  @Test func chosenQueueItemIsLoaded() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = ["e1", "e2", "x"].map { id in
+      let episode = Episode(Fixtures.episode(id, published: .now), show: show)
+      context.insert(episode)
+      return episode
+    }
+    let playback = controller(
+      in: context, starting: episodes.prefix(2).map { PlaybackEntry(episode: $0) }, at: "e1",
+      as: .show(show.id), position: 0)
+    playback.addToQueue(episodes[2])
+    let queued = try #require(playback.queue.items.first)
+    #expect(queued.isManual && !playback.isLoaded(.queued(queued)))
+
+    playback.selectQueueItem(queued.id)
+    #expect(playback.isLoaded(.queued(queued)))
+    // The show's place and what follows it aren't.
+    let following = playback.queue.items
+    #expect(following.map(\.entry.episode.id) == ["e1", "e2"])
+    #expect(!following.contains { playback.isLoaded(.queued($0)) })
+  }
+
   /// A playlist's place reads the playing position while the player has it, though the
   /// stored place only moves when playback pauses.
   @Test func loadedPlaceShowsThePlayingPosition() throws {
