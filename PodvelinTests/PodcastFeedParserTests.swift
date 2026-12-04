@@ -65,6 +65,10 @@ struct PodcastFeedParserTests {
     ("2 Nov 2026 10:00 GMT", "2026-11-02T10:00:00Z"),
     ("Mon, 02 Nov 2026 10:00:00 -0500 (EST)", "2026-11-02T15:00:00Z"),
     ("2026-11-02T10:00:00.5Z", "2026-11-02T10:00:00Z"),
+    ("Mon, 15 Jun 2026 10:00:00 BST", "2026-06-15T09:00:00Z"),
+    ("Mon, 02 Nov 2026 10:00:00 CET", "2026-11-02T09:00:00Z"),
+    ("Mon, 02 Nov 2026 10:00:00 JST", "2026-11-02T01:00:00Z"),
+    ("Mon, 02 Nov 2026 10:00:00", "2026-11-02T10:00:00Z"),
   ])
   func readsPublicationDates(_ value: String, _ expected: String) throws {
     let feed = try parse(

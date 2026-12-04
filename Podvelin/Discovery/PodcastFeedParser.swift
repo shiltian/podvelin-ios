@@ -431,11 +431,32 @@ private struct FeedDates {
     parser.dateFormat = format
     return parser
   }
+  /// RFC 822 dates without their zone, read as GMT.
+  private let zoneless = [
+    "EEE, d MMM yyyy HH:mm:ss", "d MMM yyyy HH:mm:ss", "EEE, d MMM yyyy HH:mm", "d MMM yyyy HH:mm",
+  ].map { format in
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.timeZone = .gmt
+    parser.dateFormat = format
+    return parser
+  }
 
   func parse(_ value: String) -> Date? {
     guard !value.isEmpty else { return nil }
     if let date = iso.date(from: value) ?? fractionalISO.date(from: value) { return date }
     let date = value.components(separatedBy: " (")[0]
-    return rss.lazy.compactMap { $0.date(from: date) }.first
+    if let parsed = rss.lazy.compactMap({ $0.date(from: date) }).first { return parsed }
+    // Zone names `zzz` doesn't read, such as BST or CET, are read in the zone they name. A
+    // date without a zone, or with a name nothing knows, is read as GMT.
+    var words = date.split(separator: " ")
+    var zone: TimeZone?
+    if let last = words.last, last.allSatisfy(\.isLetter) {
+      zone = TimeZone(abbreviation: last.uppercased())
+      words.removeLast()
+    }
+    let local = words.joined(separator: " ")
+    guard let gmt = zoneless.lazy.compactMap({ $0.date(from: local) }).first else { return nil }
+    return gmt.addingTimeInterval(-Double(zone?.secondsFromGMT(for: gmt) ?? 0))
   }
 }
