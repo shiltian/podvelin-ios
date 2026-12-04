@@ -53,6 +53,8 @@ struct EpisodeActions: View {
   var offersShow = true
   /// The menu of the player, which plays the episode and has a control for its transcript.
   var isPlaying = false
+  /// What the row or page plays, so a transcript plays the episode the same way.
+  var target: PlaybackTarget? = nil
 
   var body: some View {
     SaveEpisodeAction(episode: episode)
@@ -73,7 +75,7 @@ struct EpisodeActions: View {
     PlayedEpisodeAction(episode: episode)
     if !isPlaying, model.offersTranscript(for: episode) {
       Button("Transcript", systemImage: "text.quote") {
-        model.sheet = .transcript(episode)
+        model.sheet = .transcript(episode, target: target ?? .episode(episode))
       }
     }
     if offersShow {

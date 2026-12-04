@@ -31,13 +31,14 @@ enum PodvelinRoute: Hashable {
 
 enum PodvelinSheet: Identifiable {
   case addToPlaylist(Episode)
-  case transcript(Episode)
+  /// An episode's transcript, which plays the episode as `target` does when you tap a line.
+  case transcript(Episode, target: PlaybackTarget)
   case showSettings(Show)
 
   var id: String {
     switch self {
     case .addToPlaylist(let episode): "playlist-" + episode.id
-    case .transcript(let episode): "transcript-" + episode.id
+    case .transcript(let episode, _): "transcript-" + episode.id
     case .showSettings(let show): "show-settings-" + show.id
     }
   }

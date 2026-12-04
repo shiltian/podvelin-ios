@@ -146,8 +146,8 @@ private struct PodvelinSheets: ViewModifier {
       switch sheet {
       case .addToPlaylist(let episode):
         PlaylistPicker(episode: episode)
-      case .transcript(let episode):
-        EpisodeTranscript(episode: episode)
+      case .transcript(let episode, let target):
+        EpisodeTranscript(episode: episode, target: target)
       case .showSettings(let show):
         ShowSettingsScreen(show: show)
       }
@@ -179,6 +179,8 @@ private struct PodvelinIssueAlert: ViewModifier {
 struct EpisodeTranscript: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
+  /// What tapping a line plays when the episode isn't loaded.
+  var target: PlaybackTarget? = nil
 
   var body: some View {
     let playback = model.playback
@@ -193,7 +195,11 @@ struct EpisodeTranscript: View {
     TranscriptSheet(
       episode: played, publisherEpisode: publisher,
       position: { playback.isCurrent(episode.id, playing: edition) ? playback.position : nil },
-      onSeek: { playback.seek(episode, to: $0, in: edition) },
+      onSeek: { time in
+        playback.seek(episode, to: time, in: edition) {
+          model.play((target ?? .episode(episode)).lasting)
+        }
+      },
       // Generating from the download binds the text to its edition, so the file is offered
       // only when it's the media this transcript is for.
       localAudioURL: edition.identifier == episode.mediaEdition.identifier

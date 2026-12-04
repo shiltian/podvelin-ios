@@ -45,7 +45,7 @@ struct EpisodeCell: View {
         episode: episode, target: target ?? .episode(episode), offersShow: showsShow)
     }
     .navigationLinkIndicatorVisibility(.hidden)
-    .contextMenu { EpisodeActions(episode: episode, offersShow: showsShow) }
+    .contextMenu { EpisodeActions(episode: episode, offersShow: showsShow, target: target) }
     .episodeRowAccessibility(
       episode, target: target ?? .episode(episode), source: showsShow ? episode.showTitle : nil,
       offersShow: showsShow
@@ -131,7 +131,7 @@ struct EpisodeRowControls: View {
     HStack(spacing: style.compact ? 3 : 6) {
       EpisodeDownloadButton(episode: episode)
       Menu {
-        EpisodeActions(episode: episode, offersShow: offersShow)
+        EpisodeActions(episode: episode, offersShow: offersShow, target: target)
       } label: {
         Image(systemName: "ellipsis")
           .font((style.compact ? Font.subheadline : .body).weight(.semibold))
@@ -277,7 +277,7 @@ private struct EpisodeRowAccessibility: ViewModifier {
           } label: {
             status.actionLabel(for: episode)
           }
-          EpisodeActions(episode: episode, offersShow: offersShow)
+          EpisodeActions(episode: episode, offersShow: offersShow, target: target)
         }
     } else {
       content

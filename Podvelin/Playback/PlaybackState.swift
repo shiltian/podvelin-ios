@@ -62,6 +62,14 @@ enum PlaybackTarget: Hashable {
   case queued(PlaybackQueueItem)
   /// A show's or playlist's place, for its Play or Resume control.
   case place(PlaybackContextID)
+
+  /// The target to keep while something else may play, as a page or sheet does. A Continue
+  /// Playing item becomes the episode in its show or playlist, which stays right after the
+  /// show or playlist moves on.
+  var lasting: PlaybackTarget {
+    if case .continuation(let continuation) = self { return continuation.lastingTarget }
+    return self
+  }
 }
 
 struct PlaybackResumePoint: Identifiable, Hashable {

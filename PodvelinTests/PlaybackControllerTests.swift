@@ -100,9 +100,33 @@ struct PlaybackControllerTests {
       in: context, starting: entries, at: "e1", as: playlist, position: 100)
 
     let episode = entries[0].episode
-    playback.seek(episode, to: 300, in: episode.mediaEdition)
+    playback.seek(episode, to: 300, in: episode.mediaEdition) {}
     #expect(playback.queue.resumePoint(for: playlist)?.position == 100)
     #expect(playback.resumePoint(for: playlist)?.position == 300)
+  }
+
+  /// A transcript's line plays its episode the way the transcript was opened for, then moves
+  /// there. When that doesn't start the episode, nothing moves.
+  @Test func transcriptLinePlaysTheEpisodeAsOpened() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let entries = (1...2).map { index in
+      let episode = Episode(Fixtures.episode("e\(index)", published: .now), show: nil)
+      context.insert(episode)
+      return PlaybackEntry(episode: episode)
+    }
+    let playlist = PlaybackContextID.playlist(UUID())
+    let playback = controller(
+      in: context, starting: entries, at: "e1", as: playlist, position: 100)
+    let second = entries[1].episode
+
+    playback.seek(second, to: 50, in: second.mediaEdition) {}
+    #expect(playback.currentEpisode?.id == "e1" && playback.position == 100)
+    playback.seek(second, to: 50, in: second.mediaEdition) {
+      playback.play(context: playlist, entries: entries, startingAt: "e2")
+    }
+    #expect(playback.context == playlist && playback.currentEpisode?.id == "e2")
+    #expect(playback.position == 50)
   }
 
   /// Moving to a time before the episode loads, as from the Lock Screen after launch, moves

@@ -7,12 +7,8 @@ struct EpisodeScreen: View {
   /// What the play button plays, when it's more than the episode on its own.
   var target: PlaybackTarget? = nil
 
-  /// What the play button plays. A Continue Playing item is kept as the episode in its show
-  /// or playlist, since the page outlasts the item once something else plays.
-  private var playTarget: PlaybackTarget {
-    if case .continuation(let continuation) = target { return continuation.lastingTarget }
-    return target ?? .episode(episode)
-  }
+  /// What the play button plays. The page outlasts the row that opened it.
+  private var playTarget: PlaybackTarget { (target ?? .episode(episode)).lasting }
 
   var body: some View {
     let saved = episode.isSaved
@@ -36,7 +32,7 @@ struct EpisodeScreen: View {
         }
         if model.offersTranscript(for: episode, hasDeviceCopy: hasDeviceTranscript) {
           Button {
-            model.sheet = .transcript(episode)
+            model.sheet = .transcript(episode, target: playTarget)
           } label: {
             Label("Read Transcript", systemImage: "text.quote")
           }
@@ -72,7 +68,7 @@ struct EpisodeScreen: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          EpisodeActions(episode: episode)
+          EpisodeActions(episode: episode, target: playTarget)
         } label: {
           Label("Episode Options", systemImage: "ellipsis.circle")
         }

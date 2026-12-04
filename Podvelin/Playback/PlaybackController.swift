@@ -320,11 +320,16 @@ final class PlaybackController {
     seek(to: seconds, timedTo: nil)
   }
 
-  /// Plays the episode if needed and moves to a time in one edition of its media, as from a
-  /// transcript. A time for other media would land in the wrong place, so it's dropped.
-  func seek(_ episode: Episode, to time: Double, in edition: TranscriptMediaEdition) {
+  /// Plays the episode with `play` if it isn't loaded, and moves to a time in one edition of
+  /// its media, as from a transcript. A time for other media would land in the wrong place,
+  /// so it's dropped.
+  func seek(
+    _ episode: Episode, to time: Double, in edition: TranscriptMediaEdition,
+    playing play: () -> Void
+  ) {
     if isCurrent(episode.id), !isCurrent(episode.id, playing: edition) { return }
-    if currentEpisode?.id != episode.id { play(episode) }
+    if !isCurrent(episode.id) { play() }
+    guard isCurrent(episode.id) else { return }
     seek(to: time, timedTo: edition)
   }
 
