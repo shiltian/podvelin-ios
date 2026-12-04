@@ -39,6 +39,13 @@ struct PodcastFeedParserTests {
         + "</itunes:new-feed-url>")
     #expect(
       try parse(Data(moved.utf8)).show.feedURL == URL(string: "https://new.example.com/feed.xml"))
+    // As older feeds spell the namespace.
+    let spelled = moved.replacingOccurrences(
+      of: "http://www.itunes.com/dtds/podcast-1.0.dtd",
+      with: "http://www.itunes.com/DTDs/PodCast-1.0.dtd")
+    #expect(spelled != moved)
+    #expect(
+      try parse(Data(spelled.utf8)).show.feedURL == URL(string: "https://new.example.com/feed.xml"))
   }
 
   @Test func readsSeasonsNumbersAndTypes() throws {

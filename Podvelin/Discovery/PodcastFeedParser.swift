@@ -5,7 +5,6 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     "https://podcastindex.org/namespace/1.0",
     "https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md",
   ]
-  private static let itunesNamespace = "http://www.itunes.com/dtds/podcast-1.0.dtd"
   private static let feedFields: Set<String> = [
     "title", "description", "summary", "subtitle", "author", "creator", "language", "link", "type",
     "logo", "icon", "managingeditor", "new-feed-url",
@@ -319,7 +318,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
           websiteURL = websiteURL ?? element.url(attributes["href"])
         }
       case "image"
-      where element.namespace == PodcastFeedParser.itunesNamespace || element.isPodcastTag:
+      where element.isITunesTag || element.isPodcastTag:
         artworkURL = element.url(attributes["href"]) ?? element.url(attributes["url"]) ?? artworkURL
       case "transcript" where element.isPodcastTag:
         if let url = element.url(attributes["url"]),
@@ -344,7 +343,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         artworkURL = artworkURL ?? element.url(text)
       case "name" where element.position == .showAuthor:
         fields["author"] = fields["author"] ?? text
-      case "new-feed-url" where element.namespace == PodcastFeedParser.itunesNamespace:
+      case "new-feed-url" where element.isITunesTag:
         movedFeedURL = movedFeedURL ?? element.url(text)
       default:
         fields[element.name] = fields[element.name] ?? text
@@ -393,6 +392,11 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
 
     var isPodcastTag: Bool {
       namespace.map { PodcastFeedParser.podcastNamespaces.contains($0) } == true
+    }
+    /// Feeds spell the iTunes namespace's address in more than one way, as Apple's own
+    /// older examples did with DTDs/PodCast-1.0.dtd.
+    var isITunesTag: Bool {
+      namespace?.lowercased().hasSuffix("://www.itunes.com/dtds/podcast-1.0.dtd") == true
     }
     func url(_ value: String?) -> URL? { PodcastURL.https(value, relativeTo: baseURL) }
   }
