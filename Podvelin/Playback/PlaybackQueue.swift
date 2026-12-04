@@ -51,12 +51,15 @@ final class PlaybackQueue {
   func items(limit: Int?) -> [PlaybackQueueItem] {
     var references = upNext.items.map { ($0, true) }
     if let continuing {
+      // What Up Next plays, the context passes over when it gets there.
+      let queued = Set(upNext.items.map(\.episodeID))
       var state = continuing.state
       if continuing !== active, let place = place(of: continuing) {
         state = place.state
         references.append((place.entry.reference, false))
       }
       references += state.upcoming.map { ($0, false) }
+      references.removeAll { !$1 && queued.contains($0.episodeID) }
     }
     let shown = limit.map { references.prefix($0) } ?? references[...]
     let episodes = self.episodes(ids: Set(shown.map(\.0.episodeID)))
@@ -223,7 +226,9 @@ final class PlaybackQueue {
   /// Adds an episode to Up Next, first or last, while something plays. An episode already
   /// there moves, so it plays once.
   func enqueue(_ episode: Episode, first: Bool) -> Bool {
-    guard active?.state.current != nil else { return false }
+    guard let current = active?.state.current else { return false }
+    // The playing episode isn't also up next.
+    guard current.episodeID != episode.id else { return true }
     var items = upNext.items.filter { $0.episodeID != episode.id }
     let reference = PlaybackReference(id: UUID().uuidString, episodeID: episode.id)
     if first {
@@ -315,7 +320,24 @@ final class PlaybackQueue {
     guard let episode = episode(id: reference.episodeID) else { return false }
     start(episode, now: now)
     if upNext.following != following { upNext.following = following }
+    if let record = records.first(where: { $0.key == following }) {
+      passOver(episode.id, in: record)
+    }
     return true
+  }
+
+  /// Leaves an episode that played from Up Next out of the context that continues after it,
+  /// so it plays once: past it when it's the context's place, and out of its continuation.
+  private func passOver(_ episodeID: String, in record: PlaybackContextRecord) {
+    var state = record.state
+    if let place = place(of: record), place.entry.episode.id == episodeID {
+      state = place.state
+      guard advance(&state, now: state.updatedAt) else { return }
+    }
+    for reference in state.upcoming where reference.episodeID == episodeID {
+      _ = state.removeUpcoming(reference.id)
+    }
+    if state != record.state { record.state = state }
   }
 
   /// Records a position in the active context and on the episode itself. A place that
@@ -411,11 +433,17 @@ final class PlaybackQueue {
     episode(id: reference.episodeID).map { PlaybackEntry(episode: $0, id: reference.id) }
   }
 
-  /// Makes a context the one that plays. Playing it yourself also makes it what continues
-  /// after Up Next; `playQueued` restores what continues after this.
+  /// Makes a context the one that plays, and takes the episode it plays out of Up Next.
+  /// Playing it yourself also makes it what continues after Up Next; `playQueued` restores
+  /// what continues after this.
   private func activate(_ record: PlaybackContextRecord) {
     for other in records where other.isActive && other !== record { other.isActive = false }
     if !record.isActive { record.isActive = true }
     if upNext.following != nil { upNext.following = nil }
+    if let playing = record.state.current?.episodeID,
+      upNext.items.contains(where: { $0.episodeID == playing })
+    {
+      upNext.items.removeAll { $0.episodeID == playing }
+    }
   }
 }

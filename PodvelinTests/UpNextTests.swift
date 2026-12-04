@@ -70,6 +70,39 @@ struct UpNextTests {
     #expect(queue.items.map(\.entry.episode.id) == ["x", "y", "e2", "e3"])
   }
 
+  /// Queueing one of the show's own upcoming episodes plays it once: from Up Next, and the
+  /// show goes on after it.
+  @Test func queuedShowEpisodesPlayOnce() {
+    #expect(queue.enqueue(episodes[1], first: true))
+    #expect(queue.items.map(\.entry.episode.id) == ["e2", "e3"])
+    #expect(queue.advance())
+    #expect(queue.current?.episode.id == "e2")
+    #expect(queue.resumePoint(for: place)?.entry.episode.id == "e3")
+    #expect(queue.advance())
+    #expect(queue.activeContext == place && queue.current?.episode.id == "e3")
+  }
+
+  /// Choosing a queued episode of the show plays it once; the show passes over it later.
+  @Test func choosingAQueuedShowEpisodePlaysItOnce() throws {
+    #expect(queue.enqueue(episodes[2], first: false))
+    let item = try #require(queue.items.first)
+    #expect(queue.advance(to: item.id))
+    #expect(queue.current?.episode.id == "e3")
+    #expect(queue.items.map(\.entry.episode.id) == ["e1", "e2"])
+    #expect(queue.advance() && queue.current?.episode.id == "e1")
+    #expect(queue.advance() && queue.current?.episode.id == "e2")
+    #expect(queue.advance() && queue.current == nil)
+  }
+
+  /// An episode you play takes it out of Up Next, and the playing episode isn't queued.
+  @Test func playingAQueuedEpisodeTakesItOutOfUpNext() {
+    for episode in [x, y] { #expect(queue.enqueue(episode, first: false)) }
+    queue.start(x)
+    #expect(queue.items.map(\.entry.episode.id) == ["y"])
+    #expect(queue.enqueue(x, first: true))
+    #expect(queue.items.map(\.entry.episode.id) == ["y"])
+  }
+
   /// Playing something else keeps Up Next, which belongs to no show or playlist.
   @Test func upNextOutlastsPlayingSomethingElse() {
     #expect(queue.enqueue(x, first: false))
