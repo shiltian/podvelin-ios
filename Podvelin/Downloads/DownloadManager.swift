@@ -271,8 +271,10 @@ final class DownloadManager {
 
   fileprivate func stageMedia(_ task: URLSessionDownloadTask, temporaryURL: URL) {
     guard let id = transferID(task), let download = transferringDownload(id: id) else { return }
+    // A transfer resumed from where it stopped asks for the rest of the file, so its
+    // response is Partial Content, though the file it hands over is whole.
     guard let response = task.response as? HTTPURLResponse,
-      (200..<300).contains(response.statusCode), response.statusCode != 206,
+      (200..<300).contains(response.statusCode),
       response.url.map(PodcastURL.isPublicHTTPS) == true
     else {
       fail(download, String(localized: "The publisher could not provide the audio file."))
