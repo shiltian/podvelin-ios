@@ -112,6 +112,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private var deferredSections: [ObjectIdentifier: (CPListTemplate, [CPListSection])] = [:]
   private var liveLists: [LiveList] = []
   private var listLimit = 0
+  /// The car screen's scale, which list images are made for.
+  private var displayScale: CGFloat = 1
 
   func templateApplicationScene(
     _ templateApplicationScene: CPTemplateApplicationScene,
@@ -120,6 +122,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     disconnect()
     self.interfaceController = interfaceController
     listLimit = CPListTemplate.maximumItemCount
+    displayScale = max(1, interfaceController.carTraitCollection.displayScale)
     let home = list(String(localized: "Home"), empty: String(localized: "Loading Episodes"))
     let library = list(String(localized: "Library"), empty: String(localized: "Loading Library"))
     home.tabImage = UIImage(systemName: "house")
@@ -673,11 +676,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// Fills in a row's artwork from the shared artwork cache.
   private func loadArtwork(_ url: URL, into item: CPListItem) {
     let side = CPListItem.maximumImageSize
-    let pixels = Int(max(side.width, side.height) * 3)
-    Task { [weak item] in
-      guard let image = await ArtworkStore.shared.image(for: .init(url: url, maximumPixels: pixels))
-      else { return }
-      item?.setImage(UIImage(cgImage: image))
+    let request = ArtworkStore.Request(
+      url: url, side: max(side.width, side.height), scale: displayScale)
+    Task { [weak self, weak item] in
+      guard let image = await ArtworkStore.shared.image(for: request), let self else { return }
+      item?.setImage(UIImage(cgImage: image, scale: self.displayScale, orientation: .up))
     }
   }
 

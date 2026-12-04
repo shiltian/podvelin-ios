@@ -58,10 +58,7 @@ struct PodcastArtwork: View {
   }
 
   private var request: ArtworkStore.Request? {
-    guard let url else { return nil }
-    let pixels = ((size ?? 520) * displayScale).rounded(.up)
-    let maximum = [128, 256, 512, 1_024].first { CGFloat($0) >= pixels } ?? 1_024
-    return .init(url: url, maximumPixels: maximum)
+    url.map { ArtworkStore.Request(url: $0, side: size ?? 520, scale: displayScale) }
   }
 
   private var placeholder: some View {

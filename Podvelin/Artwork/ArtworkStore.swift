@@ -120,3 +120,15 @@ actor ArtworkStore {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
 }
+
+extension ArtworkStore.Request {
+  /// The sizes artwork is made at, so artwork shown at similar sizes, such as in an iPhone row
+  /// and a CarPlay row, is made once.
+  private static let pixelSizes = [128, 256, 512, 1_024]
+
+  /// Artwork shown `side` points wide on a screen of `scale`.
+  init(url: URL, side: CGFloat, scale: CGFloat) {
+    let pixels = side * scale
+    self.init(url: url, maximumPixels: Self.pixelSizes.first { CGFloat($0) >= pixels } ?? 1_024)
+  }
+}
