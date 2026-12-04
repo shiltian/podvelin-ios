@@ -23,7 +23,8 @@ actor ArtworkStore {
 
   private let cache: URLCache
   private let http: PodcastHTTPClient
-  private let images = NSCache<NSString, ImageBox>()
+  /// `NSCache` is thread-safe, so the images it keeps are read without waiting for the store.
+  nonisolated(unsafe) private let images = NSCache<NSString, ImageBox>()
   private var inflight: [Request: Task<CGImage?, Never>] = [:]
   private var sources: [URL: Task<Data?, Never>] = [:]
 
@@ -45,8 +46,14 @@ actor ArtworkStore {
     images.totalCostLimit = 32 * 1_024 * 1_024
   }
 
+  /// The image made for a request, if it's still kept in memory. It's read without waiting, so
+  /// a list can show artwork it has shown before as it shows its rows.
+  nonisolated func cachedImage(for request: Request) -> CGImage? {
+    images.object(forKey: request.cacheKey)?.image
+  }
+
   func image(for request: Request) async -> CGImage? {
-    if let hit = images.object(forKey: request.cacheKey) { return hit.image }
+    if let hit = cachedImage(for: request) { return hit }
     if let running = inflight[request] { return await running.value }
 
     let task = Task<CGImage?, Never>(priority: .utility) {

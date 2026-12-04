@@ -691,8 +691,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  /// Shows a row's artwork from the shared artwork cache, or its symbol. Until the artwork
-  /// loads, its placeholder keeps its place, so the row is as tall before it loads as after.
+  /// Shows a row's artwork from the shared artwork cache, or its symbol. Artwork kept in memory
+  /// shows at once. Other artwork's placeholder keeps its place until it loads, so the row is
+  /// as tall before it loads as after.
   private func showImage(of content: ListRow.Content, in item: CPListItem) {
     let request = content.artwork?.url.map {
       ArtworkStore.Request(url: $0, side: artworkSide, scale: displayScale)
@@ -703,14 +704,23 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       item.setImage(content.symbol.flatMap(UIImage.init(systemName:)))
       return
     }
+    if let image = request.flatMap({ ArtworkStore.shared.cachedImage(for: $0) }) {
+      item.setImage(carImage(image))
+      return
+    }
     item.setImage(placeholder(for: artwork.title))
     guard let request else { return }
     Task { [weak self, weak item] in
       guard let image = await ArtworkStore.shared.image(for: request), let self, let item,
         item.userInfo as? ArtworkStore.Request == request
       else { return }
-      item.setImage(UIImage(cgImage: image, scale: self.displayScale, orientation: .up))
+      item.setImage(self.carImage(image))
     }
+  }
+
+  /// Artwork made for the car screen.
+  private func carImage(_ image: CGImage) -> UIImage {
+    UIImage(cgImage: image, scale: displayScale, orientation: .up)
   }
 
   /// The placeholder iPhone draws for a show's artwork, made for the car screen.

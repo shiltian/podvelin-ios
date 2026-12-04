@@ -62,4 +62,24 @@ struct ArtworkStoreTests {
       CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
     #expect(properties[kCGImagePropertyPixelWidth] as? Int == 2_048)
   }
+
+  /// Artwork kept in memory is read without waiting, so a CarPlay list shows it as it shows
+  /// its rows, and artwork shown at similar sizes, as on the Home shelf and in CarPlay, is
+  /// made once.
+  @Test func keptArtworkIsReadWithoutWaiting() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let cache = URLCache(
+      memoryCapacity: 1_024 * 1_024, diskCapacity: 256 * 1_024 * 1_024, directory: directory)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LargeArtworkServer.self]
+    let store = ArtworkStore(cache: cache, configuration: configuration)
+    let url = URL(string: "https://example.com/artwork.tiff")!
+    let shelf = ArtworkStore.Request(url: url, side: 76, scale: 3)
+    let carPlay = ArtworkStore.Request(url: url, side: 44, scale: 3)
+
+    #expect(store.cachedImage(for: carPlay) == nil)
+    let made = try #require(await store.image(for: shelf))
+    #expect(store.cachedImage(for: carPlay) === made)
+  }
 }
