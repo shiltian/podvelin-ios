@@ -2,6 +2,7 @@ import CarPlay
 import OSLog
 import Observation
 import SwiftData
+import SwiftUI
 import UIKit
 
 @MainActor
@@ -47,13 +48,30 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       let title: String
       var detail: String? = nil
       var symbol: String? = nil
-      var artwork: URL? = nil
+      var artwork: Artwork? = nil
       var disclosure = false
       var isPlaying = false
     }
 
     let content: Content
     let action: (CarPlaySceneDelegate, @escaping () -> Void) -> Void
+  }
+
+  /// A row's artwork, and the show its placeholder is drawn for, as on iPhone. The placeholder
+  /// keeps the artwork's place while it loads, or shows when there's none.
+  private struct Artwork: Equatable {
+    let url: URL?
+    let title: String
+
+    init(_ episode: Episode) {
+      url = episode.artworkURL
+      title = episode.showTitle
+    }
+
+    init(_ show: Show) {
+      url = show.artworkURL
+      title = show.title
+    }
   }
 
   private struct RowGroup {
@@ -114,6 +132,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private var listLimit = 0
   /// The car screen's scale, which list images are made for.
   private var displayScale: CGFloat = 1
+  /// Artwork placeholders made for the car screen, by their color.
+  private var placeholders: [Color: UIImage] = [:]
 
   func templateApplicationScene(
     _ templateApplicationScene: CPTemplateApplicationScene,
@@ -181,6 +201,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     playbackRequest = nil
     deferredSections.removeAll()
     liveLists.removeAll()
+    placeholders.removeAll()
     interfaceController = nil
     CPNowPlayingTemplate.shared.remove(self)
     CPNowPlayingTemplate.shared.isUpNextButtonEnabled = false
@@ -285,7 +306,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         ListRow.Content(
           id: point, title: point.episode.title,
           detail: model.contextName(point.context) ?? point.episode.showTitle,
-          artwork: point.episode.artworkURL),
+          artwork: Artwork(point.episode)),
         target: .continuation(point))
     }
     let resumed = Set(continuing.map(\.episode.id))
@@ -313,7 +334,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       fetch(LibraryQuery.followedShows).prefix(listLimit).map { show in
         row(
           ListRow.Content(
-            id: show.id, title: show.title, detail: show.author, artwork: show.artworkURL,
+            id: show.id, title: show.title, detail: show.author, artwork: Artwork(show),
             disclosure: true)
         ) { $0.open(show) }
       }
@@ -351,7 +372,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let orders = model.library.orders(for: show)
     let episodes = show.episodes(in: orders.display, limit: listLimit - 1).map { episode in
       playbackRow(
-        ListRow.Content(id: episode.id, title: episode.title, artwork: episode.artworkURL),
+        ListRow.Content(id: episode.id, title: episode.title, artwork: Artwork(episode)),
         target: .occurrence(episode, PlaybackOccurrence(context: context, entryID: episode.id)))
     }
     return placeGroups(
@@ -376,7 +397,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       return playbackRow(
         ListRow.Content(
           id: item.id, title: episode.title, detail: episode.showTitle,
-          artwork: episode.artworkURL),
+          artwork: Artwork(episode)),
         target: .occurrence(
           episode, PlaybackOccurrence(context: context, entryID: item.id.uuidString)))
     }
@@ -420,7 +441,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     playbackRow(
       ListRow.Content(
         id: episode.id, title: episode.title, detail: episode.showTitle,
-        artwork: episode.artworkURL),
+        artwork: Artwork(episode)),
       target: .episode(episode))
   }
 
@@ -455,7 +476,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       return playbackRow(
         ListRow.Content(
           id: queued.id, title: episode.title, detail: episode.showTitle,
-          artwork: episode.artworkURL),
+          artwork: Artwork(episode)),
         target: .queued(queued))
     }
   }
@@ -638,10 +659,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func item(for row: ListRow) -> CPListItem {
     let content = row.content
-    let item = CPListItem(
-      text: content.title, detailText: content.detail,
-      image: content.symbol.flatMap(UIImage.init(systemName:)))
-    if let artwork = content.artwork { loadArtwork(artwork, into: item) }
+    let item = CPListItem(text: content.title, detailText: content.detail, image: nil)
+    showImage(of: content, in: item)
     configure(item, for: row)
     return item
   }
@@ -652,8 +671,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     if content.title != old.title { item.setText(content.title) }
     if content.detail != old.detail { item.setDetailText(content.detail) }
     if content.symbol != old.symbol || content.artwork != old.artwork {
-      item.setImage(content.symbol.flatMap(UIImage.init(systemName:)))
-      if let artwork = content.artwork { loadArtwork(artwork, into: item) }
+      showImage(of: content, in: item)
     }
     configure(item, for: row)
   }
@@ -673,15 +691,43 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  /// Fills in a row's artwork from the shared artwork cache.
-  private func loadArtwork(_ url: URL, into item: CPListItem) {
-    let side = CPListItem.maximumImageSize
-    let request = ArtworkStore.Request(
-      url: url, side: max(side.width, side.height), scale: displayScale)
-    Task { [weak self, weak item] in
-      guard let image = await ArtworkStore.shared.image(for: request), let self else { return }
-      item?.setImage(UIImage(cgImage: image, scale: self.displayScale, orientation: .up))
+  /// Shows a row's artwork from the shared artwork cache, or its symbol. Until the artwork
+  /// loads, its placeholder keeps its place, so the row is as tall before it loads as after.
+  private func showImage(of content: ListRow.Content, in item: CPListItem) {
+    let request = content.artwork?.url.map {
+      ArtworkStore.Request(url: $0, side: artworkSide, scale: displayScale)
     }
+    // Artwork an earlier load brings once the row shows something else isn't shown.
+    item.userInfo = request
+    guard let artwork = content.artwork else {
+      item.setImage(content.symbol.flatMap(UIImage.init(systemName:)))
+      return
+    }
+    item.setImage(placeholder(for: artwork.title))
+    guard let request else { return }
+    Task { [weak self, weak item] in
+      guard let image = await ArtworkStore.shared.image(for: request), let self, let item,
+        item.userInfo as? ArtworkStore.Request == request
+      else { return }
+      item.setImage(UIImage(cgImage: image, scale: self.displayScale, orientation: .up))
+    }
+  }
+
+  /// The placeholder iPhone draws for a show's artwork, made for the car screen.
+  private func placeholder(for title: String) -> UIImage? {
+    let color = PodcastArtwork.placeholderColor(for: title)
+    if let image = placeholders[color] { return image }
+    let renderer = ImageRenderer(
+      content: PodcastArtwork(url: nil, title: title, size: artworkSide, corner: 0))
+    renderer.scale = displayScale
+    placeholders[color] = renderer.uiImage
+    return placeholders[color]
+  }
+
+  /// The side of the square a row's artwork fills, in points.
+  private var artworkSide: CGFloat {
+    let size = CPListItem.maximumImageSize
+    return max(size.width, size.height)
   }
 
   private func show(_ template: CPTemplate) {
