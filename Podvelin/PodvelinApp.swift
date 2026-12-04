@@ -60,6 +60,9 @@ final class PodvelinDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
   private func refreshShows(task: BGAppRefreshTask) {
     let work = Task {
+      // Transfers the system kept are picked up first, as on launch, so ones the refresh
+      // removes are also stopped.
+      await model.downloads.reconcile()
       await model.refreshFollowedShows(automationOnly: true)
       await Self.scheduleRefresh(ifNeeded: model.automation.needsBackgroundRefresh)
       task.setTaskCompleted(success: !Task.isCancelled)
