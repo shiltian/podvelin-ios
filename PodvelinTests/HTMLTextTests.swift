@@ -11,6 +11,12 @@ struct HTMLTextTests {
     #expect(HTMLText.plain(html, limit: 100) == "First & bold line\n\nSecond’s")
   }
 
+  /// Named characters other languages and symbols use read as the characters.
+  @Test func decodesLatinAndSymbolEntities() {
+    let html = "Caf&eacute; &laquo;Gr&uuml;&szlig;e&raquo; &euro;5&trade; &yuml;&nbsp;&iexcl;"
+    #expect(HTMLText.plain(html, limit: 100) == "Café «Grüße» €5™ ÿ ¡")
+  }
+
   @Test func markdownKeepsWebLinksAndEscapesText() {
     let html = """
       <p>See <a href="https://example.com/a(b)">the *notes*</a> and \

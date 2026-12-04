@@ -134,9 +134,32 @@ enum HTMLText {
   private static let markdownSyntax: Set<Character> = [
     "\\", "`", "*", "_", "[", "]", "<", ">", "#",
   ]
-  private static let namedEntities = [
-    "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
-    "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "ndash": "–", "mdash": "—",
-    "hellip": "…", "bull": "•", "copy": "©", "lrm": "\u{200E}", "rlm": "\u{200F}",
-  ]
+  /// HTML's named characters that feeds use: the Latin-1 ones, as in "Caf&eacute;", and
+  /// common punctuation and symbols. A no-break space reads as a space.
+  private static let namedEntities: [String: String] = {
+    // Latin-1's names, in order from U+00A0.
+    let latin1 = """
+      nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr \
+      deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 \
+      iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave \
+      Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute \
+      Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave \
+      eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml \
+      divide oslash ugrave uacute ucirc uuml yacute thorn yuml
+      """
+    var names = [String: String]()
+    for (offset, name) in latin1.split(separator: " ").enumerated() {
+      names[String(name)] = String(Character(Unicode.Scalar(UInt8(0xA0 + offset))))
+    }
+    names.merge(
+      [
+        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
+        "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "sbquo": "‚", "bdquo": "„",
+        "lsaquo": "‹", "rsaquo": "›", "ndash": "–", "mdash": "—", "hellip": "…", "bull": "•",
+        "dagger": "†", "Dagger": "‡", "permil": "‰", "prime": "′", "Prime": "″", "euro": "€",
+        "trade": "™", "OElig": "Œ", "oelig": "œ", "Scaron": "Š", "scaron": "š", "Yuml": "Ÿ",
+        "ensp": " ", "emsp": " ", "thinsp": " ", "lrm": "\u{200E}", "rlm": "\u{200F}",
+      ], uniquingKeysWith: { _, named in named })
+    return names
+  }()
 }
