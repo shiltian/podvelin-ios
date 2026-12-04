@@ -37,6 +37,26 @@ struct PlaybackControllerTests {
     #expect(playback.defaultRate == 1.25)
   }
 
+  /// Deleting the playing playlist but keeping listening keeps the episode as it was, on its
+  /// own, with its sleep timer.
+  @Test func keepListeningAfterDeletingThePlaylist() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let episode = Episode(Fixtures.episode("e1", published: .now), show: nil)
+    context.insert(episode)
+    let playlist = PlaybackContextID.playlist(UUID())
+    let playback = controller(
+      in: context, starting: [PlaybackEntry(episode: episode, id: "item")], at: "item",
+      as: playlist, position: 30)
+    playback.sleepAtEpisodeEnd()
+
+    playback.removeContext(playlist, continueEpisode: true)
+    #expect(playback.context == .episode("e1") && playback.isLoaded(.episode(episode)))
+    #expect(playback.position == 30)
+    #expect(playback.sleepTimer.stopsAtEpisodeEnd)
+    #expect(playback.queue.record(for: playlist) == nil)
+  }
+
   /// A queued episode, once chosen, is what's loaded, as CarPlay waits for it to be.
   @Test func chosenQueueItemIsLoaded() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)

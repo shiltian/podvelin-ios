@@ -221,16 +221,20 @@ final class PlaybackController {
     guard queue.record(for: context) != nil else { return }
     let isActive = queue.activeContext == context
     if isActive { checkpoint() }
-    let shouldPlay = isPlaybackRequested
     queue.removeContext(context)
     guard isActive else {
       save()
       return
     }
     if continueEpisode, let episode = currentEpisode {
+      // The episode keeps playing as it was, now on its own.
       queue.start(episode, position: confirmedPosition)
+      self.context = queue.activeContext
+      currentEntryID = queue.current?.id
+      save()
+      return
     }
-    activateSelection(autoplay: shouldPlay && continueEpisode)
+    activateSelection(autoplay: false)
   }
 
   // MARK: Queue
