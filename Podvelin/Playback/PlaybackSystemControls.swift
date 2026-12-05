@@ -67,9 +67,7 @@ final class PlaybackSystemControls {
     guard updated != details else { return false }
     let previous = details
     details = updated
-    artworkTask?.cancel()
-    let artwork =
-      previous?.artworkURL == updated.artworkURL ? info[MPMediaItemPropertyArtwork] : nil
+    let artwork = info[MPMediaItemPropertyArtwork]
     if previous?.id != updated.id { info.removeAll() }
     info[MPMediaItemPropertyTitle] = updated.title
     // The show appears once; CarPlay and the Lock Screen would repeat an album title too.
@@ -78,24 +76,40 @@ final class PlaybackSystemControls {
     info[MPNowPlayingInfoPropertyMediaType] =
       updated.isVideo
       ? MPNowPlayingInfoMediaType.video.rawValue : MPNowPlayingInfoMediaType.audio.rawValue
-    info[MPMediaItemPropertyArtwork] = nil
-    if let artwork {
-      info[MPMediaItemPropertyArtwork] = artwork
-    } else if let url = episode.artworkURL {
-      artworkTask = Task { [weak self] in
-        let artwork = await ArtworkStore.shared.artwork(for: .init(url: url, maximumPixels: 512))
-        guard let self, !Task.isCancelled, let artwork else { return }
-        let image = UIImage(cgImage: artwork.image)
-        // MediaPlayer requests this immutable image from its own queue.
-        self.info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) {
-          @Sendable _ in
-          image
-        }
-        self.nowPlaying.nowPlayingInfo = self.info
-      }
-    }
+    info[MPMediaItemPropertyArtwork] = artwork
+    if previous?.artworkURL != updated.artworkURL { showArtwork(at: updated.artworkURL) }
     setCommandsEnabled(true)
     return true
+  }
+
+  /// Shows artwork made at the size the player shows it, at once if it's in memory. Until other
+  /// artwork loads, the artwork shown stays, so Now Playing doesn't show its placeholder in
+  /// between.
+  private func showArtwork(at url: URL?) {
+    artworkTask?.cancel()
+    guard let url else {
+      info[MPMediaItemPropertyArtwork] = nil
+      return
+    }
+    let request = ArtworkStore.Request(
+      url: url, maximumPixels: ArtworkStore.Request.largestPixelSize)
+    if let made = ArtworkStore.shared.cachedArtwork(for: request) {
+      info[MPMediaItemPropertyArtwork] = Self.mediaArtwork(made.image)
+      return
+    }
+    artworkTask = Task { [weak self] in
+      let made = await ArtworkStore.shared.artwork(for: request)
+      guard let self, !Task.isCancelled else { return }
+      // Artwork that can't be loaded isn't shown, nor the artwork it replaces.
+      self.info[MPMediaItemPropertyArtwork] = made.map { Self.mediaArtwork($0.image) }
+      self.nowPlaying.nowPlayingInfo = self.info
+    }
+  }
+
+  private static func mediaArtwork(_ image: CGImage) -> MPMediaItemArtwork {
+    let image = UIImage(cgImage: image)
+    // MediaPlayer requests this immutable image from its own queue.
+    return MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
   }
 
   func update(position: Double, duration: Double, rate: Double, playing: Bool) {

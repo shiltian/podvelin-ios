@@ -226,8 +226,8 @@ actor ArtworkStore {
 }
 
 extension ArtworkStore.Request {
-  /// The largest size artwork is shown at.
-  fileprivate static let largestPixelSize = 1_024
+  /// The largest size artwork is shown at, as in the player and on the Lock Screen.
+  static let largestPixelSize = 1_024
   /// The sizes artwork is made at, so artwork shown at similar sizes, such as in an iPhone row
   /// and a CarPlay row, is made once, while none is made at much more than it's shown.
   private static let pixelSizes = [128, 256, 384, 512, 768, largestPixelSize]
