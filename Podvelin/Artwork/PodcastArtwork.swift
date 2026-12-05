@@ -48,15 +48,22 @@ struct PodcastArtwork: View {
       .accessibilityHidden(true)
       .task(id: request) {
         guard !Task.isCancelled else { return }
-        if loaded?.request.url != request?.url || request == nil {
+        guard let request else {
+          loaded = nil
+          onTintChange?(nil)
+          return
+        }
+        guard loaded?.request != request else { return }
+        let artwork = await ArtworkStore.shared.artwork(for: request)
+        guard !Task.isCancelled else { return }
+        if let artwork {
+          loaded = Loaded(request: request, artwork: artwork)
+          onTintChange?(artwork.tint)
+        } else if loaded?.request.url != request.url {
+          // Artwork that can't be loaded shows its placeholder, not the artwork it replaces.
           loaded = nil
           onTintChange?(nil)
         }
-        guard let request, loaded?.request != request else { return }
-        guard let artwork = await ArtworkStore.shared.artwork(for: request), !Task.isCancelled
-        else { return }
-        loaded = Loaded(request: request, artwork: artwork)
-        onTintChange?(artwork.tint)
       }
   }
 
@@ -64,11 +71,13 @@ struct PodcastArtwork: View {
     url.map { ArtworkStore.Request(url: $0, side: size ?? 520, scale: displayScale) }
   }
 
-  /// The artwork loaded for this view, or else the artwork kept in memory, so artwork shown
-  /// before shows at once when its view is made again, instead of after its placeholder.
+  /// The artwork for a request, as loaded for this view or kept in memory, so artwork shown
+  /// before shows at once when its view is made again. Until it's ready, the artwork this view
+  /// showed stays, so a view whose artwork changes doesn't show its placeholder in between.
   private func shownArtwork(for request: ArtworkStore.Request?) -> ArtworkStore.Artwork? {
-    if let loaded, loaded.request.url == request?.url { return loaded.artwork }
-    return request.flatMap { ArtworkStore.shared.cachedArtwork(for: $0) }
+    guard let request else { return nil }
+    if let loaded, loaded.request == request { return loaded.artwork }
+    return ArtworkStore.shared.cachedArtwork(for: request) ?? loaded?.artwork
   }
 
   private var placeholder: some View {

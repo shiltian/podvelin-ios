@@ -671,7 +671,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     if content.title != old.title { item.setText(content.title) }
     if content.detail != old.detail { item.setDetailText(content.detail) }
     if content.symbol != old.symbol || content.artwork != old.artwork {
-      showImage(of: content, in: item)
+      showImage(of: content, in: item, replacing: old)
     }
     configure(item, for: row)
   }
@@ -692,9 +692,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   /// Shows a row's artwork from the shared artwork cache, or its symbol. Artwork kept in memory
-  /// shows at once. Other artwork's placeholder keeps its place until it loads, so the row is
-  /// as tall before it loads as after.
-  private func showImage(of content: ListRow.Content, in item: CPListItem) {
+  /// shows at once. Until other artwork loads, the artwork the row showed stays, as on iPhone,
+  /// or else its placeholder keeps its place, so the row is as tall before it loads as after.
+  private func showImage(
+    of content: ListRow.Content, in item: CPListItem, replacing old: ListRow.Content? = nil
+  ) {
     let request = content.artwork?.url.map {
       ArtworkStore.Request(url: $0, side: artworkSide, scale: displayScale)
     }
@@ -704,17 +706,25 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       item.setImage(content.symbol.flatMap(UIImage.init(systemName:)))
       return
     }
-    if let artwork = request.flatMap({ ArtworkStore.shared.cachedArtwork(for: $0) }) {
-      item.setImage(carImage(artwork.image))
+    guard let request else {
+      item.setImage(placeholder(for: artwork.title))
       return
     }
-    item.setImage(placeholder(for: artwork.title))
-    guard let request else { return }
+    if let made = ArtworkStore.shared.cachedArtwork(for: request) {
+      item.setImage(carImage(made.image))
+      return
+    }
+    let keepsShownArtwork = old?.artwork?.url != nil
+    if !keepsShownArtwork { item.setImage(placeholder(for: artwork.title)) }
     Task { [weak self, weak item] in
-      guard let artwork = await ArtworkStore.shared.artwork(for: request), let self, let item,
-        item.userInfo as? ArtworkStore.Request == request
-      else { return }
-      item.setImage(self.carImage(artwork.image))
+      let made = await ArtworkStore.shared.artwork(for: request)
+      guard let self, let item, item.userInfo as? ArtworkStore.Request == request else { return }
+      if let made {
+        item.setImage(self.carImage(made.image))
+      } else if keepsShownArtwork {
+        // Artwork that can't be loaded shows its placeholder, not the artwork it replaces.
+        item.setImage(self.placeholder(for: artwork.title))
+      }
     }
   }
 
