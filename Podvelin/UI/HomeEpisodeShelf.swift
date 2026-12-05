@@ -173,7 +173,8 @@ struct HomeContinuationCard: View {
       : AnyLayout(HStackLayout(alignment: .top, spacing: 11))
     layout {
       NavigationLink(value: route) {
-        PodcastArtwork(url: episode.effectiveArtworkURL, title: episode.showTitle, size: 76, corner: 9)
+        PodcastArtwork(
+          url: episode.effectiveArtworkURL, title: episode.showTitle, size: 76, corner: 9)
       }
       .buttonStyle(.plain)
       .accessibilityHidden(true)
