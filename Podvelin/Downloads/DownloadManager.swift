@@ -13,6 +13,8 @@ final class DownloadManager {
   private static let automaticLimit = 4
   /// A failed automatic download isn't retried on every refresh.
   private static let automaticRetryDelay: TimeInterval = 6 * 3_600
+  /// How long reconciliation waits for the system to deliver restored transfers.
+  private static let interruptionGracePeriod = Duration.seconds(1)
   private static let log = Logger(category: "Downloads")
 
   private let context: ModelContext
@@ -30,6 +32,7 @@ final class DownloadManager {
   /// late, and its file is kept.
   private var presumedInterrupted: Set<UUID> = []
   private var reconciling = false
+  private var interruptionCheck: Task<Void, Never>?
   private lazy var delegate = TransferDelegate(manager: self)
   private lazy var mediaSession = URLSession(
     configuration: Self.configuration(Self.mediaSessionID), delegate: delegate,
@@ -213,7 +216,9 @@ final class DownloadManager {
 
   /// Matches live transfers to their records, marks files that disappeared, and removes
   /// files no record refers to. Transfers and files are only canceled or deleted against a
-  /// complete list of records from the durable store.
+  /// complete list of records from the durable store. It returns once transfers are matched,
+  /// so work after it that removes downloads also stops their transfers, and marks downloads
+  /// whose transfers didn't come back a moment later.
   func reconcile() async {
     guard ownsFiles, !reconciling else { return }
     reconciling = true
@@ -243,12 +248,21 @@ final class DownloadManager {
       download.failureReason = String(localized: "The offline file is unavailable.")
     }
     await removeFiles(notReferencedAmong: Self.files(in: mediaDirectory))
+    try? save()
 
-    // Give pending delegate callbacks a moment to deliver restored tasks before treating a
-    // missing task as interrupted, as happens after a force quit. A callback that comes
-    // later still restores the download.
-    try? await Task.sleep(for: .seconds(1))
-    guard !Task.isCancelled, let current = inventory() else { return }
+    // Pending delegate callbacks get a moment to deliver restored tasks before a missing task
+    // is taken as interrupted, as happens after a force quit. A callback that comes later
+    // still restores the download.
+    interruptionCheck?.cancel()
+    interruptionCheck = Task { [weak self] in
+      try? await Task.sleep(for: Self.interruptionGracePeriod)
+      guard !Task.isCancelled else { return }
+      self?.markInterruptedTransfers()
+    }
+  }
+
+  private func markInterruptedTransfers() {
+    guard let current = inventory() else { return }
     for download in current where download.status == .transferring && tasks[download.id] == nil {
       if validate(download) == nil {
         presumedInterrupted.insert(download.id)
