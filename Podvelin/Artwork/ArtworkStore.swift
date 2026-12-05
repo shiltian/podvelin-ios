@@ -86,7 +86,24 @@ actor ArtworkStore {
   /// The color of each artwork, which is the same at every size it's made at.
   nonisolated(unsafe) private let tints = NSCache<NSURL, TintBox>()
   private var inflight: [Request: Task<Artwork?, Never>] = [:]
-  private var sources: [URL: Task<Data?, Never>] = [:]
+  private var sources: [URL: Task<Source, Never>] = [:]
+  /// Artwork that can't be shown, as when it's gone or isn't an image, so it isn't downloaded
+  /// again each time it's shown. Artwork that couldn't be reached is tried again.
+  private var unavailable: Set<URL> = []
+
+  /// What loading artwork found.
+  private enum Source: Sendable {
+    case image(Data)
+    /// The server couldn't be reached or couldn't answer for now.
+    case unreachable
+    /// The server answered with an error, or with something that isn't an image.
+    case unavailable
+
+    var image: Data? {
+      guard case .image(let data) = self else { return nil }
+      return data
+    }
+  }
 
   private final class ArtworkBox: Sendable {
     let artwork: Artwork
@@ -150,22 +167,32 @@ actor ArtworkStore {
   /// cache, is kept scaled down instead, so it's quick to show again and isn't downloaded each
   /// time it's shown.
   private func source(for url: URL) async -> Data? {
-    if let running = sources[url] { return await running.value }
-    let task = Task<Data?, Never>(priority: .utility) { [http, cache] in
+    guard !unavailable.contains(url) else { return nil }
+    if let running = sources[url] { return await running.value.image }
+    let task = Task<Source, Never>(priority: .utility) { [http, cache] in
       let request = URLRequest(url: url)
-      guard let response = try? await http.fetch(request, limit: Self.maximumSourceBytes),
-        let source = Self.imageSource(from: response.data)
-      else { return nil }
-      guard Self.isOversized(source, bytes: response.data.count) else { return response.data }
-      guard let scaled = await Self.scaledDown(response.data) else { return nil }
+      let response: PodcastHTTPClient.Response
+      do {
+        response = try await http.fetch(request, limit: Self.maximumSourceBytes)
+      } catch let error as PodcastServiceError where !error.isUnreachable {
+        return .unavailable
+      } catch {
+        return .unreachable
+      }
+      guard let source = Self.imageSource(from: response.data) else { return .unavailable }
+      guard Self.isOversized(source, bytes: response.data.count) else {
+        return .image(response.data)
+      }
+      guard let scaled = await Self.scaledDown(response.data) else { return .unavailable }
       cache.storeCachedResponse(
         CachedURLResponse(response: response.http, data: scaled), for: request)
-      return scaled
+      return .image(scaled)
     }
     sources[url] = task
-    let data = await task.value
+    let source = await task.value
     sources[url] = nil
-    return data
+    if case .unavailable = source { unavailable.insert(url) }
+    return source.image
   }
 
   private static func imageSource(from data: Data) -> CGImageSource? {

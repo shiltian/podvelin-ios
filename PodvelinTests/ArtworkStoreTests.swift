@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
@@ -38,6 +39,41 @@ private final class ArtworkServer: URLProtocol {
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .allowed)
     client?.urlProtocol(self, didLoad: type == .tiff ? Self.tiff : Self.jpeg)
     client?.urlProtocolDidFinishLoading(self)
+  }
+
+  override func stopLoading() {}
+}
+
+/// Serves artwork that fails by its name: missing, not an image, or unreachable. It counts
+/// the requests that reach it for each name.
+private final class FailingArtworkServer: URLProtocol {
+  static let requests = Mutex<[String: Int]>([:])
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  override func startLoading() {
+    let url = request.url!
+    let name = url.deletingPathExtension().lastPathComponent
+    // Without a server, the client answers from the cache, which has none of these.
+    guard request.cachePolicy != .returnCacheDataDontLoad else {
+      client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+      return
+    }
+    Self.requests.withLock { $0[name, default: 0] += 1 }
+    func respond(_ status: Int, _ body: Data) {
+      let response = HTTPURLResponse(
+        url: url, statusCode: status, httpVersion: "HTTP/1.1",
+        headerFields: ["Content-Type": "image/jpeg"])!
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: body)
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    switch name {
+    case "missing": respond(404, Data())
+    case "text": respond(200, Data("not an image".utf8))
+    default: client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+    }
   }
 
   override func stopLoading() {}
@@ -98,6 +134,24 @@ struct ArtworkStoreTests {
   func makesArtworkNearTheSizeItsShown(side: CGFloat, scale: CGFloat, pixels: Int) {
     let url = URL(string: "https://example.com/artwork.jpeg")!
     #expect(ArtworkStore.Request(url: url, side: side, scale: scale).maximumPixels == pixels)
+  }
+
+  /// Artwork that's gone or isn't an image isn't downloaded again each time it's shown, while
+  /// artwork that couldn't be reached is tried again.
+  @Test func unavailableArtworkIsntDownloadedAgain() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [FailingArtworkServer.self]
+    let store = ArtworkStore(cache: cache, configuration: configuration)
+
+    for name in ["missing", "text", "unreachable"] {
+      let url = URL(string: "https://example.com/\(name).jpeg")!
+      for _ in 0..<2 {
+        #expect(await store.artwork(for: .init(url: url, maximumPixels: 256)) == nil)
+      }
+    }
+    #expect(
+      FailingArtworkServer.requests.withLock { $0 } == ["missing": 1, "text": 1, "unreachable": 2])
   }
 
   /// Artwork kept in memory is read without waiting, so a CarPlay list shows it as it shows
