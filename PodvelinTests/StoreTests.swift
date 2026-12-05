@@ -587,6 +587,30 @@ struct StoreTests {
     #expect(await reader.validators(for: Fixtures.show.id)?.etag == "2")
   }
 
+  /// A refresh reports a show only when its feed changes the show's episodes or their order,
+  /// so what plays after them isn't rebuilt from all of its episodes for an unchanged feed.
+  @Test func refreshReportsShowsWhoseEpisodesChange() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let catalog = CatalogStore(context: container.mainContext)
+    var reported: [String] = []
+    catalog.onEpisodesChange = { reported.append($0) }
+    let first = PodcastFeed(show: Fixtures.show, episodes: [Fixtures.episode("a", published: .now)])
+    #expect(try await catalog.apply(await update(first, reading: container)) == nil)
+    #expect(reported == [Fixtures.show.id])
+
+    #expect(try await catalog.apply(await update(first, reading: container)) == nil)
+    #expect(reported.count == 1)
+
+    var serial = Fixtures.show
+    serial.isSerial = true
+    let reordered = PodcastFeed(show: serial, episodes: first.episodes)
+    #expect(try await catalog.apply(await update(reordered, reading: container)) == nil)
+    let added = PodcastFeed(
+      show: serial, episodes: first.episodes + [Fixtures.episode("b", published: .now)])
+    #expect(try await catalog.apply(await update(added, reading: container)) == nil)
+    #expect(reported.count == 3)
+  }
+
   /// An episode without artwork of its own shows its show's, even once that changes, as does
   /// one stored with the show's artwork as its own, as episodes were before they kept only
   /// their own.

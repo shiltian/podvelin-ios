@@ -39,6 +39,9 @@ struct FeedUpdate: Sendable {
     missing = stored.keys.filter { !listed.contains($0) }
     self.validation = validation
   }
+
+  /// Whether the feed adds, changes, or drops stored episodes.
+  var changesEpisodes: Bool { !added.isEmpty || !changed.isEmpty || !missing.isEmpty }
 }
 
 /// Reads the catalog off the main thread. Each call reads in a context of its own, so it
@@ -100,6 +103,9 @@ final class CatalogStore {
 
   private let context: ModelContext
   private let referencedEpisodeIDs: () -> Set<String>
+  /// Told a show's identifier when a feed changes its episodes or their order, so what plays
+  /// after them can follow.
+  var onEpisodesChange: ((String) -> Void)?
 
   init(context: ModelContext, referencedEpisodeIDs: @escaping () -> Set<String> = { [] }) {
     self.context = context
@@ -149,6 +155,8 @@ final class CatalogStore {
     let owner = records.identifier(for: update.show, resolvedURL: nil)
     guard owner == update.show.id else { return owner }
     let show = records.show(id: owner) ?? records.insert(update.show)
+    // A serial show's episodes play in sequence.
+    let reorders = show.isSerial != update.show.isSerial
     show.update(from: update.show)
     records.addAlias(for: update.validation.requestedURL, to: show.id, replacing: true)
     records.addAlias(for: show.feedURL, to: show.id, replacing: false)
@@ -181,6 +189,7 @@ final class CatalogStore {
     show.etag = update.validation.etag
     show.lastModified = update.validation.lastModified
     try context.save()
+    if reorders || update.changesEpisodes { onEpisodesChange?(show.id) }
     return nil
   }
 

@@ -99,9 +99,8 @@ final class PodvelinModel {
     self.library = library
     self.downloads = downloads
     self.playback = playback
-    catalog = PodcastService(
-      container: container,
-      store: CatalogStore(context: context) { [queue] in queue.referencedEpisodeIDs })
+    let catalogStore = CatalogStore(context: context) { [queue] in queue.referencedEpisodeIDs }
+    catalog = PodcastService(container: container, store: catalogStore)
     automation = ShowAutomation(
       context: context, library: library, downloads: downloads, playback: playback)
     preferenceUpdates = Task { [weak self, preferences] in
@@ -110,6 +109,12 @@ final class PodvelinModel {
         self?.applyPreferenceChanges(from: previous)
         previous = values
       }
+    }
+    // What plays after a show's episodes follows a feed's changes to them, and only then:
+    // rebuilding it reads all of the show's episodes.
+    catalogStore.onEpisodesChange = { [weak self] id in
+      guard let self, let show = try? storedShow(id: id) else { return }
+      updateShowContinuation(show)
     }
   }
 
@@ -128,7 +133,6 @@ final class PodvelinModel {
     }
     await catalog.refresh(shows.map(\.metadata), force: force)
     guard !Task.isCancelled else { return }
-    for show in shows { updateShowContinuation(show) }
     await automation.reconcile()
   }
 
@@ -144,7 +148,6 @@ final class PodvelinModel {
   func refresh(_ show: Show, force: Bool = false) async throws -> Show {
     let id = try await catalog.refresh(show.metadata, force: force)
     let current = id == show.id ? show : try storedShow(id: id)
-    updateShowContinuation(current)
     if current.isFollowed { automation.scheduleMaintenance() }
     return current
   }
