@@ -45,33 +45,12 @@ struct PodcastHTTPClient: Sendable {
     guard let url = request.url, PodcastURL.isPublicHTTPS(url) else {
       throw PodcastServiceError.invalidURL
     }
-    let redirects = HTTPSRedirects(startingAt: url)
+    let transfer = Transfer(startingAt: url, limit: limit)
+    let task = session.dataTask(with: request)
+    task.delegate = transfer
     do {
-      let (bytes, response) = try await session.bytes(for: request, delegate: redirects)
-      defer { bytes.task.cancel() }
-      guard let response = response as? HTTPURLResponse else {
-        throw PodcastServiceError.unavailable
-      }
-      if response.statusCode == 304 {
-        return Response(data: Data(), http: response, canonicalURL: redirects.canonicalURL)
-      }
-      guard (200..<300).contains(response.statusCode), response.statusCode != 206 else {
-        throw PodcastServiceError.httpStatus(response.statusCode)
-      }
-      guard response.expectedContentLength <= Int64(limit) else {
-        throw PodcastServiceError.responseTooLarge
-      }
-
-      var data = Data()
-      if response.expectedContentLength > 0 {
-        data.reserveCapacity(Int(min(response.expectedContentLength, Int64(limit))))
-      }
-      for try await byte in bytes {
-        guard data.count < limit else { throw PodcastServiceError.responseTooLarge }
-        data.append(byte)
-      }
-      try Task.checkCancellation()
-      return Response(data: data, http: response, canonicalURL: redirects.canonicalURL)
+      let (data, response) = try await transfer.run(task)
+      return Response(data: data, http: response, canonicalURL: transfer.canonicalURL)
     } catch let error as URLError where error.code == .cancelled {
       throw CancellationError()
     } catch let error as URLError
@@ -84,18 +63,40 @@ struct PodcastHTTPClient: Sendable {
   }
 }
 
-private final class HTTPSRedirects: NSObject, URLSessionTaskDelegate {
+/// A request's transfer: it follows redirects over HTTPS only, and collects the body in the
+/// pieces the session delivers, stopping once it's larger than the limit.
+private final class Transfer: NSObject, URLSessionDataDelegate, Sendable {
   private struct State {
     var canonicalURL: URL
-    var count = 0
+    var redirects = 0
     var usesTemporaryRedirect = false
+    var response: HTTPURLResponse?
+    var data = Data()
+    /// Why the transfer was stopped, when it was stopped on purpose.
+    var failure: PodcastServiceError?
+    var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
   }
 
+  private let limit: Int
   private let state: Mutex<State>
 
-  init(startingAt url: URL) { state = Mutex(State(canonicalURL: url)) }
+  init(startingAt url: URL, limit: Int) {
+    self.limit = limit
+    state = Mutex(State(canonicalURL: url))
+  }
 
   var canonicalURL: URL { state.withLock { $0.canonicalURL } }
+
+  func run(_ task: URLSessionDataTask) async throws -> (Data, HTTPURLResponse) {
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        state.withLock { $0.continuation = continuation }
+        task.resume()
+      }
+    } onCancel: {
+      task.cancel()
+    }
+  }
 
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
@@ -106,8 +107,8 @@ private final class HTTPSRedirects: NSObject, URLSessionTaskDelegate {
       return nil
     }
     return state.withLock { state in
-      guard state.count < 8 else { return nil }
-      state.count += 1
+      guard state.redirects < 8 else { return nil }
+      state.redirects += 1
       if response.statusCode == 301 || response.statusCode == 308 {
         if !state.usesTemporaryRedirect { state.canonicalURL = url }
       } else {
@@ -115,5 +116,63 @@ private final class HTTPSRedirects: NSObject, URLSessionTaskDelegate {
       }
       return request
     }
+  }
+
+  func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse
+  ) async -> URLSession.ResponseDisposition {
+    state.withLock { state in
+      guard let response = response as? HTTPURLResponse else {
+        state.failure = .unavailable
+        return .cancel
+      }
+      // Not Modified answers a request that names what the client already has.
+      let accepted =
+        response.statusCode == 304
+        || (200..<300).contains(response.statusCode) && response.statusCode != 206
+      guard accepted else {
+        state.failure = .httpStatus(response.statusCode)
+        return .cancel
+      }
+      guard response.expectedContentLength <= Int64(limit) else {
+        state.failure = .responseTooLarge
+        return .cancel
+      }
+      state.response = response
+      return .allow
+    }
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    let fits = state.withLock { state in
+      guard state.data.count + data.count <= limit else {
+        state.failure = .responseTooLarge
+        return false
+      }
+      // A body that arrives in one piece is kept as delivered, not copied.
+      if state.data.isEmpty { state.data = data } else { state.data.append(data) }
+      return true
+    }
+    if !fits { dataTask.cancel() }
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?
+  ) {
+    let (continuation, result) = state.withLock { state in
+      defer { state.continuation = nil }
+      let result: Result<(Data, HTTPURLResponse), any Error> =
+        if let failure = state.failure {
+          .failure(failure)
+        } else if let error {
+          .failure(error)
+        } else if let response = state.response {
+          .success((state.data, response))
+        } else {
+          .failure(PodcastServiceError.unavailable)
+        }
+      return (state.continuation, result)
+    }
+    continuation?.resume(with: result)
   }
 }
