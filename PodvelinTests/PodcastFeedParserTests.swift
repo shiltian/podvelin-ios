@@ -26,6 +26,21 @@ struct PodcastFeedParserTests {
     #expect(episode.publishedAt != nil)
   }
 
+  /// An episode without artwork of its own, or that repeats its show's, shows its show's.
+  @Test func episodesWithoutTheirOwnArtworkShowTheirShows() throws {
+    let rss = String(
+      decoding: Fixtures.rss(items: [
+        ("a", "First", "https://cdn.example.com/1.mp3", "Mon, 02 Nov 2026 10:00:00 +0000"),
+        ("b", "Second", "https://cdn.example.com/2.mp3", "Mon, 02 Nov 2026 10:00:00 +0000"),
+      ]), as: UTF8.self
+    ).replacingOccurrences(
+      of: "<title>Second</title>",
+      with: #"<title>Second</title><itunes:image href="https://example.com/art.jpg"/>"#)
+    let feed = try parse(Data(rss.utf8))
+    #expect(feed.episodes.map(\.artworkURL) == [nil, nil])
+    #expect(feed.episodes.map(\.effectiveArtworkURL) == [feed.show.artworkURL, feed.show.artworkURL])
+  }
+
   /// A feed that names its new address moves there, as after a permanent redirect.
   @Test func followsTheFeedsNewAddress() throws {
     let rss = String(

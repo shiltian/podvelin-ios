@@ -74,7 +74,7 @@ struct QueueScreen: View {
     } label: {
       HStack(spacing: 12) {
         PodcastArtwork(
-          url: item.entry.episode.artworkURL, title: item.entry.episode.showTitle, size: 40,
+          url: item.entry.episode.effectiveArtworkURL, title: item.entry.episode.showTitle, size: 40,
           corner: 8)
         VStack(alignment: .leading, spacing: 3) {
           Text(item.entry.episode.title).font(.subheadline.weight(.semibold))

@@ -34,7 +34,7 @@ struct EpisodeCell: View {
 
         if artwork {
           NavigationLink(value: PodvelinRoute.episode(episode, target: target)) {
-            PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 90, corner: 4)
+            PodcastArtwork(url: episode.effectiveArtworkURL, title: episode.showTitle, size: 90, corner: 4)
           }
           .buttonStyle(.plain)
           .accessibilityHidden(true)

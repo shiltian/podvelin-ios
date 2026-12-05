@@ -269,7 +269,14 @@ extension Show {
     if author != metadata.author, !metadata.author.isEmpty { author = metadata.author }
     if summary != metadata.summary, !metadata.summary.isEmpty { summary = metadata.summary }
     if feedURL != metadata.feedURL { feedURL = metadata.feedURL }
-    if let artwork = metadata.artworkURL, artworkURL != artwork { artworkURL = artwork }
+    if let artwork = metadata.artworkURL, artworkURL != artwork {
+      // An episode whose artwork is the show's old artwork follows its new artwork, as an
+      // episode without its own does.
+      if let previous = artworkURL {
+        for episode in episodes where episode.artworkURL == previous { episode.artworkURL = nil }
+      }
+      artworkURL = artwork
+    }
     if let website = metadata.websiteURL, websiteURL != website { websiteURL = website }
     if let directory = metadata.directoryID, directoryID != directory { directoryID = directory }
     if isSerial != metadata.isSerial { isSerial = metadata.isSerial }
@@ -279,6 +286,8 @@ extension Show {
 extension Episode {
   var showID: String { show?.id ?? "" }
   var showTitle: String { show?.title ?? "" }
+  /// The artwork shown for the episode: its own, or else its show's.
+  var effectiveArtworkURL: URL? { artworkURL ?? show?.artworkURL }
 
   var metadata: PodcastEpisode {
     PodcastEpisode(
@@ -286,7 +295,8 @@ extension Episode {
       audioURL: audioURL, artworkURL: artworkURL, publishedAt: publishedAt, duration: duration,
       transcriptSources: transcriptSources, websiteURL: websiteURL, isVideo: isVideo,
       audioMediaType: audioMediaType, publisherIdentity: publisherIdentity, notes: notes,
-      season: season, episodeNumber: episodeNumber, kind: kind)
+      season: season, episodeNumber: episodeNumber, kind: kind,
+      showArtworkURL: show?.artworkURL)
   }
 
   /// What sets the episode apart in its show's list: Trailer or Bonus, or in a serial show

@@ -346,6 +346,7 @@ enum PodvelinSchemaV3: VersionedSchema {
     var notes: String?
     var audioURL: URL
     var audioMediaType: String?
+    /// The episode's own artwork, when the publisher gives it one apart from its show's.
     var artworkURL: URL?
     var websiteURL: URL?
     var publishedAt: Date?

@@ -587,6 +587,41 @@ struct StoreTests {
     #expect(await reader.validators(for: Fixtures.show.id)?.etag == "2")
   }
 
+  /// An episode without artwork of its own shows its show's, even once that changes, as does
+  /// one stored with the show's artwork as its own, as episodes were before they kept only
+  /// their own.
+  @Test func episodesFollowTheirShowsArtwork() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let catalog = CatalogStore(context: context)
+    var show = Fixtures.show
+    show.artworkURL = URL(string: "https://example.com/old.jpg")
+    let first = PodcastFeed(
+      show: show,
+      episodes: [
+        Fixtures.episode("plain"),
+        Fixtures.episode("own", artwork: "https://example.com/own.jpg"),
+        Fixtures.episode("copied", artwork: "https://example.com/old.jpg"),
+      ])
+    #expect(try await catalog.apply(await update(first, reading: container)) == nil)
+    // Kept once the feed drops it, so only the show's change can update it.
+    try context.fetch(FetchDescriptor<Episode>()).first { $0.id == "copied" }?.savedAt = .now
+    try context.save()
+
+    show.artworkURL = URL(string: "https://example.com/new.jpg")
+    let refreshed = PodcastFeed(
+      show: show,
+      episodes: [
+        Fixtures.episode("plain"), Fixtures.episode("own", artwork: "https://example.com/own.jpg"),
+      ])
+    #expect(try await catalog.apply(await update(refreshed, reading: container)) == nil)
+
+    let after = try ModelContext(container).fetch(FetchDescriptor<Episode>())
+    let artwork = Dictionary(
+      uniqueKeysWithValues: after.map { ($0.id, $0.effectiveArtworkURL?.lastPathComponent) })
+    #expect(artwork == ["plain": "new.jpg", "own": "own.jpg", "copied": "new.jpg"])
+  }
+
   /// A Save, listening progress, or Play Next can land between comparing a feed and
   /// applying it. Each survives, and an episode the feed dropped meanwhile stays while
   /// anything refers to it.

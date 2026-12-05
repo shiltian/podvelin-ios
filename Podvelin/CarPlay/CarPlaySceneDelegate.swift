@@ -64,7 +64,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let title: String
 
     init(_ episode: Episode) {
-      url = episode.artworkURL
+      url = episode.effectiveArtworkURL
       title = episode.showTitle
     }
 

@@ -11,11 +11,12 @@ enum Fixtures {
 
   static func episode(
     _ id: String, published: Date? = nil, duration: TimeInterval? = 3_600,
-    audio: String? = nil
+    audio: String? = nil, artwork: String? = nil
   ) -> PodcastEpisode {
     PodcastEpisode(
       id: id, showID: show.id, showTitle: show.title, title: "Episode \(id)", summary: "",
-      audioURL: URL(string: audio ?? "https://cdn.example.com/\(id).mp3")!, artworkURL: nil,
+      audioURL: URL(string: audio ?? "https://cdn.example.com/\(id).mp3")!,
+      artworkURL: artwork.flatMap(URL.init(string:)),
       publishedAt: published, duration: duration, transcriptSources: [])
   }
 

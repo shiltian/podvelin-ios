@@ -214,7 +214,8 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         id: id, showID: resultShow.id, showTitle: resultShow.title, title: candidate.title,
         summary: HTMLText.plain(notes, limit: 8_000),
         audioURL: candidate.media.url,
-        artworkURL: candidate.draft.artworkURL ?? resultShow.artworkURL,
+        // Artwork the episode repeats from its show isn't its own, so it follows the show's.
+        artworkURL: candidate.draft.artworkURL.flatMap { $0 == resultShow.artworkURL ? nil : $0 },
         publishedAt: candidate.date, duration: Self.duration(candidate.draft.text("duration")),
         transcriptSources: candidate.draft.transcripts.map { transcript in
           EpisodeTranscriptSource(
@@ -227,7 +228,8 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
           ? HTMLText.markdown(notes, limit: 12_000) : nil,
         season: Self.number(candidate.draft.text("season")),
         episodeNumber: Self.number(candidate.draft.text("episode")),
-        kind: EpisodeKind(rawValue: candidate.draft.text("episodetype").lowercased()))
+        kind: EpisodeKind(rawValue: candidate.draft.text("episodetype").lowercased()),
+        showArtworkURL: resultShow.artworkURL)
     }
     return PodcastFeed(show: resultShow, episodes: resultEpisodes)
   }

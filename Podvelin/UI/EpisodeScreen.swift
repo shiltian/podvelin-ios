@@ -14,7 +14,7 @@ struct EpisodeScreen: View {
     let saved = episode.isSaved
     ScrollView {
       VStack(alignment: .leading, spacing: 19) {
-        PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 150, corner: 18)
+        PodcastArtwork(url: episode.effectiveArtworkURL, title: episode.showTitle, size: 150, corner: 18)
         VStack(alignment: .leading, spacing: 6) {
           showLink
           Text(episode.title).font(.largeTitle.weight(.semibold))

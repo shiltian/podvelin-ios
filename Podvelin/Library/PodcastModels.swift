@@ -30,6 +30,7 @@ struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
   let title: String
   let summary: String
   let audioURL: URL
+  /// The episode's own artwork, when the publisher gives it one apart from its show's.
   let artworkURL: URL?
   let publishedAt: Date?
   let duration: TimeInterval?
@@ -44,6 +45,8 @@ struct PodcastEpisode: Codable, Hashable, Identifiable, Sendable {
   var episodeNumber: Int? = nil
   /// The episode's type, when the publisher gives one. Others are full episodes.
   var kind: EpisodeKind? = nil
+  /// The show's artwork, which shows for episodes without their own.
+  var showArtworkURL: URL? = nil
 }
 
 /// What an episode is to its show, as the publisher's `itunes:episodeType` says.
@@ -52,6 +55,9 @@ enum EpisodeKind: String, Codable, Hashable, Sendable {
 }
 
 extension PodcastEpisode {
+  /// The artwork shown for the episode: its own, or else its show's.
+  var effectiveArtworkURL: URL? { artworkURL ?? showArtworkURL }
+
   /// How a publisher identifies an episode across feed edits: its GUID, or the address of
   /// its media when it has none.
   static func publisherIdentity(guid: String?, mediaURL: URL?) -> String? {

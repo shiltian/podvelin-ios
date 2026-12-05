@@ -93,14 +93,14 @@ struct HomeReleaseCard: View {
 
   var body: some View {
     let tint =
-      ArtworkStore.shared.cachedTint(for: episode.artworkURL) ?? artworkTint
+      ArtworkStore.shared.cachedTint(for: episode.effectiveArtworkURL) ?? artworkTint
       ?? PodcastArtwork.placeholderColor(for: episode.showTitle)
     let surface = tint.mix(with: PlayerBackdrop.base, by: 0.57)
     VStack(alignment: .leading, spacing: 2) {
       NavigationLink(value: PodvelinRoute.episode(episode)) {
         VStack(alignment: .leading, spacing: 4) {
           PodcastArtwork(
-            url: episode.artworkURL, title: episode.showTitle, corner: 0,
+            url: episode.effectiveArtworkURL, title: episode.showTitle, corner: 0,
             aspectRatio: dynamicTypeSize.isAccessibilitySize ? 1.55 : 1.25
           ) { artworkTint = $0 }
           .overlay(alignment: .bottom) {
@@ -173,7 +173,7 @@ struct HomeContinuationCard: View {
       : AnyLayout(HStackLayout(alignment: .top, spacing: 11))
     layout {
       NavigationLink(value: route) {
-        PodcastArtwork(url: episode.artworkURL, title: episode.showTitle, size: 76, corner: 9)
+        PodcastArtwork(url: episode.effectiveArtworkURL, title: episode.showTitle, size: 76, corner: 9)
       }
       .buttonStyle(.plain)
       .accessibilityHidden(true)

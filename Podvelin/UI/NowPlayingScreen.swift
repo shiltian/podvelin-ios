@@ -13,7 +13,7 @@ struct MiniPlayer: View {
         Button(action: openPlayer) {
           HStack(spacing: 10) {
             PodcastArtwork(
-              url: episode.artworkURL, title: episode.showTitle, size: compact ? 30 : 36, corner: 7)
+              url: episode.effectiveArtworkURL, title: episode.showTitle, size: compact ? 30 : 36, corner: 7)
             VStack(alignment: .leading, spacing: 1) {
               Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(1)
               Text(episode.showTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -125,7 +125,7 @@ struct NowPlayingScreen: View {
     guard let episode = model.playback.currentEpisode else {
       return ArtworkStore.Artwork.fallbackTint
     }
-    return ArtworkStore.shared.cachedTint(for: episode.artworkURL) ?? artworkTint
+    return ArtworkStore.shared.cachedTint(for: episode.effectiveArtworkURL) ?? artworkTint
       ?? ArtworkStore.Artwork.fallbackTint
   }
 
@@ -195,7 +195,7 @@ struct NowPlayingScreen: View {
   private func cover(_ episode: Episode, size: CGFloat) -> some View {
     let corner = min(14, size * 0.04)
     return PodcastArtwork(
-      url: episode.artworkURL, title: episode.showTitle, size: size, corner: corner
+      url: episode.effectiveArtworkURL, title: episode.showTitle, size: size, corner: corner
     ) {
       artworkTint = $0
     }

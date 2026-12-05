@@ -29,7 +29,7 @@ final class PlaybackSystemControls {
       id = episode.id
       title = episode.title
       show = episode.showTitle
-      artworkURL = episode.artworkURL
+      artworkURL = episode.effectiveArtworkURL
       isVideo = episode.isVideo
     }
   }
