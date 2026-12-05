@@ -78,9 +78,10 @@ struct EpisodeListing {
     let saved = filter == .saved
     let downloaded = filter == .downloaded
     let available = Download.Status.available
+    let listed = Episode.isListed(in: showID)
     return FetchDescriptor(
       predicate: #Predicate {
-        $0.show?.id == showID && $0.isListedInFeed && ($0.publishedAt != nil) == dated
+        listed.evaluate($0) && ($0.publishedAt != nil) == dated
           && (!unplayed || $0.playedAt == nil) && (!saved || $0.savedAt != nil)
           && (!downloaded || $0.download?.status == available)
       },
@@ -122,19 +123,26 @@ extension Episode {
     record(where: #Predicate { $0.id == id })
   }
 
+  /// Whether an episode is listed in a show's feed. The show is compared after it's known to
+  /// be there, so the store reads the show's episodes through its index: compared through an
+  /// optional chain, it would check every stored episode.
+  static func isListed(in showID: String) -> Predicate<Episode> {
+    #Predicate { $0.show != nil && $0.show!.id == showID && $0.isListedInFeed }
+  }
+
   /// A show's listed episodes in no particular order.
   static func listed(in showID: String) -> FetchDescriptor<Episode> {
-    FetchDescriptor(predicate: #Predicate { $0.show?.id == showID && $0.isListedInFeed })
+    FetchDescriptor(predicate: isListed(in: showID))
   }
 
   /// A show's listed episodes published after one date and up to another, newest first.
   static func releases(of showID: String, after start: Date, through end: Date)
     -> FetchDescriptor<Episode>
   {
-    FetchDescriptor(
+    let listed = isListed(in: showID)
+    return FetchDescriptor(
       predicate: #Predicate {
-        $0.show?.id == showID && $0.isListedInFeed && ($0.publishedAt ?? start) > start
-          && ($0.publishedAt ?? end) <= end
+        listed.evaluate($0) && ($0.publishedAt ?? start) > start && ($0.publishedAt ?? end) <= end
       },
       sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
   }
@@ -202,9 +210,9 @@ extension Show {
 
   /// The latest season the show's listed episodes are numbered in, if they are.
   var latestSeason: Int? {
-    let showID = id
+    let listed = Episode.isListed(in: id)
     var descriptor = FetchDescriptor<Episode>(
-      predicate: #Predicate { $0.show?.id == showID && $0.isListedInFeed && $0.season != nil },
+      predicate: #Predicate { listed.evaluate($0) && $0.season != nil },
       sortBy: [SortDescriptor(\.season, order: .reverse)])
     descriptor.fetchLimit = 1
     return modelContext?.first(descriptor)?.season
@@ -214,12 +222,10 @@ extension Show {
   /// and otherwise, or failing that, the oldest.
   var trailer: Episode? {
     guard let modelContext else { return nil }
-    let showID = id
+    let listed = Episode.isListed(in: id)
     let trailerKind: EpisodeKind? = .trailer
     let descriptor = FetchDescriptor<Episode>(
-      predicate: #Predicate {
-        $0.show?.id == showID && $0.isListedInFeed && $0.kind == trailerKind
-      })
+      predicate: #Predicate { listed.evaluate($0) && $0.kind == trailerKind })
     let trailers = EpisodeOrder.oldest.arrange(
       (try? modelContext.fetch(descriptor)) ?? [], date: \.publishedAt, identifier: \.id)
     guard isSerial, let season = latestSeason else { return trailers.first }

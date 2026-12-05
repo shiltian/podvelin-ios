@@ -397,6 +397,31 @@ struct StoreTests {
     #expect(listed.map(\.id) == ["newest", "recent"])
   }
 
+  /// A show's listing finds its episodes, saved or not, and leaves out other shows' episodes,
+  /// those dropped from its feed, and ones not yet given a show.
+  @Test func showListingFindsOnlyTheShowsListedEpisodes() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    let other = Show(
+      PodcastShow(
+        id: "other", title: "Other", author: "", summary: "",
+        feedURL: URL(string: "https://example.com/other.xml")!, artworkURL: nil))
+    context.insert(show)
+    context.insert(other)
+    context.insert(Episode(Fixtures.episode("saved"), show: show))
+    let dropped = Episode(Fixtures.episode("dropped"), show: show)
+    dropped.isListedInFeed = false
+    context.insert(dropped)
+    context.insert(Episode(Fixtures.episode("elsewhere"), show: other))
+    try context.save()
+    context.insert(Episode(Fixtures.episode("unsaved"), show: show))
+    context.insert(Episode(Fixtures.episode("showless"), show: nil))
+
+    let listed = try context.fetch(Episode.listed(in: show.id))
+    #expect(Set(listed.map(\.id)) == ["saved", "unsaved"])
+  }
+
   @Test func continuePlayingListsEachContextAndStrayProgress() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext
