@@ -19,16 +19,30 @@ enum HomeEpisodeScope: String {
     }
   }
 
-  /// Unplayed episodes released in the last 30 days by followed shows, newest first.
+  /// Each followed show's latest episode, released in the last 30 days, until you play or
+  /// start it, newest first. An episode you've started is in Continue Playing instead, and a
+  /// show whose latest episode you've played has none here, even with older ones unplayed.
   static func newEpisodes(limit: Int? = nil, now: Date = .now) -> FetchDescriptor<Episode> {
     let cutoff = now.addingTimeInterval(-30 * 86_400)
+    // The release date is compared as it's stored, after it's known to be there, so the store
+    // reads the episodes of those 30 days through its index rather than every one.
+    let released = #Predicate<Episode> { episode in
+      episode.publishedAt != nil && episode.publishedAt! >= cutoff && episode.publishedAt! <= now
+    }
+    let unplayed = #Predicate<Episode> { episode in
+      episode.show?.followedAt != nil && episode.isListedInFeed && episode.playedAt == nil
+        && episode.progress == 0
+    }
+    // A later episode of the same show is looked for through the show's index.
+    let latest = #Predicate<Episode> { episode in
+      !episode.show!.episodes.contains { (later: Episode) -> Bool in
+        later.isListedInFeed && later.publishedAt != nil
+          && later.publishedAt! > episode.publishedAt! && later.publishedAt! <= now
+      }
+    }
     var descriptor = FetchDescriptor<Episode>(
-      // The release date is compared as it's stored, after it's known to be there, so the
-      // store reads the episodes of those 30 days through its index rather than every one.
-      predicate: #Predicate { episode in
-        episode.show?.followedAt != nil && episode.isListedInFeed && episode.playedAt == nil
-          && episode.publishedAt != nil && episode.publishedAt! >= cutoff
-          && episode.publishedAt! <= now
+      predicate: #Predicate {
+        released.evaluate($0) && unplayed.evaluate($0) && latest.evaluate($0)
       },
       sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
     descriptor.fetchLimit = limit
