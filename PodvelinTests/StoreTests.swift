@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import SQLite3
 import SwiftData
 import Synchronization
 import Testing
@@ -312,6 +313,56 @@ struct StoreTests {
     #expect(try checksum(PodvelinSchemaV1.self) == "JQrVbWZ+AZzJSBoCLXdwchSi1kyjOVth/WvD2CzD9Xw=")
     #expect(try checksum(PodvelinSchemaV2.self) == "6Ky/82CrlUGxykeM8CN2MCdh8CwMRzPLPqlR5PlpRsU=")
     #expect(try checksum(PodvelinSchemaV3.self) == "1LDER/09Sq3WK47cv3yTU+EgsqJwcYVYqHFD9dQ4YX4=")
+    #expect(try checksum(PodvelinSchemaV4.self) == "+Cs62vxx0wzvdHAAZj6deO0jROD57mRcV/Sds+++UDk=")
+  }
+
+  /// A store saved before the show index takes it on, so a show's newest episodes are read
+  /// from the index. Indexes aren't part of a model's version, so without its mark the store
+  /// would open without building it.
+  @Test func storeFromThePreviousSchemaGetsTheShowIndex() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    do {
+      let schema = Schema(versionedSchema: PodvelinSchemaV3.self)
+      let previous = try ModelContainer(
+        for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+      let context = ModelContext(previous)
+      let show = PodvelinSchemaV3.Show(Fixtures.show)
+      context.insert(show)
+      context.insert(PodvelinSchemaV3.Episode(Fixtures.episode("e1", published: .now), show: show))
+      try context.save()
+    }
+
+    let container = try PodvelinStore.makeContainer(at: url)
+    #expect(try ModelContext(container).fetchCount(Episode.listed(in: Fixtures.show.id)) == 1)
+    let showIndex = [
+      "ZSHOW", "ZISLISTEDINFEED", "ZPUBLISHEDAT", "ZSEASON", "ZEPISODENUMBER", "ZID",
+    ]
+    #expect(try indexedColumns(of: "ZEPISODE", in: url).contains(showIndex))
+  }
+
+  /// The columns of each index on a table of a store, in order.
+  private func indexedColumns(of table: String, in url: URL) throws -> [[String]] {
+    var database: OpaquePointer?
+    defer { sqlite3_close(database) }
+    try #require(sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    let query = """
+      SELECT list.name, info.name FROM pragma_index_list(?1) AS list,
+        pragma_index_info(list.name) AS info ORDER BY list.name, info.seqno
+      """
+    try #require(sqlite3_prepare_v2(database, query, -1, &statement, nil) == SQLITE_OK)
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    sqlite3_bind_text(statement, 1, table, -1, transient)
+    var columns: [String: [String]] = [:]
+    while sqlite3_step(statement) == SQLITE_ROW {
+      let index = String(cString: sqlite3_column_text(statement, 0))
+      columns[index, default: []].append(String(cString: sqlite3_column_text(statement, 1)))
+    }
+    return Array(columns.values)
   }
 
   /// A store from the first schema opens with its places intact, and every context's own
