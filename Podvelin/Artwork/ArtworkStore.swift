@@ -85,8 +85,10 @@ actor ArtworkStore {
   nonisolated(unsafe) private let made = NSCache<NSString, ArtworkBox>()
   /// The color of each artwork, which is the same at every size it's made at.
   nonisolated(unsafe) private let tints = NSCache<NSURL, TintBox>()
-  private var inflight: [Request: Task<Artwork?, Never>] = [:]
-  private var sources: [URL: Task<Source, Never>] = [:]
+  /// Artwork being made at a size, and the artwork it's made from, shared by the views that
+  /// wait for it. Either stops once no view waits for it, as when rows scroll away.
+  private let loads = SharedLoads<Request, Artwork?>()
+  private let sources = SharedLoads<URL, Data?>()
   /// Artwork that can't be shown, as when it's gone or isn't an image, so it isn't downloaded
   /// again each time it's shown. Artwork that couldn't be reached is tried again.
   private var unavailable: Set<URL> = []
@@ -144,55 +146,59 @@ actor ArtworkStore {
 
   func artwork(for request: Request) async -> Artwork? {
     if let hit = cachedArtwork(for: request) { return hit }
-    if let running = inflight[request] { return await running.value }
+    return try? await loads.value(for: request, priority: .utility) { [self] in
+      await make(request)
+    }
+  }
 
+  /// Makes artwork for a request and keeps it in memory, with its color.
+  private func make(_ request: Request) async -> Artwork? {
     let tint = cachedTint(for: request.url)
-    let task = Task<Artwork?, Never>(priority: .utility) {
-      guard let data = await source(for: request.url) else { return nil }
-      return await Self.artwork(from: data, maximumPixels: request.maximumPixels, tint: tint)
-    }
-    inflight[request] = task
-    let artwork = await task.value
-    inflight[request] = nil
-    if let artwork {
-      let image = artwork.image
-      made.setObject(
-        ArtworkBox(artwork), forKey: request.cacheKey, cost: image.bytesPerRow * image.height)
-      tints.setObject(TintBox(artwork.tint), forKey: request.url as NSURL)
-    }
+    guard let data = await source(for: request.url), !Task.isCancelled,
+      let artwork = await Self.artwork(
+        from: data, maximumPixels: request.maximumPixels, tint: tint)
+    else { return nil }
+    let image = artwork.image
+    made.setObject(
+      ArtworkBox(artwork), forKey: request.cacheKey, cost: image.bytesPerRow * image.height)
+    tints.setObject(TintBox(artwork.tint), forKey: request.url as NSURL)
     return artwork
   }
 
-  /// The artwork as the cache keeps it. Artwork larger than it's shown, or too large for the
-  /// cache, is kept scaled down instead, so it's quick to show again and isn't downloaded each
-  /// time it's shown.
+  /// The artwork as the cache keeps it.
   private func source(for url: URL) async -> Data? {
     guard !unavailable.contains(url) else { return nil }
-    if let running = sources[url] { return await running.value.image }
-    let task = Task<Source, Never>(priority: .utility) { [http, cache] in
-      let request = URLRequest(url: url)
-      let response: PodcastHTTPClient.Response
-      do {
-        response = try await http.fetch(request, limit: Self.maximumSourceBytes)
-      } catch let error as PodcastServiceError where !error.isUnreachable {
-        return .unavailable
-      } catch {
-        return .unreachable
-      }
-      guard let source = Self.imageSource(from: response.data) else { return .unavailable }
-      guard Self.isOversized(source, bytes: response.data.count) else {
-        return .image(response.data)
-      }
-      guard let scaled = await Self.scaledDown(response.data) else { return .unavailable }
-      cache.storeCachedResponse(
-        CachedURLResponse(response: response.http, data: scaled), for: request)
-      return .image(scaled)
+    return try? await sources.value(for: url, priority: .utility) { [self] in
+      let source = await Self.download(url, http: http, cache: cache)
+      if case .unavailable = source { await markUnavailable(url) }
+      return source.image
     }
-    sources[url] = task
-    let source = await task.value
-    sources[url] = nil
-    if case .unavailable = source { unavailable.insert(url) }
-    return source.image
+  }
+
+  private func markUnavailable(_ url: URL) { unavailable.insert(url) }
+
+  /// Artwork from the cache or its server. Artwork larger than it's shown, or too large for the
+  /// cache, is kept scaled down instead, so it's quick to show again and isn't downloaded each
+  /// time it's shown.
+  @concurrent
+  private static func download(_ url: URL, http: PodcastHTTPClient, cache: URLCache) async
+    -> Source
+  {
+    let request = URLRequest(url: url)
+    let response: PodcastHTTPClient.Response
+    do {
+      response = try await http.fetch(request, limit: maximumSourceBytes)
+    } catch let error as PodcastServiceError where !error.isUnreachable {
+      return .unavailable
+    } catch {
+      return .unreachable
+    }
+    guard let source = imageSource(from: response.data) else { return .unavailable }
+    guard isOversized(source, bytes: response.data.count) else { return .image(response.data) }
+    guard let scaled = await scaledDown(response.data) else { return .unavailable }
+    cache.storeCachedResponse(
+      CachedURLResponse(response: response.http, data: scaled), for: request)
+    return .image(scaled)
   }
 
   private static func imageSource(from data: Data) -> CGImageSource? {

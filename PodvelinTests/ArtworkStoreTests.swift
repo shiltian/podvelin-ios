@@ -79,6 +79,21 @@ private final class FailingArtworkServer: URLProtocol {
   override func stopLoading() {}
 }
 
+/// A server that never answers. It counts the loads it starts and those stopped.
+private final class SilentArtworkServer: URLProtocol {
+  static let started = Mutex(0)
+  static let stopped = Mutex(0)
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() { Self.started.withLock { $0 += 1 } }
+  override func stopLoading() { Self.stopped.withLock { $0 += 1 } }
+
+  static func wait(until condition: () -> Bool) async throws {
+    for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+  }
+}
+
 struct ArtworkStoreTests {
   private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
   private let cache: URLCache
@@ -152,6 +167,30 @@ struct ArtworkStoreTests {
     }
     #expect(
       FailingArtworkServer.requests.withLock { $0 } == ["missing": 1, "text": 1, "unreachable": 2])
+  }
+
+  /// Artwork keeps loading while any view still waits for it, at any size, and stops once
+  /// none does, as when rows scroll away.
+  @Test func artworkStopsLoadingOnceNoViewWaits() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [SilentArtworkServer.self]
+    let store = ArtworkStore(cache: cache, configuration: configuration)
+    let url = URL(string: "https://example.com/silent.jpeg")!
+
+    let row = Task { await store.artwork(for: .init(url: url, side: 76, scale: 3)) }
+    let header = Task { await store.artwork(for: .init(url: url, side: 132, scale: 3)) }
+    try await SilentArtworkServer.wait { SilentArtworkServer.started.withLock { $0 } > 0 }
+    row.cancel()
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(SilentArtworkServer.stopped.withLock { $0 } == 0)
+
+    header.cancel()
+    try await SilentArtworkServer.wait { SilentArtworkServer.stopped.withLock { $0 } > 0 }
+    #expect(SilentArtworkServer.started.withLock { $0 } == 1)
+    #expect(SilentArtworkServer.stopped.withLock { $0 } == 1)
+    #expect(await row.value == nil)
+    #expect(await header.value == nil)
   }
 
   /// Artwork kept in memory is read without waiting, so a CarPlay list shows it as it shows
