@@ -71,8 +71,8 @@ struct ArtworkStoreTests {
     #expect(ArtworkServer.tiff.count > 12 * 1_024 * 1_024)
     let url = URL(string: "https://example.com/artwork.tiff")!
 
-    let shown = try #require(await store.image(for: .init(url: url, maximumPixels: 300)))
-    #expect(max(shown.width, shown.height) == 300)
+    let shown = try #require(await store.artwork(for: .init(url: url, maximumPixels: 300)))
+    #expect(max(shown.image.width, shown.image.height) == 300)
     #expect(try keptWidth(of: url) == 1_024)
   }
 
@@ -82,8 +82,8 @@ struct ArtworkStoreTests {
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = URL(string: "https://example.com/artwork.jpeg")!
 
-    let shown = try #require(await store.image(for: .init(url: url, maximumPixels: 256)))
-    #expect(max(shown.width, shown.height) == 256)
+    let shown = try #require(await store.artwork(for: .init(url: url, maximumPixels: 256)))
+    #expect(max(shown.image.width, shown.image.height) == 256)
     #expect(try keptWidth(of: url) == 1_024)
   }
 
@@ -109,8 +109,22 @@ struct ArtworkStoreTests {
     let shelf = ArtworkStore.Request(url: url, side: 76, scale: 3)
     let carPlay = ArtworkStore.Request(url: url, side: 44, scale: 3)
 
-    #expect(store.cachedImage(for: carPlay) == nil)
-    let made = try #require(await store.image(for: shelf))
-    #expect(store.cachedImage(for: carPlay) === made)
+    #expect(store.cachedArtwork(for: carPlay) == nil)
+    let made = try #require(await store.artwork(for: shelf))
+    #expect(store.cachedArtwork(for: carPlay)?.image === made.image)
+  }
+
+  /// Artwork's color is known from memory once it's made at any size, so a screen takes on
+  /// the color in the same frame as it shows the artwork, wherever it shows it.
+  @Test func keptArtworksColorIsReadWithoutWaiting() async throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = URL(string: "https://example.com/artwork.jpeg")!
+
+    #expect(store.cachedTint(for: url) == nil)
+    let made = try #require(await store.artwork(for: .init(url: url, side: 40, scale: 3)))
+    #expect(made.tint != ArtworkStore.Artwork.fallbackTint)
+    #expect(store.cachedTint(for: url) == made.tint)
+    let larger = try #require(await store.artwork(for: .init(url: url, side: 220, scale: 3)))
+    #expect(larger.tint == made.tint)
   }
 }

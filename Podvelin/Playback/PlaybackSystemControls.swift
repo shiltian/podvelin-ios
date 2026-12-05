@@ -83,9 +83,9 @@ final class PlaybackSystemControls {
       info[MPMediaItemPropertyArtwork] = artwork
     } else if let url = episode.artworkURL {
       artworkTask = Task { [weak self] in
-        let artwork = await ArtworkStore.shared.image(for: .init(url: url, maximumPixels: 512))
+        let artwork = await ArtworkStore.shared.artwork(for: .init(url: url, maximumPixels: 512))
         guard let self, !Task.isCancelled, let artwork else { return }
-        let image = UIImage(cgImage: artwork)
+        let image = UIImage(cgImage: artwork.image)
         // MediaPlayer requests this immutable image from its own queue.
         self.info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) {
           @Sendable _ in

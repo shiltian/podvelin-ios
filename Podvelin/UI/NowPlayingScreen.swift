@@ -66,7 +66,8 @@ struct NowPlayingScreen: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var panel: Panel?
-  @State private var artworkTint = PlayerBackdrop.fallbackTint
+  /// The color of the artwork the player showed last.
+  @State private var artworkTint: Color?
   @State private var showsPlaybackIssue = false
   let closePlayer: () -> Void
 
@@ -89,10 +90,7 @@ struct NowPlayingScreen: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background {
-      PlayerBackdrop(
-        artworkTint: model.playback.currentEpisode == nil
-          ? PlayerBackdrop.fallbackTint : artworkTint
-      )
+      PlayerBackdrop(artworkTint: backdropTint)
     }
     .foregroundStyle(.white)
     .tint(.white)
@@ -120,6 +118,15 @@ struct NowPlayingScreen: View {
         VideoPlaybackSheet(player: model.playback.videoPlayer)
       }
     }
+  }
+
+  /// The color of the playing episode's artwork, read from memory as the player appears.
+  private var backdropTint: Color {
+    guard let episode = model.playback.currentEpisode else {
+      return ArtworkStore.Artwork.fallbackTint
+    }
+    return ArtworkStore.shared.cachedTint(for: episode.artworkURL) ?? artworkTint
+      ?? ArtworkStore.Artwork.fallbackTint
   }
 
   private var playerHandle: some View {
@@ -190,7 +197,7 @@ struct NowPlayingScreen: View {
     return PodcastArtwork(
       url: episode.artworkURL, title: episode.showTitle, size: size, corner: corner
     ) {
-      artworkTint = PlayerBackdrop.tint(from: $0)
+      artworkTint = $0
     }
     .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
   }

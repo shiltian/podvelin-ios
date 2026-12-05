@@ -1,15 +1,70 @@
 import Foundation
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Loads artwork through a cache that keeps it as its HTTP headers allow, no larger than it's
-/// shown, and keeps the images made from it at each size they're shown in memory.
+/// shown, and keeps the images made from it at each size they're shown in memory, with the
+/// color screens take from it.
 actor ArtworkStore {
   struct Request: Hashable, Sendable {
     let url: URL
     let maximumPixels: Int
 
     var cacheKey: NSString { "\(maximumPixels)|\(url.absoluteString)" as NSString }
+  }
+
+  /// Artwork made at a size it's shown at, and its color.
+  struct Artwork: Sendable {
+    /// The color of artwork with too little color of its own: a dark green.
+    static let fallbackTint = Color(red: 0.16, green: 0.24, blue: 0.23)
+
+    let image: CGImage
+    /// The artwork's strongest colors, darkened enough for white text.
+    let tint: Color
+
+    static func tint(of image: CGImage) -> Color {
+      let side = 16
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let sample = CGContext(
+          data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+          space: space,
+          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+            | CGImageAlphaInfo.premultipliedLast.rawValue
+        ),
+        let bytes = sample.data?.assumingMemoryBound(to: UInt8.self)
+      else { return fallbackTint }
+
+      sample.interpolationQuality = .medium
+      sample.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+      var red = 0.0
+      var green = 0.0
+      var blue = 0.0
+      var totalWeight = 0.0
+      for index in stride(from: 0, to: side * side * 4, by: 4) {
+        let opacity = Double(bytes[index + 3])
+        guard opacity >= 192 else { continue }
+
+        let r = Double(bytes[index]) / opacity
+        let g = Double(bytes[index + 1]) / opacity
+        let b = Double(bytes[index + 2]) / opacity
+        let chroma = max(r, g, b) - min(r, g, b)
+        let weight = chroma * chroma
+        red += weight * r
+        green += weight * g
+        blue += weight * b
+        totalWeight += weight
+      }
+
+      guard totalWeight > 0.2 else { return fallbackTint }
+      // Keep the artwork's hue, darkened enough for white text.
+      return Color(
+        red: 0.04 + 0.5 * red / totalWeight,
+        green: 0.04 + 0.5 * green / totalWeight,
+        blue: 0.04 + 0.5 * blue / totalWeight
+      )
+    }
   }
 
   static let shared = ArtworkStore()
@@ -26,15 +81,23 @@ actor ArtworkStore {
 
   private let cache: URLCache
   private let http: PodcastHTTPClient
-  /// `NSCache` is thread-safe, so the images it keeps are read without waiting for the store.
-  nonisolated(unsafe) private let images = NSCache<NSString, ImageBox>()
-  private var inflight: [Request: Task<CGImage?, Never>] = [:]
+  /// `NSCache` is thread-safe, so what it keeps is read without waiting for the store.
+  nonisolated(unsafe) private let made = NSCache<NSString, ArtworkBox>()
+  /// The color of each artwork, which is the same at every size it's made at.
+  nonisolated(unsafe) private let tints = NSCache<NSURL, TintBox>()
+  private var inflight: [Request: Task<Artwork?, Never>] = [:]
   private var sources: [URL: Task<Data?, Never>] = [:]
 
-  private final class ImageBox: Sendable {
-    let image: CGImage
+  private final class ArtworkBox: Sendable {
+    let artwork: Artwork
 
-    init(_ image: CGImage) { self.image = image }
+    init(_ artwork: Artwork) { self.artwork = artwork }
+  }
+
+  private final class TintBox: Sendable {
+    let tint: Color
+
+    init(_ tint: Color) { self.tint = tint }
   }
 
   init(
@@ -46,31 +109,41 @@ actor ArtworkStore {
     configuration.httpMaximumConnectionsPerHost = 4
     self.cache = cache
     http = PodcastHTTPClient(configuration: configuration, cache: cache)
-    images.totalCostLimit = Self.memoryCapacity
+    made.totalCostLimit = Self.memoryCapacity
+    tints.countLimit = 1_000
   }
 
-  /// The image made for a request, if it's still kept in memory. It's read without waiting, so
-  /// a list can show artwork it has shown before as it shows its rows.
-  nonisolated func cachedImage(for request: Request) -> CGImage? {
-    images.object(forKey: request.cacheKey)?.image
+  /// The artwork made for a request, if it's still kept in memory. It's read without waiting,
+  /// so a list can show artwork it has shown before as it shows its rows.
+  nonisolated func cachedArtwork(for request: Request) -> Artwork? {
+    made.object(forKey: request.cacheKey)?.artwork
   }
 
-  func image(for request: Request) async -> CGImage? {
-    if let hit = cachedImage(for: request) { return hit }
+  /// The color of the artwork at a URL, if it's been made at any size and is still kept. It's
+  /// read without waiting, so a screen takes on its artwork's color as it shows the artwork.
+  nonisolated func cachedTint(for url: URL?) -> Color? {
+    url.flatMap { tints.object(forKey: $0 as NSURL)?.tint }
+  }
+
+  func artwork(for request: Request) async -> Artwork? {
+    if let hit = cachedArtwork(for: request) { return hit }
     if let running = inflight[request] { return await running.value }
 
-    let task = Task<CGImage?, Never>(priority: .utility) {
+    let tint = cachedTint(for: request.url)
+    let task = Task<Artwork?, Never>(priority: .utility) {
       guard let data = await source(for: request.url) else { return nil }
-      return await Self.thumbnail(from: data, maximumPixels: request.maximumPixels)
+      return await Self.artwork(from: data, maximumPixels: request.maximumPixels, tint: tint)
     }
     inflight[request] = task
-    let image = await task.value
+    let artwork = await task.value
     inflight[request] = nil
-    if let image {
-      images.setObject(
-        ImageBox(image), forKey: request.cacheKey, cost: image.bytesPerRow * image.height)
+    if let artwork {
+      let image = artwork.image
+      made.setObject(
+        ArtworkBox(artwork), forKey: request.cacheKey, cost: image.bytesPerRow * image.height)
+      tints.setObject(TintBox(artwork.tint), forKey: request.url as NSURL)
     }
-    return image
+    return artwork
   }
 
   /// The artwork as the cache keeps it. Artwork larger than it's shown, or too large for the
@@ -111,6 +184,17 @@ actor ArtworkStore {
     let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
     let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
     return max(width, height) > maximumStoredPixels
+  }
+
+  /// Makes artwork at a size, and its color unless that's known from another size.
+  @concurrent
+  private static func artwork(from data: Data, maximumPixels: Int, tint: Color?) async
+    -> Artwork?
+  {
+    guard let image = await thumbnail(from: data, maximumPixels: maximumPixels) else {
+      return nil
+    }
+    return Artwork(image: image, tint: tint ?? Artwork.tint(of: image))
   }
 
   @concurrent

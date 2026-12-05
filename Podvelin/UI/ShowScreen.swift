@@ -175,8 +175,11 @@ private struct ShowPage: View {
       if scope == .overview {
         // The artwork's color washes the top of the page, as on Apple Podcasts show pages.
         LinearGradient(
-          colors: [(artworkTint ?? .clear).opacity(0.55), .clear], startPoint: .top,
-          endPoint: .bottom
+          colors: [
+            (ArtworkStore.shared.cachedTint(for: show.artworkURL) ?? artworkTint ?? .clear)
+              .opacity(0.55),
+            .clear,
+          ], startPoint: .top, endPoint: .bottom
         )
         .frame(height: 520)
         .ignoresSafeArea()
@@ -224,8 +227,8 @@ private struct ShowPage: View {
 
   private var header: some View {
     VStack(spacing: 14) {
-      PodcastArtwork(url: show.artworkURL, title: show.title, size: 220, corner: 12) { image in
-        artworkTint = image.map(PlayerBackdrop.tint(from:))
+      PodcastArtwork(url: show.artworkURL, title: show.title, size: 220, corner: 12) {
+        artworkTint = $0
       }
       .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
       .padding(.top, 4)

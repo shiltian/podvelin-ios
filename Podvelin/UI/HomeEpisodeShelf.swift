@@ -88,12 +88,13 @@ struct HomeEpisodeShelf<Item: Identifiable, Card: View>: View {
 struct HomeReleaseCard: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @State private var artwork: CGImage?
   @State private var artworkTint: Color?
   let episode: Episode
 
   var body: some View {
-    let tint = artworkTint ?? PodcastArtwork.placeholderColor(for: episode.showTitle)
+    let tint =
+      ArtworkStore.shared.cachedTint(for: episode.artworkURL) ?? artworkTint
+      ?? PodcastArtwork.placeholderColor(for: episode.showTitle)
     let surface = tint.mix(with: PlayerBackdrop.base, by: 0.57)
     VStack(alignment: .leading, spacing: 2) {
       NavigationLink(value: PodvelinRoute.episode(episode)) {
@@ -101,7 +102,7 @@ struct HomeReleaseCard: View {
           PodcastArtwork(
             url: episode.artworkURL, title: episode.showTitle, corner: 0,
             aspectRatio: dynamicTypeSize.isAccessibilitySize ? 1.55 : 1.25
-          ) { artwork = $0 }
+          ) { artworkTint = $0 }
           .overlay(alignment: .bottom) {
             LinearGradient(
               colors: [.clear, surface], startPoint: .top, endPoint: .bottom
@@ -138,14 +139,6 @@ struct HomeReleaseCard: View {
     .background(surface, in: .rect(cornerRadius: 17))
     .clipShape(.rect(cornerRadius: 17))
     .episodeRowAccessibility(episode, target: .episode(episode), source: episode.showTitle)
-    .task(id: artwork) {
-      guard let artwork else {
-        artworkTint = nil
-        return
-      }
-      let sampled = await Self.sampleTint(from: artwork)
-      if !Task.isCancelled { artworkTint = sampled }
-    }
   }
 
   private var metadata: some View {
@@ -163,11 +156,6 @@ struct HomeReleaseCard: View {
         .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
     }
     .font(.caption.weight(.semibold))
-  }
-
-  @concurrent
-  private static func sampleTint(from artwork: CGImage) async -> Color {
-    PlayerBackdrop.tint(from: artwork)
   }
 }
 

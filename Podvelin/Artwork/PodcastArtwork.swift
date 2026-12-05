@@ -1,9 +1,9 @@
 import SwiftUI
 
 struct PodcastArtwork: View {
-  private struct LoadedArtwork {
+  private struct Loaded {
     let request: ArtworkStore.Request
-    let image: CGImage
+    let artwork: ArtworkStore.Artwork
   }
 
   private static let placeholderPalette = [
@@ -19,17 +19,20 @@ struct PodcastArtwork: View {
   var size: CGFloat? = nil
   var corner: CGFloat = 12
   var aspectRatio: CGFloat = 1
-  var onImageChange: ((CGImage?) -> Void)? = nil
+  /// Told the color of the artwork it shows once that's loaded, or nil when it has none, for
+  /// screens that take on their artwork's color. They read the color of artwork already in
+  /// memory from the store as they appear.
+  var onTintChange: ((Color?) -> Void)? = nil
 
   @Environment(\.displayScale) private var displayScale
-  @State private var artwork: LoadedArtwork?
+  @State private var loaded: Loaded?
 
   var body: some View {
     let request = request
     Color.clear
       .aspectRatio(aspectRatio, contentMode: .fit)
       .overlay {
-        if let image = image(for: request) {
+        if let image = shownArtwork(for: request)?.image {
           GeometryReader { geometry in
             Image(decorative: image, scale: displayScale)
               .resizable()
@@ -45,15 +48,15 @@ struct PodcastArtwork: View {
       .accessibilityHidden(true)
       .task(id: request) {
         guard !Task.isCancelled else { return }
-        if artwork?.request.url != request?.url || request == nil {
-          artwork = nil
-          onImageChange?(nil)
+        if loaded?.request.url != request?.url || request == nil {
+          loaded = nil
+          onTintChange?(nil)
         }
-        guard let request, artwork?.request != request else { return }
-        guard let image = await ArtworkStore.shared.image(for: request), !Task.isCancelled
+        guard let request, loaded?.request != request else { return }
+        guard let artwork = await ArtworkStore.shared.artwork(for: request), !Task.isCancelled
         else { return }
-        artwork = LoadedArtwork(request: request, image: image)
-        onImageChange?(image)
+        loaded = Loaded(request: request, artwork: artwork)
+        onTintChange?(artwork.tint)
       }
   }
 
@@ -63,9 +66,9 @@ struct PodcastArtwork: View {
 
   /// The artwork loaded for this view, or else the artwork kept in memory, so artwork shown
   /// before shows at once when its view is made again, instead of after its placeholder.
-  private func image(for request: ArtworkStore.Request?) -> CGImage? {
-    if let artwork, artwork.request.url == request?.url { return artwork.image }
-    return request.flatMap { ArtworkStore.shared.cachedImage(for: $0) }
+  private func shownArtwork(for request: ArtworkStore.Request?) -> ArtworkStore.Artwork? {
+    if let loaded, loaded.request.url == request?.url { return loaded.artwork }
+    return request.flatMap { ArtworkStore.shared.cachedArtwork(for: $0) }
   }
 
   private var placeholder: some View {

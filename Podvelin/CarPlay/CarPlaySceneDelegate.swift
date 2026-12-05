@@ -704,17 +704,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       item.setImage(content.symbol.flatMap(UIImage.init(systemName:)))
       return
     }
-    if let image = request.flatMap({ ArtworkStore.shared.cachedImage(for: $0) }) {
-      item.setImage(carImage(image))
+    if let artwork = request.flatMap({ ArtworkStore.shared.cachedArtwork(for: $0) }) {
+      item.setImage(carImage(artwork.image))
       return
     }
     item.setImage(placeholder(for: artwork.title))
     guard let request else { return }
     Task { [weak self, weak item] in
-      guard let image = await ArtworkStore.shared.image(for: request), let self, let item,
+      guard let artwork = await ArtworkStore.shared.artwork(for: request), let self, let item,
         item.userInfo as? ArtworkStore.Request == request
       else { return }
-      item.setImage(self.carImage(image))
+      item.setImage(self.carImage(artwork.image))
     }
   }
 
