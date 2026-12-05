@@ -197,14 +197,15 @@ extension Show {
   var isPlaceholder: Bool { fetchedAt == nil && followedAt == nil && !hasListedEpisodes }
 
   /// The saved listed episodes newest first, undated ones last, read from the store a few at
-  /// a time as they're used. A batched read leaves out changes not saved yet.
-  var newestEpisodes: FlattenSequence<[FetchResultsCollection<Episode>]> {
-    guard let modelContext else { return [].joined() }
+  /// a time as they're used, and the undated ones only once the dated ones run out. A batched
+  /// read leaves out changes not saved yet.
+  var newestEpisodes: some Sequence<Episode> {
+    let context = modelContext
     let listing = EpisodeListing(showID: id, order: .newest)
-    return [listing.dated, listing.undated].compactMap { descriptor in
+    return [listing.dated, listing.undated].lazy.compactMap { descriptor in
       var saved = descriptor
       saved.includePendingChanges = false
-      return try? modelContext.fetch(saved, batchSize: 10)
+      return try? context?.fetch(saved, batchSize: 10)
     }.joined()
   }
 
