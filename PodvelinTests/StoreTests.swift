@@ -364,6 +364,39 @@ struct StoreTests {
     #expect(try context.fetch(FetchDescriptor<Show>()).first?.etag == nil)
   }
 
+  /// New Episodes lists followed shows' unplayed episodes released in the last 30 days,
+  /// newest first, and leaves out undated, upcoming, older, played, and unfollowed ones.
+  @Test func newEpisodesListRecentUnplayedEpisodesOfFollowedShows() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let now = Date.now
+    let followed = Show(Fixtures.show)
+    followed.followedAt = now
+    let unfollowed = Show(
+      PodcastShow(
+        id: "other", title: "Other", author: "", summary: "",
+        feedURL: URL(string: "https://example.com/other.xml")!, artworkURL: nil))
+    context.insert(followed)
+    context.insert(unfollowed)
+    @discardableResult func add(_ id: String, daysAgo: Double?, to show: Show) -> Episode {
+      let published = daysAgo.map { Fixtures.date(daysAgo: $0, from: now) }
+      let episode = Episode(Fixtures.episode(id, published: published), show: show)
+      context.insert(episode)
+      return episode
+    }
+    add("recent", daysAgo: 1, to: followed)
+    add("newest", daysAgo: 0.5, to: followed)
+    add("played", daysAgo: 2, to: followed).setPlayed(true, at: now, addingToHistory: false)
+    add("old", daysAgo: 31, to: followed)
+    add("undated", daysAgo: nil, to: followed)
+    add("upcoming", daysAgo: -1, to: followed)
+    add("unfollowed", daysAgo: 1, to: unfollowed)
+    try context.save()
+
+    let listed = try context.fetch(HomeEpisodeScope.newEpisodes(now: now))
+    #expect(listed.map(\.id) == ["newest", "recent"])
+  }
+
   @Test func continuePlayingListsEachContextAndStrayProgress() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext

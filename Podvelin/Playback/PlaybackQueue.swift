@@ -134,7 +134,11 @@ final class PlaybackQueue {
     }
     // A show or playlist can move on while earlier episodes still have listening progress.
     let represented = Set(items.map(\.episode.id))
-    let inProgress = FetchDescriptor<Episode>(predicate: #Predicate { $0.progress > 0 })
+    // Progress is recorded with when you listened. Sorting by that reads the episodes you've
+    // listened to through its index, rather than every stored episode.
+    let inProgress = FetchDescriptor<Episode>(
+      predicate: #Predicate { $0.lastListenedAt != nil && $0.progress > 0 },
+      sortBy: [SortDescriptor(\.lastListenedAt, order: .reverse)])
     for episode in (try? context.fetch(inProgress)) ?? [] where !represented.contains(episode.id) {
       items.append(
         PlaybackContinuation(

@@ -22,11 +22,13 @@ enum HomeEpisodeScope: String {
   /// Unplayed episodes released in the last 30 days by followed shows, newest first.
   static func newEpisodes(limit: Int? = nil, now: Date = .now) -> FetchDescriptor<Episode> {
     let cutoff = now.addingTimeInterval(-30 * 86_400)
-    let undated = Date.distantPast
     var descriptor = FetchDescriptor<Episode>(
+      // The release date is compared as it's stored, after it's known to be there, so the
+      // store reads the episodes of those 30 days through its index rather than every one.
       predicate: #Predicate { episode in
         episode.show?.followedAt != nil && episode.isListedInFeed && episode.playedAt == nil
-          && (episode.publishedAt ?? undated) >= cutoff && (episode.publishedAt ?? undated) <= now
+          && episode.publishedAt != nil && episode.publishedAt! >= cutoff
+          && episode.publishedAt! <= now
       },
       sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
     descriptor.fetchLimit = limit
