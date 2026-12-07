@@ -64,6 +64,8 @@ final class PodvelinModel {
 
   var sheet: PodvelinSheet?
   var issue: String?
+  @ObservationIgnored private let background: BackgroundCatalog
+  @ObservationIgnored private var showContinuations: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var preferenceUpdates: Task<Void, Never>?
 
   init() {
@@ -103,6 +105,7 @@ final class PodvelinModel {
     self.downloads = downloads
     self.playback = playback
     let catalogStore = CatalogStore(context: context) { [queue] in queue.referencedEpisodeIDs }
+    background = catalogStore.background
     catalog = PodcastService(container: container, store: catalogStore)
     newEpisodes = EpisodeList(context: context) { try EpisodeList.newEpisodes(in: $0) }
     newEpisodes.findNow()
@@ -116,8 +119,7 @@ final class PodvelinModel {
         previous = values
       }
     }
-    // What plays after a show's episodes follows a feed's changes to them, and only then:
-    // rebuilding it reads all of the show's episodes.
+    // What plays after a show's episodes follows a feed's changes to them, and only then.
     catalogStore.onEpisodesChange = { [weak self] id in
       guard let self, let show = try? storedShow(id: id) else { return }
       updateShowContinuation(show)
@@ -201,24 +203,51 @@ final class PodvelinModel {
     switch target {
     case .episode(let episode):
       playback.play(episode)
-    case .occurrence(_, let occurrence):
-      guard let entries = playbackEntries(for: occurrence.context) else { return }
-      playback.play(context: occurrence.context, entries: entries, startingAt: occurrence.entryID)
+    case .occurrence(let episode, let occurrence):
+      play(PlaybackEntry(episode: episode, id: occurrence.entryID), in: occurrence.context)
     case .continuation(let continuation):
       if let context = continuation.context {
-        playback.resume(context: context, entries: playbackEntries(for: context))
+        resume(context)
       } else {
         playback.play(continuation.episode)
       }
     case .queued(let item):
       playback.selectQueueItem(item.id)
     case .place(let context):
-      guard let entries = playbackEntries(for: context) else { return }
       if playback.resumes(context) {
-        playback.resume(context: context, entries: entries)
-      } else if let first = startingEntry(of: context, in: entries) {
-        playback.play(context: context, entries: entries, startingAt: first.id)
+        resume(context)
+      } else if let first = startingEntry(of: context) {
+        play(first, in: context)
       }
+    }
+  }
+
+  /// Plays an occurrence, and then what follows it in its show or playlist. A show can have
+  /// thousands of episodes, so they're read once it has started.
+  private func play(_ entry: PlaybackEntry, in context: PlaybackContextID) {
+    switch context {
+    case .episode:
+      playback.play(entry.episode)
+    case .show(let id):
+      playback.play(entry, in: context)
+      if let show = try? storedShow(id: id) { updateShowContinuation(show) }
+    case .playlist(let id):
+      guard let playlist = playlist(id: id) else { return }
+      playback.play(
+        context: context, entries: playbackEntries(for: playlist), startingAt: entry.id)
+    }
+  }
+
+  private func resume(_ context: PlaybackContextID) {
+    switch context {
+    case .episode:
+      playback.resume(context: context)
+    case .show(let id):
+      playback.resume(context: context)
+      if let show = try? storedShow(id: id) { updateShowContinuation(show) }
+    case .playlist(let id):
+      playback.resume(
+        context: context, entries: playlist(id: id).map { playbackEntries(for: $0) })
     }
   }
 
@@ -239,18 +268,22 @@ final class PodvelinModel {
   /// Where a show or playlist starts without a place: its first episode in playback order.
   /// A show starts where Apple Podcasts' Play does: with its trailer for someone who doesn't
   /// follow it yet, and in a serial show played in its sequence, at its latest season.
-  private func startingEntry(of context: PlaybackContextID, in entries: [PlaybackEntry]? = nil)
-    -> PlaybackEntry?
-  {
-    guard case .show(let id) = context, let show = try? storedShow(id: id) else {
-      return (entries ?? playbackEntries(for: context, limit: 1))?.first
+  private func startingEntry(of context: PlaybackContextID) -> PlaybackEntry? {
+    switch context {
+    case .episode:
+      return nil
+    case .playlist(let id):
+      return playlist(id: id).flatMap { playbackEntries(for: $0, limit: 1).first }
+    case .show(let id):
+      guard let show = try? storedShow(id: id) else { return nil }
+      let order = library.orders(for: show).playback
+      let episode =
+        show.presentedTrailer
+        ?? (show.isSerial && order == .oldest
+          ? Show.seasonStart(in: show.episodes(in: order))
+          : show.episodes(in: order, limit: 1).first)
+      return episode.map { PlaybackEntry(episode: $0) }
     }
-    if let trailer = show.presentedTrailer { return PlaybackEntry(episode: trailer) }
-    guard show.isSerial, library.orders(for: show).playback == .oldest else {
-      return (entries ?? playbackEntries(for: show, limit: 1)).first
-    }
-    let sequence = (entries ?? playbackEntries(for: show)).map(\.episode)
-    return Show.seasonStart(in: sequence).map { PlaybackEntry(episode: $0) }
   }
 
   /// Whether a show's Play starts its latest episode, as an episodic show's does.
@@ -258,22 +291,8 @@ final class PodvelinModel {
     !show.isSerial && library.orders(for: show).playback == .newest
   }
 
-  /// A show's or playlist's episodes in its playback order. A standalone episode has none.
-  func playbackEntries(for context: PlaybackContextID, limit: Int? = nil) -> [PlaybackEntry]? {
-    switch context {
-    case .show(let id): (try? storedShow(id: id)).map { playbackEntries(for: $0, limit: limit) }
-    case .playlist(let id): playlist(id: id).map { playbackEntries(for: $0, limit: limit) }
-    case .episode: nil
-    }
-  }
-
-  func playbackEntries(for show: Show, limit: Int? = nil) -> [PlaybackEntry] {
-    show.episodes(in: library.orders(for: show).playback, limit: limit).map {
-      PlaybackEntry(episode: $0)
-    }
-  }
-
-  func playbackEntries(for playlist: Playlist, limit: Int? = nil) -> [PlaybackEntry] {
+  /// A playlist's episodes in its playback order.
+  private func playbackEntries(for playlist: Playlist, limit: Int? = nil) -> [PlaybackEntry] {
     let items = library.items(in: playlist, order: playlist.playbackOrder)
     return items.prefix(limit ?? items.count).compactMap { item in
       item.episode.map { PlaybackEntry(episode: $0, id: item.id.uuidString) }
@@ -351,7 +370,7 @@ final class PodvelinModel {
 
   func playlistChanged(_ playlist: Playlist) {
     playback.updateContinuation(
-      for: .playlist(playlist.id), entries: playbackEntries(for: playlist))
+      for: .playlist(playlist.id), entries: playbackEntries(for: playlist).map(\.reference))
   }
 
   func deletePlaylist(_ playlist: Playlist, continueEpisode: Bool) -> Bool {
@@ -361,8 +380,21 @@ final class PodvelinModel {
     return true
   }
 
+  /// Brings what plays after a show's episode up to date with the show, whose episodes are read
+  /// off the main thread.
   private func updateShowContinuation(_ show: Show) {
-    playback.updateContinuation(for: .show(show.id), entries: playbackEntries(for: show))
+    let id = show.id
+    guard playback.queue.record(for: .show(id)) != nil else { return }
+    let order = library.orders(for: show).playback
+    let isSerial = show.isSerial
+    showContinuations[id]?.cancel()
+    showContinuations[id] = Task { [background, playback] in
+      let references = try? await background.read {
+        try EpisodeListing(showID: id, order: order, inSequence: isSerial).references(in: $0)
+      }
+      guard !Task.isCancelled, let references else { return }
+      playback.updateContinuation(for: .show(id), entries: references)
+    }
   }
 
   // MARK: Downloads

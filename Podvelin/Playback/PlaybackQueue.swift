@@ -218,11 +218,11 @@ final class PlaybackQueue {
   /// context has a saved place.
   @discardableResult
   func updateContinuation(
-    for id: PlaybackContextID, entries: @autoclosure () -> [PlaybackEntry]
+    for id: PlaybackContextID, entries: @autoclosure () -> [PlaybackReference]
   ) -> Bool {
     guard let record = record(for: id) else { return false }
     var state = record.state
-    guard state.updateContinuation(entries().map(\.reference)) else { return false }
+    guard state.updateContinuation(entries()) else { return false }
     record.state = state
     return true
   }

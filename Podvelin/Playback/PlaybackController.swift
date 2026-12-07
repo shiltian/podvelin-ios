@@ -192,12 +192,20 @@ final class PlaybackController {
   /// the episode's latest progress.
   func play(context: PlaybackContextID, entries: [PlaybackEntry], startingAt id: String) {
     guard let entry = entries.first(where: { $0.id == id }) else { return }
+    play(entry, in: context, entries: entries)
+  }
+
+  /// Plays an occurrence where it starts. Without the context's entries, what follows it waits
+  /// for `updateContinuation`, so it starts before they're read.
+  func play(
+    _ entry: PlaybackEntry, in context: PlaybackContextID, entries: [PlaybackEntry]? = nil
+  ) {
     if queue.resumePoint(for: context)?.entry.reference == entry.reference {
       resume(context: context, entries: entries)
       return
     }
     checkpoint()
-    guard queue.start(context, entries: entries, startingAt: id) else { return }
+    guard queue.start(context, entries: entries ?? [entry], startingAt: entry.id) else { return }
     activateSelection(autoplay: true)
   }
 
@@ -206,7 +214,9 @@ final class PlaybackController {
     checkpoint()
     let switching = queue.activeContext != context
     guard queue.resume(context) else { return }
-    if let entries { queue.updateContinuation(for: context, entries: entries) }
+    if let entries {
+      queue.updateContinuation(for: context, entries: entries.map(\.reference))
+    }
     if switching {
       activateSelection(autoplay: true)
     } else {
@@ -216,7 +226,7 @@ final class PlaybackController {
   }
 
   func updateContinuation(
-    for context: PlaybackContextID, entries: @autoclosure () -> [PlaybackEntry]
+    for context: PlaybackContextID, entries: @autoclosure () -> [PlaybackReference]
   ) {
     if queue.updateContinuation(for: context, entries: entries()) { save() }
   }
