@@ -44,15 +44,19 @@ struct FeedUpdate: Sendable {
   var changesEpisodes: Bool { !added.isEmpty || !changed.isEmpty || !missing.isEmpty }
 }
 
-/// Reads the catalog off the main thread. Each call reads in a context of its own, so it
-/// sees what the main context saved before it. A `@ModelActor` would run its work on the
-/// thread that calls it, which can be the main thread.
+/// Reads the catalog, and adds episodes to it, off the main thread. Each call has a context of
+/// its own, so it sees what the main context saved before it. A `@ModelActor` would run its work
+/// on the thread that calls it, which can be the main thread.
 actor BackgroundCatalog {
   struct Validators: Sendable {
     let fetchedAt: Date?
     let etag: String?
     let lastModified: String?
   }
+
+  /// Episodes added per save. Each save has every list on screen read its episodes again, and
+  /// one that takes long holds up the main context's saves.
+  private static let batchSize = 200
 
   private let container: ModelContainer
 
@@ -88,10 +92,27 @@ actor BackgroundCatalog {
 
   /// Every stored episode of a show, so a refresh keeps their identities.
   func archive(of id: String) -> EpisodeArchive {
-    guard let episodes = records.show(id: id)?.episodes else { return EpisodeArchive() }
+    let episodes = (try? makeContext().fetch(Episode.stored(of: id))) ?? []
     return EpisodeArchive(
       episodes: episodes.map(\.metadata),
       unlisted: Set(episodes.lazy.filter { !$0.isListedInFeed }.map(\.id)))
+  }
+
+  /// Adds a show's new episodes, whose records nothing else has yet.
+  func add(_ episodes: [PodcastEpisode], to showID: String) async throws {
+    for start in stride(from: 0, to: episodes.count, by: Self.batchSize) {
+      try Task.checkCancellation()
+      let batch = episodes[start..<min(start + Self.batchSize, episodes.count)]
+      let context = makeContext()
+      // A show that's gone has no use for them.
+      guard let show = context.first(Show.withID(showID)) else { throw CancellationError() }
+      let stored = Set(try context.fetch(Episode.withIDs(batch.map(\.id))).map(\.id))
+      for metadata in batch where !stored.contains(metadata.id) {
+        context.insert(Episode(metadata, show: show))
+      }
+      try context.save()
+      await Task.yield()
+    }
   }
 
   func read<Value: Sendable>(
@@ -99,13 +120,30 @@ actor BackgroundCatalog {
   ) throws -> Value {
     try reading(makeContext())
   }
+
+  /// Unfollowed shows beyond the most recently opened ones, without settings of their own or an
+  /// episode in use.
+  func unusedShows(beyond count: Int, referenced: Set<String>) throws -> [String] {
+    var unfollowed = FetchDescriptor<Show>(
+      predicate: #Predicate { $0.followedAt == nil },
+      sortBy: [SortDescriptor(\.lastOpenedAt, order: .reverse)])
+    unfollowed.fetchOffset = count
+    let context = makeContext()
+    return try context.fetch(unfollowed).filter { show in
+      try !show.hasOwnSettings
+        && !context.fetch(Episode.stored(of: show.id)).contains {
+          $0.hasUserState || referenced.contains($0.id)
+        }
+    }.map(\.id)
+  }
 }
 
 /// Writes publisher metadata in the main context, where the library, player, and downloads
 /// record follows, saves, and progress. A second context saving the same records would
 /// write back every value it had read, undoing a change made meanwhile, and would decide
 /// which episodes to keep from what it read earlier. Feeds are fetched, parsed, and compared
-/// off the main thread; only their changes are applied here, a batch at a time.
+/// off the main thread, and new episodes are added there; only changes to records already
+/// stored are made here, a batch at a time.
 @MainActor
 final class CatalogStore {
   /// Unfollowed shows that were opened recently stay available offline.
@@ -157,9 +195,8 @@ final class CatalogStore {
     try context.save()
   }
 
-  /// Applies a parsed feed's changes and saves them together. Episodes the publisher no
-  /// longer lists are kept while anything refers to them and removed otherwise, judged when
-  /// each batch is written.
+  /// Applies a parsed feed's changes. Episodes the publisher no longer lists are kept while
+  /// anything refers to them and removed otherwise, judged when each batch is written.
   ///
   /// Returns nil once applied. When another stored show already holds the feed, as when two
   /// addresses of a moved feed load at once, it applies nothing and returns that show's
@@ -176,21 +213,16 @@ final class CatalogStore {
     records.addAlias(for: show.feedURL, to: show.id, replacing: false)
     try context.save()
 
-    try await inBatches(update.added) { batch in
-      let stored = Set(try episodes(batch.map(\.id)).map(\.id))
-      for metadata in batch where !stored.contains(metadata.id) {
-        context.insert(Episode(metadata, show: show))
-      }
-    }
+    try await background.add(update.added, to: owner)
     try await inBatches(update.changed) { batch in
       let metadata = Dictionary(batch.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-      for episode in try episodes(metadata.keys) {
+      for episode in try context.fetch(Episode.withIDs(metadata.keys)) {
         if let latest = metadata[episode.id] { episode.update(from: latest) }
       }
     }
     try await inBatches(update.missing) { batch in
       let referenced = referencedEpisodeIDs()
-      for episode in try episodes(batch) {
+      for episode in try context.fetch(Episode.withIDs(batch)) {
         if episode.hasUserState || referenced.contains(episode.id) {
           if episode.isListedInFeed { episode.isListedInFeed = false }
         } else {
@@ -209,39 +241,34 @@ final class CatalogStore {
 
   /// Removes unfollowed shows beyond the most recently opened ones, unless one has settings
   /// of its own or an episode still in use.
-  func prune() throws {
-    var unfollowed = FetchDescriptor<Show>(
-      predicate: #Predicate { $0.followedAt == nil },
-      sortBy: [SortDescriptor(\.lastOpenedAt, order: .reverse)])
-    unfollowed.fetchOffset = Self.retainedShows
-    let referenced = referencedEpisodeIDs()
-    var removed = false
-    for show in try context.fetch(unfollowed)
-    where !show.hasOwnSettings
-      && !show.episodes.contains(where: { $0.hasUserState || referenced.contains($0.id) })
-    {
+  func prune() async throws {
+    let unused = try await background.unusedShows(
+      beyond: Self.retainedShows, referenced: referencedEpisodeIDs())
+    for id in unused {
+      // It may have come into use meanwhile.
+      let referenced = referencedEpisodeIDs()
+      let episodes = try context.fetch(Episode.stored(of: id))
+      guard let show = context.first(Show.withID(id)), !show.isFollowed, !show.hasOwnSettings,
+        !episodes.contains(where: { $0.hasUserState || referenced.contains($0.id) })
+      else { continue }
+      for episode in episodes { context.delete(episode) }
       context.delete(show)
-      removed = true
+      try context.save()
+      await Task.yield()
     }
-    if removed { try context.save() }
   }
 
-  /// Writes a batch at a time, letting other work on the main thread run between them. A
-  /// save per batch would cost more than the batch itself.
+  /// Writes and saves a batch at a time, letting other work on the main thread run between
+  /// them.
   private func inBatches<Element>(
     _ elements: [Element], _ write: (ArraySlice<Element>) throws -> Void
   ) async throws {
     for start in stride(from: 0, to: elements.count, by: Self.batchSize) {
       try Task.checkCancellation()
       try write(elements[start..<min(start + Self.batchSize, elements.count)])
+      if context.hasChanges { try context.save() }
       await Task.yield()
     }
-  }
-
-  private func episodes(_ ids: some Sequence<String>) throws -> [Episode] {
-    let ids = Set(ids)
-    return try context.fetch(
-      FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) }))
   }
 }
 

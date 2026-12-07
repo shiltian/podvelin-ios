@@ -415,8 +415,7 @@ final class PlaybackQueue {
 
   private func episodes(ids: Set<String>) -> [String: Episode] {
     guard !ids.isEmpty else { return [:] }
-    let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) })
-    let found = (try? context.fetch(descriptor)) ?? []
+    let found = (try? context.fetch(Episode.withIDs(ids))) ?? []
     return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
   }
 

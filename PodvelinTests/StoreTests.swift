@@ -51,7 +51,7 @@ struct StoreTests {
     let storedShow = try #require(try fresh.fetch(FetchDescriptor<Show>()).first)
     #expect(storedShow.displayOrder == .oldest)
     #expect(storedShow.automaticDownloads?.policy == .latestTwo)
-    let storedEpisode = try #require(storedShow.episodes.first)
+    let storedEpisode = try #require(fresh.first(Episode.stored(of: storedShow.id)))
     #expect(storedEpisode.transcriptSources.first?.language == "en")
     #expect(storedEpisode.season == 2 && storedEpisode.episodeNumber == 5)
     #expect(storedEpisode.kind == .bonus)
@@ -174,7 +174,7 @@ struct StoreTests {
       show: Fixtures.show, episodes: [Fixtures.episode("e1", published: .now)])
     #expect(try await catalog.apply(await update(searched, reading: container)) == nil)
 
-    try catalog.prune()
+    try await catalog.prune()
     let remaining = Set(try context.fetch(FetchDescriptor<Show>()).map(\.id))
     #expect(remaining.isSuperset(of: ["configured", "used", Fixtures.show.id]))
     #expect(!remaining.contains("stale"))
@@ -315,6 +315,7 @@ struct StoreTests {
     #expect(try checksum(PodvelinSchemaV3.self) == "1LDER/09Sq3WK47cv3yTU+EgsqJwcYVYqHFD9dQ4YX4=")
     #expect(try checksum(PodvelinSchemaV4.self) == "+Cs62vxx0wzvdHAAZj6deO0jROD57mRcV/Sds+++UDk=")
     #expect(try checksum(PodvelinSchemaV5.self) == "Ky+W6ZGuQfsDHZG3EsTYd/bqmgYycKUKhIGMh40iUnU=")
+    #expect(try checksum(PodvelinSchemaV6.self) == "d6WCKu+xHylLgftl+Y/A4t/IDcKlA7RXulYoK5evK5k=")
   }
 
   /// A store saved before the show index takes it on, so a show's newest episodes are read
@@ -374,6 +375,52 @@ struct StoreTests {
     #expect(show.followedAt == followed && show.gain == 3 && show.etag == nil)
     #expect(show.language == nil && show.transcribesAutomatically == nil)
     #expect(show.listedEpisodes.map(\.progress) == [42])
+    let indexes = try indexedColumns(of: "ZEPISODE", in: url)
+    #expect(indexes.contains { $0.first == "ZSHOW" && $0.count == 6 })
+  }
+
+  /// A store saved while shows still referred to their episodes opens with everything as it was,
+  /// its validators included, so feeds aren't read in full again.
+  @Test func storeFromThePreviousSchemaKeepsItsEpisodes() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    do {
+      let schema = Schema(versionedSchema: PodvelinSchemaV5.self)
+      let previous = try ModelContainer(
+        for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+      let context = ModelContext(previous)
+      let show = PodvelinSchemaV5.Show(Fixtures.show)
+      show.followedAt = .now
+      show.etag = "\"v1\""
+      context.insert(show)
+      let episodes = (1...3).map { number in
+        PodvelinSchemaV5.Episode(Fixtures.episode("e\(number)", published: .now), show: show)
+      }
+      for episode in episodes { context.insert(episode) }
+      episodes[0].progress = 42
+      let download = PodvelinSchemaV5.Download(episode: episodes[1], isAutomatic: true)
+      context.insert(download)
+      let playlist = PodvelinSchemaV5.Playlist(
+        name: "Mix", orders: EpisodeOrders(display: .newest, playback: .newest))
+      context.insert(playlist)
+      let item = PodvelinSchemaV5.PlaylistItem(episode: episodes[2], rank: 0)
+      context.insert(item)
+      item.playlist = playlist
+      try context.save()
+    }
+
+    let container = try PodvelinStore.makeContainer(at: url)
+    let context = ModelContext(container)
+    let show = try #require(context.first(FetchDescriptor<Show>()))
+    #expect(show.isFollowed && show.etag == "\"v1\"")
+    let stored = try context.fetch(Episode.stored(of: show.id)).sorted { $0.id < $1.id }
+    #expect(stored.map(\.progress) == [42, 0, 0])
+    #expect(stored.allSatisfy { $0.show === show })
+    #expect(stored[1].download?.isAutomatic == true)
+    let playlist = try #require(context.first(FetchDescriptor<Playlist>()))
+    #expect(playlist.items.map(\.episode?.id) == ["e3"])
     let indexes = try indexedColumns(of: "ZEPISODE", in: url)
     #expect(indexes.contains { $0.first == "ZSHOW" && $0.count == 6 })
   }
@@ -801,6 +848,72 @@ struct StoreTests {
       show: serial, episodes: first.episodes + [Fixtures.episode("b", published: .now)])
     #expect(try await catalog.apply(await update(added, reading: container)) == nil)
     #expect(reported.count == 3)
+  }
+
+  /// What you do to a show while its new episodes are added stays, and the main context sees
+  /// the episodes.
+  @Test func addingEpisodesLeavesTheirShowAlone() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let catalog = CatalogStore(context: context)
+    let id = try catalog.open(Fixtures.show)
+    let show = try #require(context.first(Show.withID(id)))
+    let feed = PodcastFeed(
+      show: Fixtures.show,
+      episodes: (1...1_000).map { Fixtures.episode("e\($0)", published: .now) })
+    let update = await update(feed, reading: container)
+    async let applied = catalog.apply(update)
+    for _ in 0..<40 {
+      show.followedAt = .now
+      show.playbackRate = 1.5
+      try context.save()
+      await Task.yield()
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(try await applied == nil)
+
+    let stored = try #require(ModelContext(container).first(Show.withID(id)))
+    #expect(stored.isFollowed && stored.playbackRate == 1.5 && stored.fetchedAt != nil)
+    #expect(show.listedEpisodeCount == 1_000)
+    #expect(try context.fetchCount(Episode.stored(of: id)) == 1_000)
+  }
+
+  /// New Episodes follow what's saved, wherever it's saved from.
+  @Test func newEpisodesFollowTheStore() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let catalog = CatalogStore(context: context)
+    let id = try catalog.open(Fixtures.show)
+    let listed = EpisodeList(context: context) { try EpisodeList.newEpisodes(in: $0) }
+    listed.findNow()
+    func settles(_ ids: [String]) async -> Bool {
+      for _ in 0..<200 where listed.episodes().map(\.id) != ids {
+        try? await Task.sleep(for: .milliseconds(10))
+      }
+      return listed.episodes().map(\.id) == ids
+    }
+    #expect(listed.identifiers == [])
+    let feed = PodcastFeed(
+      show: Fixtures.show, episodes: [Fixtures.episode("e1", published: .now)])
+    #expect(try await catalog.apply(await update(feed, reading: container)) == nil)
+    try #require(context.first(Show.withID(id))).followedAt = .now
+    try context.save()
+    #expect(await settles(["e1"]))
+
+    let next = Fixtures.episode("e2", published: .now)
+    try await catalog.background.add([next], to: id)
+    #expect(await settles(["e2"]))
+
+    let removed = try #require(context.first(Episode.withID("e2")))
+    context.delete(removed)
+    try context.save()
+    #expect(listed.identifiers == [])
+    #expect(listed.episode(removed.persistentModelID) == nil)
+    #expect(await settles(["e1"]))
+    try #require(context.first(Episode.withID("e1"))).setPlayed(
+      true, at: .now, addingToHistory: false)
+    try context.save()
+    #expect(await settles([]))
   }
 
   /// An episode without artwork of its own shows its show's, even once that changes, as does

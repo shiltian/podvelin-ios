@@ -123,6 +123,16 @@ extension Episode {
     record(where: #Predicate { $0.id == id })
   }
 
+  static func withIDs(_ ids: some Sequence<String>) -> FetchDescriptor<Episode> {
+    let ids = Set(ids)
+    return FetchDescriptor(predicate: #Predicate { ids.contains($0.id) })
+  }
+
+  /// Every stored episode of a show, listed or not.
+  static func stored(of showID: String) -> FetchDescriptor<Episode> {
+    FetchDescriptor(predicate: #Predicate { $0.show != nil && $0.show!.id == showID })
+  }
+
   /// Whether an episode is listed in a show's feed. The show is compared after it's known to
   /// be there, so the store reads the show's episodes through its index: compared through an
   /// optional chain, it would check every stored episode.
@@ -248,8 +258,7 @@ extension Show {
     return full.first { $0.season == season } ?? full.first ?? sequence.first
   }
 
-  /// The listed episodes in an order. They are fetched rather than read through `episodes`,
-  /// which can miss episodes a feed refresh just saved from the catalog's context.
+  /// The listed episodes in an order.
   func episodes(in order: EpisodeOrder, filter: EpisodeFilter = .all, limit: Int? = nil)
     -> [Episode]
   {
@@ -279,7 +288,8 @@ extension Show {
     if let artwork = metadata.artworkURL, artworkURL != artwork {
       // An episode whose artwork is the show's old artwork follows its new artwork, as an
       // episode without its own does.
-      if let previous = artworkURL {
+      if let previous = artworkURL, let modelContext {
+        let episodes = (try? modelContext.fetch(Episode.stored(of: id))) ?? []
         for episode in episodes where episode.artworkURL == previous { episode.artworkURL = nil }
       }
       artworkURL = artwork
