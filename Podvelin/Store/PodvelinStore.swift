@@ -8,7 +8,7 @@ enum PodvelinStore {
   }
 
   /// The schema the app stores with.
-  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV4.self) }
+  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV5.self) }
 
   static func makeContainer(inMemory: Bool = false, at url: URL = url) throws -> ModelContainer {
     let schema = schema
@@ -53,13 +53,17 @@ extension ModelContext {
 
 enum PodvelinMigrationPlan: SchemaMigrationPlan {
   static var schemas: [any VersionedSchema.Type] {
-    [PodvelinSchemaV1.self, PodvelinSchemaV2.self, PodvelinSchemaV3.self, PodvelinSchemaV4.self]
+    [
+      PodvelinSchemaV1.self, PodvelinSchemaV2.self, PodvelinSchemaV3.self, PodvelinSchemaV4.self,
+      PodvelinSchemaV5.self,
+    ]
   }
   static var stages: [MigrationStage] {
     [
       .lightweight(fromVersion: PodvelinSchemaV1.self, toVersion: PodvelinSchemaV2.self),
       oneUpNext,
       .lightweight(fromVersion: PodvelinSchemaV3.self, toVersion: PodvelinSchemaV4.self),
+      languages,
     ]
   }
 
@@ -67,8 +71,7 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
   /// into the one Up Next.
   private static let queued = Mutex<[PlaybackReference]>([])
 
-  /// Gathers every context's own Play Next items into one Up Next. Feeds are read in full
-  /// again, so stored episodes get their seasons, numbers, and types.
+  /// Gathers every context's own Play Next items into one Up Next.
   private static var oneUpNext: MigrationStage {
     .custom(
       fromVersion: PodvelinSchemaV2.self, toVersion: PodvelinSchemaV3.self,
@@ -81,12 +84,22 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
       },
       didMigrate: { context in
         context.insert(PodvelinSchemaV3.UpNextRecord(items: queued.withLock { $0 }))
-        for show in try context.fetch(FetchDescriptor<PodvelinSchemaV3.Show>()) {
+        try context.save()
+        queued.withLock { $0 = [] }
+      })
+  }
+
+  /// Feeds are read in full again, so stored shows get their languages, and the episodes of
+  /// the first versions their seasons, numbers, and types.
+  private static var languages: MigrationStage {
+    .custom(
+      fromVersion: PodvelinSchemaV4.self, toVersion: PodvelinSchemaV5.self, willMigrate: nil,
+      didMigrate: { context in
+        for show in try context.fetch(FetchDescriptor<PodvelinSchemaV5.Show>()) {
           show.etag = nil
           show.lastModified = nil
         }
         try context.save()
-        queued.withLock { $0 = [] }
       })
   }
 }

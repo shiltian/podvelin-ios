@@ -59,6 +59,7 @@ struct AppPreferencesTests {
     #expect(shown["showPlaybackOrder"] == "showType" && standard.showOrders.playback == nil)
     #expect(shown["playlistDisplayOrder"] == standard.playlistOrders.display.rawValue)
     #expect(shown["playlistPlaybackOrder"] == standard.playlistOrders.playback.rawValue)
+    #expect(shown["automaticTranscripts"] == "\(standard.transcribesAutomatically ? 1 : 0)")
   }
 
   @Test func boundsValuesOutsideTheSupportedRange() {

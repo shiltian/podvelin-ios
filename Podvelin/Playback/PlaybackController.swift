@@ -48,6 +48,8 @@ final class PlaybackController {
   /// The media the player loaded. A feed refresh or a finished download can change the
   /// episode's media without changing what plays.
   private(set) var loadedEdition: TranscriptMediaEdition?
+  /// That media, once it's ready to play.
+  private(set) var loadedAsset: AVURLAsset?
   private(set) var videoPlayer: AVPlayer
   private var confirmedPosition = 0.0
   private var requestedPosition: Double?
@@ -588,6 +590,7 @@ final class PlaybackController {
   private func loadedItem() {
     completeOperation()
     phase = .ready
+    loadedAsset = engine.asset
     duration = engine.duration ?? duration
     resetGainProbe()
     if let expected = requestedEdition, loadedEdition?.matches(expected) != true {
@@ -721,6 +724,7 @@ final class PlaybackController {
     engine.unload()
     activeLocalURL = nil
     loadedEdition = nil
+    loadedAsset = nil
     isPlaying = false
     clearBuffering()
     resetGainProbe()

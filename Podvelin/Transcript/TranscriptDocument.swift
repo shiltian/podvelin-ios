@@ -53,8 +53,11 @@ struct TranscriptDocument: Codable, Sendable {
         }
         return nextStarts[start] ?? start + 5
       }
+      // Parts of a transcript made on this iPhone can come before ones already shown, so its cues
+      // go by their times.
+      let time = origin == .onDevice ? passage.start : nil
       return Cue(
-        id: offset, text: passage.text, speaker: passage.speaker,
+        id: time.map { Int($0 * 1_000) } ?? offset, text: passage.text, speaker: passage.speaker,
         start: passage.start, end: end
       )
     }

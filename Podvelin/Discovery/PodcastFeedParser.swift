@@ -180,13 +180,15 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     let title = HTMLText.plain(show.text("title"), limit: 320)
     guard !title.isEmpty else { throw PodcastServiceError.invalidFeed }
     let author = HTMLText.plain(show.text("author", "creator"), limit: 320)
+    let language = show.text("language")
     let resultShow = PodcastShow(
       id: source.id, title: title, author: author.isEmpty ? source.author : author,
       summary: HTMLText.plain(show.text("description", "summary", "subtitle"), limit: 8_000),
       feedURL: show.movedFeedURL ?? source.feedURL,
       artworkURL: show.artworkURL ?? source.artworkURL,
       websiteURL: show.websiteURL ?? source.websiteURL, directoryID: source.directoryID,
-      isSerial: show.text("type").lowercased() == "serial")
+      isSerial: show.text("type").lowercased() == "serial",
+      language: language.isEmpty ? nil : language)
 
     let candidates = episodes.compactMap { draft -> Candidate? in
       guard let media = draft.preferredMedia else { return nil }
@@ -202,7 +204,6 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
     }
     let groups = Dictionary(grouping: candidates, by: \.identity)
     let previousByIdentity = Dictionary(grouping: referenced, by: \.publisherIdentity)
-    let language = show.fields["language"]
     var usedIDs = Set<String>()
     let resultEpisodes = candidates.compactMap { candidate -> PodcastEpisode? in
       let siblings = groups[candidate.identity] ?? []
@@ -220,7 +221,7 @@ final class PodcastFeedParser: NSObject, XMLParserDelegate {
         transcriptSources: candidate.draft.transcripts.map { transcript in
           EpisodeTranscriptSource(
             url: transcript.url, mediaType: transcript.mediaType,
-            language: transcript.language ?? language)
+            language: transcript.language ?? resultShow.language)
         },
         websiteURL: candidate.draft.websiteURL, isVideo: candidate.media.isVideo,
         audioMediaType: candidate.media.type, publisherIdentity: candidate.identity,

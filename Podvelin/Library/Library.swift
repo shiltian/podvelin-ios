@@ -86,6 +86,17 @@ final class Library {
     try commit { show.removesPlayedDownloads = enabled }
   }
 
+  /// Whether a show's episodes are transcribed as they play.
+  func transcribesAutomatically(_ show: Show) -> Bool {
+    show.transcribesAutomatically ?? transcribesByDefault
+  }
+
+  var transcribesByDefault: Bool { preferences.values.transcribesAutomatically }
+
+  func setTranscribesAutomatically(_ enabled: Bool?, for show: Show) throws {
+    try commit { show.transcribesAutomatically = enabled }
+  }
+
   func setEpisodeNotifications(_ enabled: Bool, for show: Show) throws {
     guard !enabled || show.isFollowed else { return }
     try commit { show.notifiesAfter = enabled ? show.notifiesAfter ?? .now : nil }

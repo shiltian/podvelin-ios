@@ -75,6 +75,8 @@ final class PodcastAudioEngine {
 
   var isPlaying: Bool { player.timeControlStatus == .playing }
 
+  var asset: AVURLAsset? { player.currentItem?.asset as? AVURLAsset }
+
   /// Whether what plays goes through the stream cache, so loading it again after a failure
   /// may play it otherwise.
   var playsKeptStream: Bool { stream.map { $0.media != .unkept } ?? false }
@@ -166,8 +168,7 @@ final class PodcastAudioEngine {
   func play(rate: Double) {
     let rate = Float(rate)
     player.defaultRate = rate
-    if let url = (player.currentItem?.asset as? AVURLAsset)?.url,
-      url.isFileURL, url.pathExtension.lowercased() != "movpkg", !usesAirPlay
+    if let url = asset?.url, url.isFileURL, url.pathExtension.lowercased() != "movpkg", !usesAirPlay
     {
       player.playImmediately(atRate: rate)
     } else {

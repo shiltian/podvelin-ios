@@ -1,13 +1,13 @@
 import Foundation
 import SwiftData
 
-typealias Show = PodvelinSchemaV4.Show
-typealias Episode = PodvelinSchemaV4.Episode
-typealias Playlist = PodvelinSchemaV4.Playlist
-typealias PlaylistItem = PodvelinSchemaV4.PlaylistItem
+typealias Show = PodvelinSchemaV5.Show
+typealias Episode = PodvelinSchemaV5.Episode
+typealias Playlist = PodvelinSchemaV5.Playlist
+typealias PlaylistItem = PodvelinSchemaV5.PlaylistItem
 typealias PlaybackContextRecord = PodvelinSchemaV3.PlaybackContextRecord
 typealias UpNextRecord = PodvelinSchemaV3.UpNextRecord
-typealias Download = PodvelinSchemaV4.Download
+typealias Download = PodvelinSchemaV5.Download
 typealias FeedAlias = PodvelinSchemaV1.FeedAlias
 
 /// Every show, episode, playlist, listening position, and download lives in this one store.
@@ -564,6 +564,218 @@ enum PodvelinSchemaV4: VersionedSchema {
       websiteURL = metadata.websiteURL
       directoryID = metadata.directoryID
       isSerial = metadata.isSerial
+    }
+  }
+
+  @Model
+  final class Episode {
+    /// The last index holds a show's listed episodes in the order they're listed in, so a
+    /// show's newest episodes and its counts are read from the index rather than from every
+    /// episode's row.
+    #Index<Episode>(
+      [\.publishedAt], [\.savedAt], [\.lastListenedAt],
+      [\.show, \.isListedInFeed, \.publishedAt, \.season, \.episodeNumber, \.id])
+
+    @Attribute(.unique) var id: String
+    /// Marked as changed, because indexes aren't part of a model's version: without the
+    /// mark, a store saved before the show index opens without building it.
+    @Relationship(hashModifier: "showListing") var show: Show?
+    var title: String
+    var summary: String
+    /// Show notes as Markdown with links, when the publisher's notes contain links.
+    var notes: String?
+    var audioURL: URL
+    var audioMediaType: String?
+    /// The episode's own artwork, when the publisher gives it one apart from its show's.
+    var artworkURL: URL?
+    var websiteURL: URL?
+    var publishedAt: Date?
+    var duration: TimeInterval?
+    var isVideo: Bool
+    var transcriptSources: [EpisodeTranscriptSource]
+    var publisherIdentity: String?
+    /// The season, number, and type the publisher gives the episode.
+    var season: Int?
+    var episodeNumber: Int?
+    var kind: EpisodeKind?
+    /// False once the publisher drops the episode from its feed. The record stays while
+    /// the library, player, or downloads still refer to it.
+    var isListedInFeed: Bool
+
+    /// Set while the episode is saved.
+    var savedAt: Date?
+    /// The user removed an automatic download; automation leaves the episode alone.
+    var skipsAutomaticDownload: Bool
+
+    /// The latest listening position from any context.
+    var progress: Double
+    /// The duration measured by the player, which can differ from the feed's estimate.
+    var measuredDuration: TimeInterval?
+    var playedAt: Date?
+    /// Distinguishes an explicit Mark as Played from finishing the episode.
+    var isMarkedPlayed: Bool
+    /// Set when the episode enters listening history.
+    var lastListenedAt: Date?
+    var isHiddenFromHistory: Bool
+
+    @Relationship(deleteRule: .cascade, inverse: \Download.episode)
+    var download: Download?
+
+    @Relationship(deleteRule: .nullify, inverse: \PlaylistItem.episode)
+    var playlistItems: [PlaylistItem] = []
+
+    init(_ metadata: PodcastEpisode, show: Show?) {
+      id = metadata.id
+      self.show = show
+      title = metadata.title
+      summary = metadata.summary
+      notes = metadata.notes
+      audioURL = metadata.audioURL
+      audioMediaType = metadata.audioMediaType
+      artworkURL = metadata.artworkURL
+      websiteURL = metadata.websiteURL
+      publishedAt = metadata.publishedAt
+      duration = metadata.duration
+      isVideo = metadata.isVideo
+      transcriptSources = metadata.transcriptSources
+      publisherIdentity = metadata.publisherIdentity
+      season = metadata.season
+      episodeNumber = metadata.episodeNumber
+      kind = metadata.kind
+      isListedInFeed = true
+      skipsAutomaticDownload = false
+      progress = 0
+      isMarkedPlayed = false
+      isHiddenFromHistory = false
+    }
+  }
+
+  @Model
+  final class Playlist {
+    @Attribute(.unique) var id: UUID
+    var name: String
+    var createdAt: Date
+    var displayOrder: EpisodeOrder
+    var playbackOrder: EpisodeOrder
+
+    @Relationship(deleteRule: .cascade, inverse: \PlaylistItem.playlist)
+    var items: [PlaylistItem] = []
+
+    init(id: UUID = UUID(), name: String, orders: EpisodeOrders, createdAt: Date = .now) {
+      self.id = id
+      self.name = name
+      self.createdAt = createdAt
+      displayOrder = orders.display
+      playbackOrder = orders.playback
+    }
+  }
+
+  @Model
+  final class PlaylistItem {
+    @Attribute(.unique) var id: UUID
+    var playlist: Playlist?
+    var episode: Episode?
+    var rank: Int
+
+    init(id: UUID = UUID(), episode: Episode, rank: Int) {
+      self.id = id
+      self.episode = episode
+      self.rank = rank
+    }
+  }
+
+  @Model
+  final class Download {
+    enum Status: String, Codable, Sendable {
+      case transferring, available, failed
+    }
+
+    @Attribute(.unique) var id: UUID
+    var episode: Episode?
+    /// The publisher's media URL when the transfer started.
+    var sourceURL: URL
+    var sourceDuration: TimeInterval?
+    var requestedAt: Date
+    var status: Status
+    var failureReason: String?
+    var isAutomatic: Bool
+    var file: DownloadFile?
+
+    init(episode: Episode, isAutomatic: Bool, requestedAt: Date = .now) {
+      id = UUID()
+      self.episode = episode
+      sourceURL = episode.audioURL
+      sourceDuration = episode.duration
+      self.requestedAt = requestedAt
+      status = .transferring
+      self.isAutomatic = isAutomatic
+    }
+  }
+}
+
+/// Shows keep the language their feeds give, and whether their episodes are transcribed as they
+/// play.
+enum PodvelinSchemaV5: VersionedSchema {
+  static let versionIdentifier = Schema.Version(5, 0, 0)
+
+  static var models: [any PersistentModel.Type] {
+    [
+      Show.self, Episode.self, Playlist.self, PlaylistItem.self,
+      PodvelinSchemaV3.PlaybackContextRecord.self, PodvelinSchemaV3.UpNextRecord.self,
+      Download.self, PodvelinSchemaV1.FeedAlias.self,
+    ]
+  }
+
+  @Model
+  final class Show {
+    #Index<Show>([\.followedAt], [\.lastOpenedAt])
+
+    @Attribute(.unique) var id: String
+    var title: String
+    var author: String
+    var summary: String
+    var feedURL: URL
+    var artworkURL: URL?
+    var websiteURL: URL?
+    var directoryID: Int?
+    var isSerial: Bool
+    /// The language the publisher says the show is in, such as `en-us`.
+    var language: String?
+
+    /// Set while the show is followed.
+    var followedAt: Date?
+    /// Unfollowed shows stay cached for a while after they were last opened, or stored, as
+    /// for an episode search's results.
+    var lastOpenedAt: Date?
+
+    var fetchedAt: Date?
+    var etag: String?
+    var lastModified: String?
+
+    /// Per-show overrides. `nil` follows the app setting.
+    var displayOrder: EpisodeOrder?
+    var playbackOrder: EpisodeOrder?
+    var automaticDownloads: AutomaticDownloadRule?
+    var removesPlayedDownloads: Bool?
+    var notifiesAfter: Date?
+    var playbackRate: Double?
+    var gain: Double?
+    var transcribesAutomatically: Bool?
+
+    @Relationship(deleteRule: .cascade, inverse: \Episode.show)
+    var episodes: [Episode] = []
+
+    init(_ metadata: PodcastShow) {
+      id = metadata.id
+      title = metadata.title
+      author = metadata.author
+      summary = metadata.summary
+      feedURL = metadata.feedURL
+      artworkURL = metadata.artworkURL
+      websiteURL = metadata.websiteURL
+      directoryID = metadata.directoryID
+      isSerial = metadata.isSerial
+      language = metadata.language
     }
   }
 

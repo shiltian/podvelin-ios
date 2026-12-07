@@ -314,6 +314,7 @@ struct StoreTests {
     #expect(try checksum(PodvelinSchemaV2.self) == "6Ky/82CrlUGxykeM8CN2MCdh8CwMRzPLPqlR5PlpRsU=")
     #expect(try checksum(PodvelinSchemaV3.self) == "1LDER/09Sq3WK47cv3yTU+EgsqJwcYVYqHFD9dQ4YX4=")
     #expect(try checksum(PodvelinSchemaV4.self) == "+Cs62vxx0wzvdHAAZj6deO0jROD57mRcV/Sds+++UDk=")
+    #expect(try checksum(PodvelinSchemaV5.self) == "Ky+W6ZGuQfsDHZG3EsTYd/bqmgYycKUKhIGMh40iUnU=")
   }
 
   /// A store saved before the show index takes it on, so a show's newest episodes are read
@@ -341,6 +342,73 @@ struct StoreTests {
       "ZSHOW", "ZISLISTEDINFEED", "ZPUBLISHEDAT", "ZSEASON", "ZEPISODENUMBER", "ZID",
     ]
     #expect(try indexedColumns(of: "ZEPISODE", in: url).contains(showIndex))
+  }
+
+  /// A store saved before shows kept their languages opens with its shows and episodes as they
+  /// were, and reads feeds in full again to get the languages.
+  @Test func storeFromThePreviousSchemaReadsFeedsAgain() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    let followed = Date(timeIntervalSinceReferenceDate: 0)
+    do {
+      let schema = Schema(versionedSchema: PodvelinSchemaV4.self)
+      let previous = try ModelContainer(
+        for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+      let context = ModelContext(previous)
+      let show = PodvelinSchemaV4.Show(Fixtures.show)
+      show.followedAt = followed
+      show.gain = 3
+      show.etag = "\"v1\""
+      context.insert(show)
+      let episode = PodvelinSchemaV4.Episode(Fixtures.episode("e1", published: .now), show: show)
+      episode.progress = 42
+      context.insert(episode)
+      try context.save()
+    }
+
+    let container = try PodvelinStore.makeContainer(at: url)
+    let context = ModelContext(container)
+    let show = try #require(try context.fetch(FetchDescriptor<Show>()).first)
+    #expect(show.followedAt == followed && show.gain == 3 && show.etag == nil)
+    #expect(show.language == nil && show.transcribesAutomatically == nil)
+    #expect(show.listedEpisodes.map(\.progress) == [42])
+    let indexes = try indexedColumns(of: "ZEPISODE", in: url)
+    #expect(indexes.contains { $0.first == "ZSHOW" && $0.count == 6 })
+  }
+
+  /// A show's episodes are transcribed as they play only if the show, or else the app, says so.
+  @Test func showsChooseAutomaticTranscripts() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let defaults = UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!
+    defaults.set(true, forKey: "automaticTranscripts")
+    let show = Show(Fixtures.show)
+    container.mainContext.insert(show)
+    let off = Library(
+      context: container.mainContext,
+      preferences: AppPreferences(
+        defaults: UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!))
+    let on = Library(
+      context: container.mainContext, preferences: AppPreferences(defaults: defaults))
+    #expect(on.transcribesAutomatically(show) && !off.transcribesAutomatically(show))
+
+    try on.setTranscribesAutomatically(false, for: show)
+    #expect(!on.transcribesAutomatically(show) && show.hasOwnSettings)
+    try on.setTranscribesAutomatically(true, for: show)
+    #expect(off.transcribesAutomatically(show))
+  }
+
+  /// A show takes on the language its feed gives, and keeps it when a feed gives none.
+  @Test func showsKeepTheirLanguages() {
+    var metadata = Fixtures.show
+    let show = Show(metadata)
+    metadata.language = "de-de"
+    show.update(from: metadata)
+    #expect(show.language == "de-de")
+    metadata.language = nil
+    show.update(from: metadata)
+    #expect(show.metadata.language == "de-de")
   }
 
   /// The columns of each index on a table of a store, in order.

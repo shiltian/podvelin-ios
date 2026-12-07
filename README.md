@@ -45,7 +45,7 @@ Install the signed build on an iPhone connected to your Mac by USB. Select the i
 
 Podvelin uses AVPlayer with the iOS 27 audio tap for supported HLS media and a track tap for progressive audio. The gain control reports when the route or media cannot apply gain. AirPlay playback remains available with episode gain disabled.
 
-Search supports public directory queries and opening a publisher’s HTTPS feed. Publisher transcripts can be cached for offline reading. On supported iPhones, you can also generate a transcript from a downloaded episode using Apple Speech.
+Search supports public directory queries and opening a publisher’s HTTPS feed. Publisher transcripts can be cached for offline reading. On supported iPhones, you can also generate a transcript of an episode with Apple Speech, streamed or downloaded. Turn on Automatic Transcripts in Settings or for a show to transcribe episodes as they play.
 
 The [research and playback lab](.agents/README.md) contain the device measurements, app requirements, and remaining release gates. The lab is a separate target.
 

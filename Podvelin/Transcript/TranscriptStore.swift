@@ -6,7 +6,7 @@ enum TranscriptSourceSelection: Hashable, Sendable {
   case onDevice
 }
 
-struct TranscriptMediaEdition: Codable, Sendable {
+struct TranscriptMediaEdition: Codable, Equatable, Sendable {
   let audioURL: URL
   let duration: TimeInterval?
 
@@ -50,20 +50,45 @@ struct TranscriptMediaEdition: Codable, Sendable {
 
 actor TranscriptStore {
   enum DeviceCopyAvailability: Equatable, Sendable {
-    case missing, olderEdition, matchingEdition
+    case missing, olderEdition, partial, complete
   }
 
   struct Copy: Sendable {
     let document: TranscriptDocument
     let canSeek: Bool
+    var isComplete = true
   }
 
   private struct StoredTranscript: Codable {
     let edition: TranscriptMediaEdition
     let document: TranscriptDocument
+    /// How long its media is, and the parts of it that are made. Nil for ones made whole by
+    /// earlier versions of the app.
+    var duration: TimeInterval?
+    var made: [Range<TimeInterval>]?
 
-    func copy(for media: TranscriptMediaEdition) -> Copy {
-      Copy(document: document, canSeek: edition.matches(media))
+    /// What it's a transcript of, which is whole when nothing says otherwise.
+    var transcript: DeviceTranscript {
+      DeviceTranscript(
+        edition: edition, language: document.language ?? "", duration: duration ?? 0,
+        made: RangeSet(made ?? []),
+        passages: document.cues.map {
+          TranscriptDocument.Passage(text: $0.text, start: $0.start, end: $0.end)
+        })
+    }
+
+    /// Whether its times are those of an edition's media, which may come with other ads each
+    /// time it's loaded.
+    func isTimed(to media: TranscriptMediaEdition, lasting length: TimeInterval?) -> Bool {
+      guard edition.matches(media) else { return false }
+      guard let duration, let length else { return true }
+      return abs(duration - length) <= 2
+    }
+
+    func copy(for media: TranscriptMediaEdition, lasting length: TimeInterval?) -> Copy {
+      Copy(
+        document: document, canSeek: isTimed(to: media, lasting: length),
+        isComplete: transcript.isComplete)
     }
   }
 
@@ -73,7 +98,6 @@ actor TranscriptStore {
 
   private let directory: URL
   private let http: PodcastHTTPClient
-  private var generating: URL?
 
   /// Transcripts made on this iPhone are kept in `directory`, and publishers' in a cache
   /// that keeps them as their HTTP headers allow.
@@ -89,12 +113,14 @@ actor TranscriptStore {
         memoryCapacity: 2 * 1_024 * 1_024, diskCapacity: 64 * 1_024 * 1_024, directory: cache))
   }
 
-  /// The transcript to read for the media that plays. Automatically, that's one made on this
-  /// iPhone for that media, then the publisher's in order of preference, then one made on
-  /// this iPhone for other media. Refreshing asks the publisher again first.
+  /// The transcript to read for the media that plays, whose length is known once it's loaded.
+  /// Automatically, that's a whole one made on this iPhone for that media, then the publisher's
+  /// in order of preference, then any other made on this iPhone. Refreshing asks the publisher
+  /// again first.
   func load(
     for episode: PodcastEpisode,
     publisherEpisode: PodcastEpisode? = nil,
+    lasting length: TimeInterval? = nil,
     selection: TranscriptSourceSelection = .automatic,
     refresh: Bool = false
   ) async throws -> Copy {
@@ -107,14 +133,16 @@ actor TranscriptStore {
     case .publisher(let source):
       sources = [source]
     case .onDevice:
-      guard let (_, saved) = deviceCopy(for: episode) else {
+      guard let saved = deviceCopy(of: episode.id, in: edition) else {
         throw DeviceTranscriptError.missing
       }
-      return saved.copy(for: edition)
+      return saved.copy(for: edition, lasting: length)
     }
 
-    let device = selection == .automatic ? deviceCopy(for: episode)?.1.copy(for: edition) : nil
-    if !refresh, let device, device.canSeek { return device }
+    let device =
+      selection == .automatic
+      ? deviceCopy(of: episode.id, in: edition)?.copy(for: edition, lasting: length) : nil
+    if !refresh, let device, device.canSeek, device.isComplete { return device }
 
     // A publisher's transcript follows the media its feed lists now.
     let published = TranscriptMediaEdition(publisher)
@@ -139,49 +167,55 @@ actor TranscriptStore {
     !deviceFiles(for: episode.id).isEmpty
   }
 
-  func deviceCopyAvailability(for episode: PodcastEpisode) -> DeviceCopyAvailability {
-    guard let (_, copy) = deviceCopy(for: episode) else { return .missing }
-    return copy.edition.matches(TranscriptMediaEdition(episode)) ? .matchingEdition : .olderEdition
+  func deviceCopyAvailability(
+    for episode: PodcastEpisode, lasting length: TimeInterval?
+  ) -> DeviceCopyAvailability {
+    let edition = TranscriptMediaEdition(episode)
+    guard let saved = deviceCopy(of: episode.id, in: edition) else { return .missing }
+    guard saved.isTimed(to: edition, lasting: length) else { return .olderEdition }
+    return saved.transcript.isComplete ? .complete : .partial
   }
 
-  func generate(
-    for episode: PodcastEpisode, localAudio: URL, locale: Locale
-  ) async throws -> Copy {
-    let edition = TranscriptMediaEdition(episode)
-    let cache = deviceURL(for: episode.id, edition: edition)
-    guard generating == nil else { throw DeviceTranscriptError.busy }
-    generating = cache
-    defer { generating = nil }
+  /// What's made of a transcript of media, when any of it is.
+  func deviceTranscript(
+    of id: PodcastEpisode.ID, in edition: TranscriptMediaEdition, lasting length: TimeInterval
+  ) -> DeviceTranscript? {
+    guard let saved = deviceCopy(of: id, in: edition), saved.isTimed(to: edition, lasting: length)
+    else { return nil }
+    return saved.transcript
+  }
 
-    let document = try await DeviceTranscriptGenerator.generate(from: localAudio, locale: locale)
-    try Task.checkCancellation()
+  /// Saves what's made of a transcript, once anything said is found.
+  func save(_ transcript: DeviceTranscript, of id: PodcastEpisode.ID) throws {
+    guard let document = transcript.document else { return }
+    let url = deviceURL(for: id, edition: transcript.edition)
     do {
-      try save(StoredTranscript(edition: edition, document: document), at: cache)
+      try save(
+        StoredTranscript(
+          edition: transcript.edition, document: document, duration: transcript.duration,
+          made: Array(transcript.made.ranges)),
+        at: url)
     } catch {
       throw DeviceTranscriptError.saveFailed
     }
-    // The copy for the media that plays now replaces ones made for the episode's earlier media.
-    for url in deviceFiles(for: episode.id) where url.lastPathComponent != cache.lastPathComponent {
-      try? FileManager.default.removeItem(at: url)
+    // Once whole, it replaces ones made for the episode's earlier media.
+    guard transcript.isComplete else { return }
+    for earlier in deviceFiles(for: id) where earlier.lastPathComponent != url.lastPathComponent {
+      try? FileManager.default.removeItem(at: earlier)
     }
-    return Copy(document: document, canSeek: true)
   }
 
-  func removeDeviceCopy(for episode: PodcastEpisode) throws {
-    let copies = deviceDirectory(for: episode.id)
-    guard generating?.deletingLastPathComponent() != copies else {
-      throw DeviceTranscriptError.busy
-    }
-    for url in deviceFiles(for: episode.id) { try FileManager.default.removeItem(at: url) }
+  func removeDeviceCopy(for id: PodcastEpisode.ID) throws {
+    for url in deviceFiles(for: id) { try FileManager.default.removeItem(at: url) }
   }
 
   /// Whether an episode has a transcript to offer: one its publisher lists, one this iPhone
-  /// can make from the downloaded file, or one it made before.
+  /// can make from the audio at hand, or one it made before.
   nonisolated static func offersTranscript(
-    publisherSources: [EpisodeTranscriptSource], localAudio: URL?, hasDeviceCopy: Bool
+    publisherSources: [EpisodeTranscriptSource], audio: URL?, hasDeviceCopy: Bool
   ) -> Bool {
     !preferredSources(from: publisherSources).isEmpty
-      || DeviceTranscriptGenerator.canTranscribe(localAudio) || hasDeviceCopy
+      || DeviceTranscriptGenerator.canTranscribe(audio) || hasDeviceCopy
   }
 
   nonisolated static func preferredSources(
@@ -230,15 +264,17 @@ actor TranscriptStore {
       response.data, source: source, responseType: response.http.mimeType)
   }
 
-  private func deviceCopy(for episode: PodcastEpisode) -> (URL, StoredTranscript)? {
-    let edition = TranscriptMediaEdition(episode)
-    let url = deviceURL(for: episode.id, edition: edition)
-    if let copy = read(StoredTranscript.self, at: url) { return (url, copy) }
-    var recent: (URL, StoredTranscript)?
-    for url in deviceFiles(for: episode.id) {
+  private func deviceCopy(
+    of id: PodcastEpisode.ID, in edition: TranscriptMediaEdition
+  ) -> StoredTranscript? {
+    if let copy = read(StoredTranscript.self, at: deviceURL(for: id, edition: edition)) {
+      return copy
+    }
+    var recent: StoredTranscript?
+    for url in deviceFiles(for: id) {
       guard let copy = read(StoredTranscript.self, at: url) else { continue }
-      if copy.edition.matches(edition) { return (url, copy) }
-      if recent == nil { recent = (url, copy) }
+      if copy.edition.matches(edition) { return copy }
+      if recent == nil { recent = copy }
     }
     return recent
   }

@@ -46,6 +46,7 @@ enum Fixtures {
           <title>Example Show</title>
           <itunes:author>Example Media</itunes:author>
           <itunes:type>serial</itunes:type>
+          <language>en-us</language>
           <link>https://example.com</link>
           <itunes:image href="https://example.com/art.jpg"/>
           \(entries)

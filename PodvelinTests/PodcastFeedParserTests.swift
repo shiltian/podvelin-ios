@@ -17,6 +17,7 @@ struct PodcastFeedParserTests {
     #expect(feed.show.title == "Example Show")
     #expect(feed.show.author == "Example Media")
     #expect(feed.show.isSerial)
+    #expect(feed.show.language == "en-us")
     #expect(feed.show.artworkURL == URL(string: "https://example.com/art.jpg"))
     #expect(feed.show.websiteURL == URL(string: "https://example.com"))
     let episode = try #require(feed.episodes.first)

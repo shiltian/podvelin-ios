@@ -268,13 +268,14 @@ private struct CatalogRecords {
       return PodcastShow(
         id: id, title: source.title, author: source.author, summary: source.summary,
         feedURL: source.feedURL, artworkURL: source.artworkURL, websiteURL: source.websiteURL,
-        directoryID: source.directoryID, isSerial: source.isSerial)
+        directoryID: source.directoryID, isSerial: source.isSerial, language: source.language)
     }
     return PodcastShow(
       id: id, title: stored.title, author: stored.author, summary: stored.summary,
       feedURL: stored.feedURL,
       artworkURL: stored.artworkURL ?? source.artworkURL, websiteURL: stored.websiteURL,
-      directoryID: stored.directoryID ?? source.directoryID, isSerial: stored.isSerial)
+      directoryID: stored.directoryID ?? source.directoryID, isSerial: stored.isSerial,
+      language: stored.language)
   }
 
   func addAlias(for url: URL, to id: String, replacing: Bool) {

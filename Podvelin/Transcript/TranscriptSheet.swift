@@ -1,23 +1,31 @@
+import AVFoundation
 import SwiftUI
 
 struct TranscriptSheet: View {
   let episode: PodcastEpisode
   let publisherEpisode: PodcastEpisode
+  /// The episode's audio at hand: what the player loaded, or the download.
+  let audio: AVURLAsset?
+  /// How long the audio the player loaded is.
+  let duration: TimeInterval?
+  /// The language the show's feed gives.
+  let language: String?
+  let transcriber: Transcriber
   let position: @MainActor () -> TimeInterval?
   let onSeek: @MainActor (TimeInterval) -> Void
-  let localAudioURL: URL?
-  let store: TranscriptStore
+  var store = TranscriptStore.shared
 
   @Environment(\.dismiss) private var dismiss
   @State private var content = Content.loading
   @State private var request = Request(.load(.automatic))
   @State private var deviceCopy = TranscriptStore.DeviceCopyAvailability.missing
+  /// The language to generate a transcript in, when it's known and supported.
+  @State private var spokenLanguage: String?
   @State private var showsGenerationOptions = false
   @State private var confirmsDeletion = false
 
   private enum Content {
     case loading
-    case generating
     case reading(TranscriptStore.Copy, TranscriptTimeline)
     case unavailable
     case failure(String)
@@ -26,7 +34,6 @@ struct TranscriptSheet: View {
   private struct Request: Equatable {
     enum Operation: Equatable {
       case load(TranscriptSourceSelection, refresh: Bool = false)
-      case generate(locale: Locale, audio: URL)
       case delete
     }
 
@@ -38,35 +45,33 @@ struct TranscriptSheet: View {
     }
   }
 
-  init(
-    episode: PodcastEpisode, publisherEpisode: PodcastEpisode,
-    position: @escaping @MainActor () -> TimeInterval?,
-    onSeek: @escaping @MainActor (TimeInterval) -> Void, localAudioURL: URL? = nil,
-    store: TranscriptStore = .shared
-  ) {
-    self.episode = episode
-    self.publisherEpisode = publisherEpisode
-    self.position = position
-    self.onSeek = onSeek
-    self.localAudioURL = localAudioURL
-    self.store = store
-  }
-
   private var publisherSources: [EpisodeTranscriptSource] {
     TranscriptStore.preferredSources(from: publisherEpisode.transcriptSources)
   }
 
-  private var hasDeviceCopy: Bool { deviceCopy != .missing }
+  private var edition: TranscriptMediaEdition { TranscriptMediaEdition(episode) }
 
-  private var canGenerate: Bool { DeviceTranscriptGenerator.canTranscribe(localAudioURL) }
+  /// The transcript being made of this audio, which shows as it's made.
+  private var making: DeviceTranscript? { transcriber.transcript(of: episode.id, in: edition) }
 
-  private var isGenerating: Bool {
-    if case .generating = content { return true }
-    return false
+  private var hasDeviceCopy: Bool {
+    deviceCopy != .missing || making?.passages.isEmpty == false
   }
+
+  private var hasWholeDeviceCopy: Bool { making?.isComplete ?? (deviceCopy == .complete) }
+
+  private var canGenerate: Bool { DeviceTranscriptGenerator.canTranscribe(audio?.url) }
+
+  /// The transcript made before that's being read.
+  private var readCopy: TranscriptStore.Copy? {
+    if case .reading(let copy, _) = content { copy } else { nil }
+  }
+
+  private var readsPublisher: Bool { readCopy?.document.origin == .publisher }
 
   var body: some View {
     let activeRequest = request
+    let isMaking = making != nil
     NavigationStack {
       mainContent
         .navigationTitle("Transcript")
@@ -75,10 +80,9 @@ struct TranscriptSheet: View {
           ToolbarItem(placement: .cancellationAction) {
             Button("Done", systemImage: "xmark") { dismiss() }
           }
-          if !isGenerating,
-            TranscriptStore.offersTranscript(
-              publisherSources: publisherEpisode.transcriptSources, localAudio: localAudioURL,
-              hasDeviceCopy: hasDeviceCopy)
+          if TranscriptStore.offersTranscript(
+            publisherSources: publisherEpisode.transcriptSources, audio: audio?.url,
+            hasDeviceCopy: hasDeviceCopy)
           {
             ToolbarItem(placement: .primaryAction) {
               optionsMenu
@@ -92,39 +96,56 @@ struct TranscriptSheet: View {
           Button("Delete Transcript", role: .destructive) { request = Request(.delete) }
         }
         .sheet(isPresented: $showsGenerationOptions) {
-          DeviceTranscriptOptions(suggestedLanguage: publisherSources.first?.language) { locale in
-            guard let localAudioURL else { return }
-            request = Request(.generate(locale: locale, audio: localAudioURL))
+          DeviceTranscriptOptions(suggestedLanguage: spokenLanguage) { locale in
+            generate(in: locale.identifier)
           }
         }
     }
     .task(id: activeRequest) {
       await perform(activeRequest)
     }
+    .task {
+      guard let language = language ?? publisherSources.first?.language else { return }
+      spokenLanguage = await DeviceTranscriptGenerator.locale(for: language)?.identifier
+    }
+    .onChange(of: transcriber.failure) { _, failure in
+      if let failure, failure.episodeID == episode.id { content = .failure(failure.message) }
+    }
+    // What was made goes on showing once it's no longer being made.
+    .onChange(of: isMaking) { _, isMaking in
+      if !isMaking, !readsPublisher, transcriber.failure?.episodeID != episode.id {
+        request = Request(.load(.automatic))
+      }
+    }
   }
 
   @ViewBuilder
   private var mainContent: some View {
+    if let making, !readsPublisher {
+      if let document = making.document {
+        TranscriptReader(
+          episodeTitle: episode.title, document: document,
+          timeline: TranscriptTimeline(document.cues), isComplete: making.isComplete,
+          canSeek: true, position: position, onSeek: onSeek)
+      } else {
+        ProgressView("Generating transcript…")
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    } else {
+      loadedContent
+    }
+  }
+
+  @ViewBuilder
+  private var loadedContent: some View {
     switch content {
     case .loading:
       ProgressView("Loading transcript…")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    case .generating:
-      VStack(spacing: 18) {
-        ProgressView("Generating transcript…")
-        Text("Keep Transcript open until it finishes.")
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-        Button("Cancel", role: .cancel) { request = Request(.load(.automatic)) }
-          .buttonStyle(.bordered)
-      }
-      .multilineTextAlignment(.center)
-      .padding()
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
     case .reading(let copy, let timeline):
       TranscriptReader(
         episodeTitle: episode.title, document: copy.document, timeline: timeline,
-        canSeek: copy.canSeek, position: position, onSeek: onSeek
+        isComplete: copy.isComplete, canSeek: copy.canSeek, position: position, onSeek: onSeek
       )
     case .unavailable:
       ContentUnavailableView {
@@ -133,7 +154,7 @@ struct TranscriptSheet: View {
         Text(unavailableDescription)
       } actions: {
         if canGenerate {
-          Button("Generate on This iPhone") { showsGenerationOptions = true }
+          Button("Generate on This iPhone") { generate() }
             .buttonStyle(.borderedProminent)
         }
       }
@@ -153,11 +174,11 @@ struct TranscriptSheet: View {
     if canGenerate || !DeviceTranscriptGenerator.isAvailable {
       return "The publisher hasn’t provided a transcript for this episode."
     }
-    if localAudioURL != nil {
-      return "This downloaded format is unavailable for on-device transcription."
+    if audio != nil {
+      return "This episode’s format is unavailable for on-device transcription."
     }
     return
-      "The publisher hasn’t provided a transcript. Download the episode to create one on this iPhone."
+      "The publisher hasn’t provided a transcript. Play or download the episode to create one on this iPhone."
   }
 
   private var optionsMenu: some View {
@@ -168,9 +189,7 @@ struct TranscriptSheet: View {
             ForEach(publisherSources, id: \.url) { source in
               Button(sourceTitle(source)) { request = Request(.load(.publisher(source))) }
             }
-          } else if case .reading(let copy, _) = content, copy.document.origin == .onDevice,
-            let source = publisherSources.first
-          {
+          } else if !readsPublisher, hasDeviceCopy, let source = publisherSources.first {
             Button("Read Publisher Transcript") {
               request = Request(.load(.publisher(source)))
             }
@@ -194,9 +213,20 @@ struct TranscriptSheet: View {
               request = Request(.load(.onDevice))
             }
           }
-          if canGenerate, deviceCopy != .matchingEdition {
-            Button("Generate Transcript", systemImage: "waveform") {
-              showsGenerationOptions = true
+          if canGenerate, !isGenerating {
+            if !hasWholeDeviceCopy {
+              Button(
+                partLanguage == nil ? "Generate Transcript" : "Finish Transcript",
+                systemImage: "waveform"
+              ) {
+                generate()
+              }
+            }
+            Button("Choose Language…", systemImage: "globe") { showsGenerationOptions = true }
+          }
+          if let making, !making.isComplete {
+            Button("Stop Generating", systemImage: "stop.circle") {
+              transcriber.stop(episode.id)
             }
           }
           if hasDeviceCopy {
@@ -216,6 +246,33 @@ struct TranscriptSheet: View {
     return title.isEmpty ? source.url.host ?? "Publisher Transcript" : title
   }
 
+  /// Whether the whole transcript is being made, rather than what plays.
+  private var isGenerating: Bool {
+    making?.isComplete == false && transcriber.job?.isRequested == true
+  }
+
+  /// The language of a transcript that's made in part, which is finished in the same one.
+  private var partLanguage: String? {
+    if let making { return making.isComplete ? nil : making.language }
+    guard let readCopy, readCopy.document.origin == .onDevice, readCopy.canSeek,
+      !readCopy.isComplete
+    else { return nil }
+    return readCopy.document.language
+  }
+
+  private func generate(in chosen: String? = nil) {
+    guard let audio else { return }
+    guard let language = chosen ?? partLanguage ?? spokenLanguage else {
+      showsGenerationOptions = true
+      return
+    }
+    content = .loading
+    transcriber.request(
+      Transcriber.Job(
+        episodeID: episode.id, edition: edition, audio: audio, language: language,
+        isRequested: true))
+  }
+
   private func perform(_ request: Request) async {
     guard self.request == request, !Task.isCancelled else { return }
     do {
@@ -224,12 +281,10 @@ struct TranscriptSheet: View {
       case .load(let selection, let refresh):
         content = .loading
         copy = try await store.load(
-          for: episode, publisherEpisode: publisherEpisode, selection: selection, refresh: refresh)
-      case .generate(let locale, let audio):
-        content = .generating
-        copy = try await store.generate(for: episode, localAudio: audio, locale: locale)
+          for: episode, publisherEpisode: publisherEpisode, lasting: duration,
+          selection: selection, refresh: refresh)
       case .delete:
-        try await store.removeDeviceCopy(for: episode)
+        try await transcriber.removeTranscript(of: episode.id)
         guard self.request == request, !Task.isCancelled else { return }
         deviceCopy = .missing
         self.request = Request(.load(.automatic))
@@ -246,7 +301,7 @@ struct TranscriptSheet: View {
       }
     }
 
-    let availability = await store.deviceCopyAvailability(for: episode)
+    let availability = await store.deviceCopyAvailability(for: episode, lasting: duration)
     if self.request == request, !Task.isCancelled {
       deviceCopy = availability
     }
@@ -274,7 +329,7 @@ private struct DeviceTranscriptOptions: View {
             }
           } footer: {
             Text(
-              "Podvelin processes the downloaded episode on this iPhone. iOS may download a language model from Apple."
+              "Podvelin processes the episode on this iPhone. iOS may download a language model from Apple."
             )
           }
 

@@ -10,6 +10,8 @@ struct PodcastShow: Codable, Hashable, Identifiable, Sendable {
   var websiteURL: URL? = nil
   var directoryID: Int? = nil
   var isSerial: Bool = false
+  /// The language the publisher says the show is in, such as `en-us`.
+  var language: String? = nil
 
   var applePodcastsURL: URL? {
     guard let directoryID, directoryID > 0 else { return nil }

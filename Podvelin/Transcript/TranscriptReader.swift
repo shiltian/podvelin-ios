@@ -5,6 +5,7 @@ struct TranscriptReader: View {
   let episodeTitle: String
   let document: TranscriptDocument
   let timeline: TranscriptTimeline
+  let isComplete: Bool
   let canSeek: Bool
   let position: @MainActor () -> TimeInterval?
   let onSeek: @MainActor (TimeInterval) -> Void
@@ -46,17 +47,11 @@ struct TranscriptReader: View {
       guard following, !isFiltering, !voiceOverEnabled, let cueID else { return }
       scroll(to: cueID)
     }
-    .onChange(of: query) { _, term in
-      let term = term.trimmingCharacters(in: .whitespacesAndNewlines)
-      matches =
-        term.isEmpty
-        ? []
-        : document.cues.filter {
-          $0.text.localizedStandardContains(term)
-            || $0.speaker?.localizedStandardContains(term) == true
-        }
-      if !term.isEmpty { following = false }
+    .onChange(of: query) {
+      findMatches()
+      if isFiltering { following = false }
     }
+    .onChange(of: document.cues.count) { findMatches() }
     .searchable(text: $query, prompt: "Find in Transcript")
     .safeAreaInset(edge: .bottom) {
       if let currentCue = cueLocation.nearby, !isFiltering, !following || voiceOverEnabled {
@@ -76,7 +71,7 @@ struct TranscriptReader: View {
         .font(.title2.weight(.semibold))
         .accessibilityAddTraits(.isHeader)
       if document.origin == .onDevice {
-        Text("Generated on this iPhone")
+        Text(isComplete ? "Generated on this iPhone" : "Generated on this iPhone so far")
           .font(.subheadline)
           .foregroundStyle(.secondary)
       }
@@ -142,6 +137,17 @@ struct TranscriptReader: View {
           .strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1)
       }
     }
+  }
+
+  private func findMatches() {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    matches =
+      term.isEmpty
+      ? []
+      : document.cues.filter {
+        $0.text.localizedStandardContains(term)
+          || $0.speaker?.localizedStandardContains(term) == true
+      }
   }
 
   private func scroll(to cueID: Int) {

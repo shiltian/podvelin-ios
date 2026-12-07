@@ -220,6 +220,24 @@
 			<key>Type</key>
 			<string>PSGroupSpecifier</string>
 			<key>Title</key>
+			<string>Transcripts</string>
+			<key>FooterText</key>
+			<string>Podvelin transcribes episodes on this iPhone as they play, when their publisher has no transcript. Shows can override this in Show Settings.</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>Title</key>
+			<string>Automatic Transcripts</string>
+			<key>Key</key>
+			<string>automaticTranscripts</string>
+			<key>DefaultValue</key>
+			<false/>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
 			<string>Default Show Order</string>
 			<key>FooterText</key>
 			<string>By Show Type lists and plays episodic shows newest first and serial shows in order from the first episode.</string>

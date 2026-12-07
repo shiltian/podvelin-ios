@@ -24,6 +24,7 @@ struct ShowSettingsScreen: View {
         order
         downloads
         playback
+        transcripts
       }
       .navigationTitle("Show Settings")
       .navigationBarTitleDisplayMode(.inline)
@@ -90,30 +91,15 @@ struct ShowSettingsScreen: View {
       }
       .disabled(!following)
 
-      NavigationLink {
-        Form {
-          Picker(
-            "Remove Played Downloads",
-            selection: Binding(
-              get: { show.removesPlayedDownloads },
-              set: { enabled in
-                model.editFeedSettings(for: show) {
-                  try library.setRemovePlayedDownloads(enabled, for: show)
-                }
-              })
-          ) {
-            Text("App Default (\(onOff(library.downloadDefaults.removePlayed)))").tag(nil as Bool?)
-            Text("On").tag(true as Bool?)
-            Text("Off").tag(false as Bool?)
-          }
-          .pickerStyle(.inline)
-          .labelsHidden()
-        }
-        .navigationTitle("Remove Played Downloads")
-      } label: {
-        LabeledContent(
-          "Remove Played Downloads", value: onOff(library.removesPlayedDownloads(for: show)))
-      }
+      ShowSwitch(
+        title: "Remove Played Downloads", appDefault: library.downloadDefaults.removePlayed,
+        selection: Binding(
+          get: { show.removesPlayedDownloads },
+          set: { enabled in
+            model.editFeedSettings(for: show) {
+              try library.setRemovePlayedDownloads(enabled, for: show)
+            }
+          }))
     } header: {
       Text("Offline Listening")
     } footer: {
@@ -170,6 +156,47 @@ struct ShowSettingsScreen: View {
             }
           })
       }
+    }
+  }
+
+  private var transcripts: some View {
+    let library = model.library
+    return Section {
+      ShowSwitch(
+        title: "Automatic Transcripts", appDefault: library.transcribesByDefault,
+        selection: Binding(
+          get: { show.transcribesAutomatically },
+          set: { enabled in
+            model.perform { try library.setTranscribesAutomatically(enabled, for: show) }
+          }))
+    } footer: {
+      Text(
+        "Podvelin transcribes episodes on this iPhone as they play, when their publisher has no transcript."
+      )
+    }
+  }
+}
+
+/// A setting the show turns on or off, or leaves to the app.
+private struct ShowSwitch: View {
+  let title: LocalizedStringKey
+  let appDefault: Bool
+  @Binding var selection: Bool?
+
+  var body: some View {
+    NavigationLink {
+      Form {
+        Picker(title, selection: $selection) {
+          Text("App Default (\(onOff(appDefault)))").tag(nil as Bool?)
+          Text("On").tag(true as Bool?)
+          Text("Off").tag(false as Bool?)
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+      }
+      .navigationTitle(title)
+    } label: {
+      LabeledContent(title, value: onOff(selection ?? appDefault))
     }
   }
 

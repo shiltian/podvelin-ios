@@ -164,7 +164,7 @@ extension Show {
     PodcastShow(
       id: id, title: title, author: author, summary: summary, feedURL: feedURL,
       artworkURL: artworkURL, websiteURL: websiteURL, directoryID: directoryID,
-      isSerial: isSerial)
+      isSerial: isSerial, language: language)
   }
 
   var isFollowed: Bool { followedAt != nil }
@@ -190,7 +190,7 @@ extension Show {
   var hasOwnSettings: Bool {
     displayOrder != nil || playbackOrder != nil || automaticDownloads != nil
       || removesPlayedDownloads != nil || notifiesAfter != nil || playbackRate != nil
-      || gain != nil
+      || gain != nil || transcribesAutomatically != nil
   }
 
   /// A record made for a show opened before its feed loaded, with nothing of its own yet.
@@ -287,6 +287,7 @@ extension Show {
     if let website = metadata.websiteURL, websiteURL != website { websiteURL = website }
     if let directory = metadata.directoryID, directoryID != directory { directoryID = directory }
     if isSerial != metadata.isSerial { isSerial = metadata.isSerial }
+    if let spoken = metadata.language, language != spoken { language = spoken }
   }
 }
 

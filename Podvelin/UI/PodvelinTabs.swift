@@ -194,16 +194,16 @@ struct EpisodeTranscript: View {
       duration: edition.duration, transcriptSources: publisher.transcriptSources)
     TranscriptSheet(
       episode: played, publisherEpisode: publisher,
+      audio: model.audio(of: episode, in: edition),
+      duration: playback.isCurrent(episode.id) && playback.loadedAsset != nil
+        ? playback.duration : nil,
+      language: episode.show?.language, transcriber: model.transcriber,
       position: { playback.isCurrent(episode.id, playing: edition) ? playback.position : nil },
       onSeek: { time in
         playback.seek(episode, to: time, in: edition) {
           model.play((target ?? .episode(episode)).lasting)
         }
-      },
-      // Generating from the download binds the text to its edition, so the file is offered
-      // only when it's the media this transcript is for.
-      localAudioURL: edition.identifier == episode.mediaEdition.identifier
-        ? model.downloads.localURL(for: episode) : nil
+      }
     )
     // Other media loading under the open transcript starts it over, as its times may no
     // longer apply.

@@ -27,12 +27,14 @@ final class AppPreferences {
     var playbackGain: Double = 0
     var showOrders = ShowOrders()
     var playlistOrders = EpisodeOrders.manual
+    var transcribesAutomatically = false
   }
 
   private enum Key: String {
     case automaticDownloads, removePlayedDownloads, allNewDownloadsSince
     case playbackSpeed, playbackGain
     case showDisplayOrder, showPlaybackOrder, playlistDisplayOrder, playlistPlaybackOrder
+    case automaticTranscripts
   }
 
   private let defaults: UserDefaults
@@ -78,7 +80,9 @@ final class AppPreferences {
         playback: showOrder(readOrder(.showPlaybackOrder)) ?? standard.showOrders.playback),
       playlistOrders: EpisodeOrders(
         display: readOrder(.playlistDisplayOrder) ?? standard.playlistOrders.display,
-        playback: readOrder(.playlistPlaybackOrder) ?? standard.playlistOrders.playback))
+        playback: readOrder(.playlistPlaybackOrder) ?? standard.playlistOrders.playback),
+      transcribesAutomatically: defaults.object(forKey: Key.automaticTranscripts.rawValue) as? Bool
+        ?? standard.transcribesAutomatically)
     if updated != values { values = updated }
   }
 

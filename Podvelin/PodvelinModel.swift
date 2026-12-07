@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import OSLog
 import Observation
@@ -58,6 +59,7 @@ final class PodvelinModel {
   let playback: PlaybackController
   let downloads: DownloadManager
   let automation: ShowAutomation
+  let transcriber: Transcriber
 
   var sheet: PodvelinSheet?
   var issue: String?
@@ -103,6 +105,7 @@ final class PodvelinModel {
     catalog = PodcastService(container: container, store: catalogStore)
     automation = ShowAutomation(
       context: context, library: library, downloads: downloads, playback: playback)
+    transcriber = Transcriber(playback: playback, library: library)
     preferenceUpdates = Task { [weak self, preferences] in
       var previous = preferences.values
       for await values in Observations({ preferences.values }) where values != previous {
@@ -276,8 +279,21 @@ final class PodvelinModel {
   /// transcript store reports it.
   func offersTranscript(for episode: Episode, hasDeviceCopy: Bool = false) -> Bool {
     TranscriptStore.offersTranscript(
-      publisherSources: episode.transcriptSources, localAudio: downloads.localURL(for: episode),
+      publisherSources: episode.transcriptSources,
+      audio: downloads.localURL(for: episode) ?? loadedAudio(of: episode)?.url,
       hasDeviceCopy: hasDeviceCopy)
+  }
+
+  /// An edition of an episode's audio at hand, which a transcript can be made from: what the
+  /// player loaded, or the download when it's that edition.
+  func audio(of episode: Episode, in edition: TranscriptMediaEdition) -> AVURLAsset? {
+    if let loaded = loadedAudio(of: episode) { return loaded }
+    guard edition.identifier == episode.mediaEdition.identifier else { return nil }
+    return downloads.localURL(for: episode).map { AVURLAsset(url: $0) }
+  }
+
+  private func loadedAudio(of episode: Episode) -> AVURLAsset? {
+    playback.isCurrent(episode.id) ? playback.loadedAsset : nil
   }
 
   /// A label for a playback context, such as a playlist's name.
