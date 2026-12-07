@@ -248,6 +248,60 @@ struct StoreTests {
       PlaybackQueue(context: ModelContext(container)).resumePoint(for: place)?.position == 540)
   }
 
+  /// A context with nothing to come back to isn't kept: an episode that played on its own,
+  /// which keeps its place itself, and a show that played to its end.
+  @Test func queueKeepsOnlyContextsToComeBackTo() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...4).map { episode("e\($0)", in: show, context: context) }
+    let queue = PlaybackQueue(context: context)
+    let playlist = PlaybackContextID.playlist(UUID())
+    queue.start(episodes[0])
+    queue.checkpoint(60, duration: nil)
+    queue.start(playlist, entries: [PlaybackEntry(episode: episodes[1])], startingAt: "e2")
+    #expect(queue.advance())
+    queue.start(
+      .show(show.id), entries: episodes.map { PlaybackEntry(episode: $0) }, startingAt: "e3")
+    queue.checkpoint(30, duration: nil)
+    try queue.save()
+    #expect(queue.records.map(\.key) == [PlaybackContextID.show(show.id).key])
+    #expect(queue.continuations.map(\.episode.id) == ["e3", "e1"])
+
+    // While a queued episode plays, the show goes on after it.
+    #expect(queue.enqueue(episodes[0], first: true))
+    #expect(queue.advance())
+    try queue.save()
+    #expect(queue.activeContext == .episode("e1"))
+    #expect(queue.advance())
+    try queue.save()
+    #expect(queue.records.map(\.key) == [PlaybackContextID.show(show.id).key])
+    #expect(try ModelContext(container).fetchCount(FetchDescriptor<PlaybackContextRecord>()) == 1)
+  }
+
+  /// Continue Playing's first entries are those of the whole list.
+  @Test func continuePlayingCanBeCutShort() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...6).map { episode("e\($0)", in: show, context: context) }
+    let queue = PlaybackQueue(context: context)
+    queue.start(
+      .show(show.id), entries: episodes.map { PlaybackEntry(episode: $0) }, startingAt: "e1",
+      position: 0, now: .distantPast)
+    queue.checkpoint(30, duration: nil, now: Fixtures.date(daysAgo: 4))
+    for (index, episode) in episodes.dropFirst().enumerated() {
+      episode.recordProgress(90, duration: nil, at: Fixtures.date(daysAgo: Double(index)))
+    }
+    let all = queue.continuations.map(\.id)
+    #expect(all.count == 6)
+    for limit in 0...7 {
+      #expect(queue.continuations(limit: limit).map(\.id) == Array(all.prefix(limit)))
+    }
+  }
+
   /// A library over a stored episode that can't be saved to.
   private func readOnlyLibrary(in directory: URL) throws -> (ModelContainer, Library, Episode) {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

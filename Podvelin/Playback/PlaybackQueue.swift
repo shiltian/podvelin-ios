@@ -94,11 +94,13 @@ final class PlaybackQueue {
 
   /// A context's place: its current occurrence, or the next one when it's done with that
   /// episode.
-  private func place(of record: PlaybackContextRecord) -> (
+  private func place(of record: PlaybackContextRecord, among episodes: [String: Episode] = [:]) -> (
     state: ContextPlayback, entry: PlaybackEntry
   )? {
     var state = record.state
-    guard let entry = state.current.flatMap(entry(for:)) else { return nil }
+    guard let current = state.current else { return nil }
+    let found = episodes[current.episodeID].map { PlaybackEntry(episode: $0, id: current.id) }
+    guard let entry = found ?? self.entry(for: current) else { return nil }
     guard isDone(with: entry.episode, in: record) else { return (state, entry) }
     guard advance(&state, now: state.updatedAt), let next = state.current.flatMap(self.entry(for:))
     else { return nil }
@@ -124,21 +126,28 @@ final class PlaybackQueue {
   /// Unfinished episodes, newest activity first: each context's place, and episodes with
   /// listening progress that no context currently holds. An episode two contexts hold is
   /// listed once, where you last listened to it.
-  var continuations: [PlaybackContinuation] {
+  var continuations: [PlaybackContinuation] { continuations(limit: nil) }
+
+  /// The first unfinished episodes. Their episodes are fetched together.
+  func continuations(limit: Int?) -> [PlaybackContinuation] {
+    let current = episodes(ids: Set(records.compactMap { $0.state.current?.episodeID }))
     var items: [PlaybackContinuation] = records.compactMap { record in
-      guard let id = PlaybackContextID(key: record.key), let point = resumePoint(for: id),
-        point.position > 0 || record.isActive
+      guard let id = PlaybackContextID(key: record.key),
+        let (state, entry) = place(of: record, among: current)
       else { return nil }
+      let position = position(in: state, as: id, of: entry.episode)
+      guard position > 0 || record.isActive else { return nil }
       return PlaybackContinuation(
-        entry: point.entry, position: point.position, updatedAt: point.updatedAt, context: id)
+        entry: entry, position: position, updatedAt: state.updatedAt, context: id)
     }
     // A show or playlist can move on while earlier episodes still have listening progress.
     let represented = Set(items.map(\.episode.id))
     // Progress is recorded with when you listened. Sorting by that reads the episodes you've
     // listened to through its index, rather than every stored episode.
-    let inProgress = FetchDescriptor<Episode>(
+    var inProgress = FetchDescriptor<Episode>(
       predicate: #Predicate { $0.lastListenedAt != nil && $0.progress > 0 },
       sortBy: [SortDescriptor(\.lastListenedAt, order: .reverse)])
+    inProgress.fetchLimit = limit.map { $0 + represented.count }
     for episode in (try? context.fetch(inProgress)) ?? [] where !represented.contains(episode.id) {
       items.append(
         PlaybackContinuation(
@@ -146,9 +155,10 @@ final class PlaybackQueue {
           updatedAt: episode.lastListenedAt ?? .distantPast, context: nil))
     }
     var listed = Set<String>()
-    return items.sorted { $0.updatedAt > $1.updatedAt }.filter {
+    let listing = items.sorted { $0.updatedAt > $1.updatedAt }.filter {
       listed.insert($0.episode.id).inserted
     }
+    return limit.map { Array(listing.prefix($0)) } ?? listing
   }
 
   /// Whether a context other than a finished one still holds the episode partway through.
@@ -396,6 +406,19 @@ final class PlaybackQueue {
     }
   }
 
+  /// Removes contexts with nothing to come back to: ones that played to their end, and episodes
+  /// that played on their own, which keep their place themselves.
+  private func removeSpentRecords() {
+    let spent = records.filter { record in
+      guard !record.isActive, record.key != upNext.following else { return false }
+      if case .episode = PlaybackContextID(key: record.key) { return true }
+      return record.state.current == nil
+    }
+    guard !spent.isEmpty else { return }
+    records.removeAll { record in spent.contains { $0 === record } }
+    for record in spent { context.delete(record) }
+  }
+
   func removeContext(_ id: PlaybackContextID) {
     guard let record = record(for: id) else { return }
     if upNext.following == record.key { upNext.following = nil }
@@ -404,7 +427,8 @@ final class PlaybackQueue {
   }
 
   func save() throws {
-    try context.save()
+    removeSpentRecords()
+    if context.hasChanges { try context.save() }
   }
 
   // MARK: Lookup

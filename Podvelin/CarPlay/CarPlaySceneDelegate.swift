@@ -301,7 +301,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     let playback = model.playback
     let latest = model.newEpisodes.episodes(limit: limit)
     let resumeLimit = latest.isEmpty ? limit : (limit + 1) / 2
-    let continuing = playback.queue.continuations.prefix(resumeLimit)
+    let continuing = playback.queue.continuations(limit: resumeLimit)
     let resume = continuing.map { point in
       playbackRow(
         ListRow.Content(

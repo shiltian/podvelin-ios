@@ -206,7 +206,7 @@ final class PodvelinModel {
     case .occurrence(let episode, let occurrence):
       play(PlaybackEntry(episode: episode, id: occurrence.entryID), in: occurrence.context)
     case .continuation(let continuation):
-      if let context = continuation.context {
+      if let context = continuation.context, context != .episode(continuation.episode.id) {
         resume(context)
       } else {
         playback.play(continuation.episode)

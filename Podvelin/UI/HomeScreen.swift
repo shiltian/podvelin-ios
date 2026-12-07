@@ -12,7 +12,7 @@ struct HomeScreen: View {
 
   var body: some View {
     let newEpisodes = model.newEpisodes.episodes(limit: Self.shelfLimit)
-    let continuations = model.playback.queue.continuations
+    let continuations = model.playback.queue.continuations(limit: Self.shelfLimit)
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         if !newEpisodes.isEmpty {
