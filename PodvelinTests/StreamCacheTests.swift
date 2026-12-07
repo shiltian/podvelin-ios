@@ -15,6 +15,8 @@ private final class MediaServer: URLProtocol {
     var isReachable = true
     /// The path and range of each request it answered.
     var requests: [String] = []
+    /// Whether each request may be made in Low Data Mode.
+    var allowLowDataMode: [Bool] = []
   }
 
   static let states = Mutex<[String: State]>([:])
@@ -34,6 +36,13 @@ private final class MediaServer: URLProtocol {
     states.withLock { states in
       defer { states[url.host()!]!.requests = [] }
       return states[url.host()!]!.requests
+    }
+  }
+
+  static func takeLowDataMode(_ url: URL) -> [Bool] {
+    states.withLock { states in
+      defer { states[url.host()!]!.allowLowDataMode = [] }
+      return states[url.host()!]!.allowLowDataMode
     }
   }
 
@@ -58,6 +67,7 @@ private final class MediaServer: URLProtocol {
     let range = request.value(forHTTPHeaderField: "Range") ?? ""
     let state = Self.states.withLock { states in
       states[url.host()!]!.requests.append("\(url.lastPathComponent) \(range)")
+      states[url.host()!]!.allowLowDataMode.append(request.allowsConstrainedNetworkAccess)
       return states[url.host()!]!
     }
     guard state.isReachable else {
@@ -219,6 +229,30 @@ struct StreamCacheTests {
     while !item.isPlaybackLikelyToKeepUp { try await Task.sleep(for: .milliseconds(10)) }
     #expect(await cache.openAhead(url, listedType: nil, onFailure: { _ in }) == nil)
     player.replaceCurrentItem(with: nil)
+  }
+
+  /// Little of a stream loads before it plays, however fast the publisher gives it, and none in
+  /// Low Data Mode.
+  @Test(arguments: [0.0, 1_800.0]) @MainActor func streamsLoadLittleAhead(position: Double)
+    async throws
+  {
+    var state = MediaServer.State()
+    state.media = MediaServer.silence(seconds: 3_600)
+    let url = MediaServer.start(state)
+    let cache = cache()
+    let preloader = StreamPreloader(streams: cache)
+    preloader.load(StreamPreloader.Target(source: url, listedType: nil, position: position))
+    await preloader.loading?.value
+    let name = try #require(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+    let file = try #require(StreamFile(in: directory.appending(path: name)))
+    #expect((1...4_000_000).contains(file.record.parts.reduce(0) { $0 + $1.count }))
+    let start = Int(Double(file.record.length) * position / 3_600)
+    #expect(try #require(file.part(from: start)).count > 30 * 16_000)
+    #expect(MediaServer.takeLowDataMode(url).allSatisfy { !$0 })
+
+    let playing = MediaServer.start()
+    try await loadAll(await cache.open(playing, listedType: nil))
+    #expect(MediaServer.takeLowDataMode(playing).allSatisfy { $0 })
   }
 
   /// A stream that can't load ahead is left for when it plays.

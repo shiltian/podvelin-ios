@@ -34,6 +34,8 @@ actor StreamCache {
     let requests: StreamRequests
     let onFailure: @Sendable (UUID) -> Void
     var file: StreamFile?
+    /// How much more may load of a stream that plays later, or nil when all of it may.
+    var allowance: Int?
     var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
     var failure: (any Error)?
   }
@@ -49,6 +51,9 @@ actor StreamCache {
   private static let longestRetryDelay = 4
   private static let pieceSize = 512 * 1_024
   private static let smallestCopy = 1_000_000
+  /// The most that loads of a stream before it plays, in case it never does. A minute of audio
+  /// is seldom over a quarter of this, besides any artwork in it.
+  private static let aheadLimit = 4_000_000
   private static let log = Logger(category: "Streams")
 
   private nonisolated let queue = DispatchSerialQueue(
@@ -111,8 +116,8 @@ actor StreamCache {
     return Stream(id: id, asset: asset, media: file == nil ? .new : .kept, name: name)
   }
 
-  /// Opens a stream that plays later, unless it's open or wouldn't load: it's all kept, or it
-  /// can't be.
+  /// Opens a stream that plays later, of which only the start loads, and nothing in Low Data
+  /// Mode. It isn't opened if it's open or wouldn't load: it's all kept, or it can't be.
   func openAhead(
     _ source: URL, listedType: String?, onFailure: @escaping @Sendable (UUID) -> Void
   ) -> Stream? {
@@ -121,7 +126,9 @@ actor StreamCache {
       return nil
     }
     let stream = open(source, listedType: listedType, onFailure: onFailure)
-    return streams[stream.id] == nil ? nil : stream
+    guard streams[stream.id] != nil else { return nil }
+    streams[stream.id]?.allowance = Self.aheadLimit
+    return stream
   }
 
   /// Stops loading a stream the player is done with. What's kept stays.
@@ -221,29 +228,39 @@ actor StreamCache {
   /// player doesn't ask again for a part that failed.
   private func answer(_ request: AVAssetResourceLoadingRequest, of id: UUID) async throws {
     guard let data = request.dataRequest else { return }
+    // Half of what may load, so when the player first asks for the start, there's some left for
+    // where it will play from.
+    var allowance = streams[id]?.allowance.map { $0 / 2 }
+    if let allowance { streams[id]?.allowance? -= allowance }
+    defer { if let allowance { streams[id]?.allowance? += allowance } }
     var failures = 0
     while true {
       try Task.checkCancellation()
-      guard let file = streams[id]?.file else {
-        try await load(
-          Int(data.currentOffset)..<Int(data.requestedOffset) + data.requestedLength,
-          for: request, of: id)
-        continue
-      }
-      try describe(file, to: request)
       let offset = Int(data.currentOffset)
-      let end =
-        data.requestsAllDataToEndOfResource
-        ? file.record.length
-        : min(file.record.length, Int(data.requestedOffset) + data.requestedLength)
-      guard offset < end else { return }
-      if let part = file.part(from: offset) {
-        try await give(part.lowerBound..<min(part.upperBound, end), of: file, to: data)
-        continue
+      let file = streams[id]?.file
+      var end = Int(data.requestedOffset) + data.requestedLength
+      if let file {
+        try describe(file, to: request)
+        let length = file.record.length
+        end = data.requestsAllDataToEndOfResource ? length : min(length, end)
+        guard offset < end else { return }
+        if let part = file.part(from: offset) {
+          try await give(part.lowerBound..<min(part.upperBound, end), of: file, to: data)
+          continue
+        }
+        end = min(file.gapEnd(from: offset), end)
+      }
+      if let allowance {
+        // The player waits for more until the stream is closed.
+        while allowance <= 0 { try await Task.sleep(for: .seconds(60)) }
+        end = min(end, offset + allowance)
       }
       do {
-        try await load(offset..<min(file.gapEnd(from: offset), end), for: request, of: id)
-      } catch let error as URLError {
+        defer { allowance = allowance.map { $0 - (Int(data.currentOffset) - offset) } }
+        try await load(offset..<end, for: request, of: id)
+      } catch let error as URLError
+        where file != nil && error.networkUnavailableReason != .constrained
+      {
         try Task.checkCancellation()
         failures = Int(data.currentOffset) > offset ? 0 : failures + 1
         // The place redirects led to may have expired.
@@ -291,6 +308,7 @@ actor StreamCache {
     publisherRequest.setValue(
       "bytes=\(part.lowerBound)-\(part.upperBound - 1)", forHTTPHeaderField: "Range")
     publisherRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    publisherRequest.allowsConstrainedNetworkAccess = stream.allowance == nil
 
     var offset = part.lowerBound
     for try await event in StreamTransfer.events(of: session.dataTask(with: publisherRequest)) {
