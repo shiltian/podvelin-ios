@@ -28,6 +28,12 @@ final class StreamFile {
       modified = response.value(forHTTPHeaderField: "Last-Modified")
     }
 
+    /// What a request for another part can name the media by. A weak tag can't.
+    var validator: String? {
+      if let entityTag, !entityTag.hasPrefix("W/") { return entityTag }
+      return modified
+    }
+
     /// Whether parts of both fit together. Publishers replace media at the same address.
     func isSameMedia(as other: Self) -> Bool {
       guard length == other.length else { return false }
@@ -83,6 +89,22 @@ final class StreamFile {
     parts.ranges.first { $0.lowerBound > offset }?.lowerBound ?? record.length
   }
 
+  /// From the first gap to the end of the last, or nil when there are none.
+  var missing: Range<Int>? {
+    let gaps = RangeSet(0..<record.length).subtracting(parts).ranges
+    return gaps.first.flatMap { first in gaps.last.map { first.lowerBound..<$0.upperBound } }
+  }
+
+  /// Whether a response gave what's missing, in a file of a size.
+  func isMissingPart(_ response: HTTPURLResponse, size: Int) -> Bool {
+    guard let missing, size == missing.count,
+      let received = Record(response, from: record.location, listedType: nil),
+      received.isSameMedia(as: record),
+      let range = response.value(forHTTPHeaderField: "Content-Range")
+    else { return false }
+    return range.hasPrefix("bytes \(missing.lowerBound)-")
+  }
+
   /// The media file mapped into memory, for reading the parts kept by now.
   func map() throws -> Data {
     try Data(contentsOf: mediaURL, options: .alwaysMapped)
@@ -96,6 +118,17 @@ final class StreamFile {
     parts.insert(contentsOf: offset..<offset + data.count)
     unsaved += data.count
     if unsaved >= Self.saveInterval { save() }
+  }
+
+  /// Fills in what's missing from a file of it.
+  func fill(from url: URL) throws {
+    guard let missing else { return }
+    let rest = try Data(contentsOf: url, options: .alwaysMapped)
+    guard rest.count == missing.count else { throw CocoaError(.fileReadCorruptFile) }
+    for start in stride(from: 0, to: rest.count, by: Self.saveInterval) {
+      let piece = rest[start..<min(start + Self.saveInterval, rest.count)]
+      try write(piece, at: missing.lowerBound + start)
+    }
   }
 
   /// Saves which parts are kept. Until it's saved, media written counts as a gap.

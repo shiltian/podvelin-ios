@@ -14,10 +14,13 @@ final class DownloadManager {
   private static let automaticRetryDelay: TimeInterval = 6 * 3_600
   /// How long reconciliation waits for the system to deliver restored transfers.
   private static let interruptionGracePeriod = Duration.seconds(1)
-  private static let log = Logger(category: "Downloads")
+  private nonisolated static let log = Logger(category: "Downloads")
 
   private let context: ModelContext
   private let mediaDirectory: URL
+  /// Copies of what episodes streamed, each in a directory named for the download it's part of.
+  private let partialDirectory: URL
+  private let streams: StreamCache?
   /// False when the store couldn't be opened and this session's records are temporary. The
   /// files and transfers then belong to records this session can't see.
   private let ownsFiles: Bool
@@ -25,6 +28,10 @@ final class DownloadManager {
   private var tasks: [UUID: URLSessionTask] = [:]
   private var validations: [UUID: (task: Task<Void, Never>, session: String?)] =
     [:]
+  /// Downloads whose streams are being copied.
+  private var copying: Set<UUID> = []
+  /// Downloads whose streams turned out not to be part of what the publisher gives now.
+  private var mismatched: Set<UUID> = []
   private var completions: [String: () -> Void] = [:]
   private var finishedSessions: Set<String> = []
   /// Transfers reconciliation took to be interrupted. One whose events arrive later was only
@@ -40,9 +47,13 @@ final class DownloadManager {
     configuration: Self.configuration(Self.streamSessionID), assetDownloadDelegate: delegate,
     delegateQueue: .main)
 
-  init(context: ModelContext, directory: URL, ownsFiles: Bool = true) {
+  init(
+    context: ModelContext, directory: URL, streams: StreamCache? = nil, ownsFiles: Bool = true
+  ) {
     self.context = context
+    self.streams = streams
     mediaDirectory = directory.appending(path: "Media", directoryHint: .isDirectory)
+    partialDirectory = directory.appending(path: "Partial", directoryHint: .isDirectory)
     self.ownsFiles = ownsFiles
   }
 
@@ -95,10 +106,49 @@ final class DownloadManager {
       if !automatic { episode.skipsAutomaticDownload = false }
       context.insert(download)
     }
-    let task = makeTask(for: episode, automatic: automatic)
+    if episode.keepsStream, let streams, streams.mayKeep(episode.audioURL) {
+      startFromStream(download, of: episode, in: streams)
+    } else {
+      transfer(episode, for: download)
+    }
+  }
+
+  /// Downloads only what an episode hasn't streamed.
+  private func startFromStream(
+    _ download: Download, of episode: Episode, in streams: StreamCache
+  ) {
+    let id = download.id
+    let source = episode.audioURL
+    let partial = partial(of: id)
+    copying.insert(id)
+    Task {
+      await streams.copy(source, to: partial)
+      copying.remove(id)
+      guard let download = transferringDownload(id: id), let episode = download.episode else {
+        await Self.removeFiles([partial])
+        return
+      }
+      transfer(episode, for: download)
+    }
+  }
+
+  /// Transfers an episode's media, or what's missing from the copy of its stream.
+  private func transfer(_ episode: Episode, for download: Download) {
+    let streamed = StreamFile(in: partial(of: download.id))
+    if let streamed, streamed.missing == nil {
+      download.file = .media("\(download.id.uuidString).\(streamed.record.fileExtension)")
+      try? save()
+      validate(download)
+      return
+    }
+    let task = makeTask(for: episode, automatic: download.isAutomatic, continuing: streamed)
     task.taskDescription = download.id.uuidString
     tasks[download.id] = task
     task.resume()
+  }
+
+  private func partial(of id: UUID) -> URL {
+    partialDirectory.appending(path: id.uuidString, directoryHint: .isDirectory)
   }
 
   func startAutomatically(_ episode: Episode) throws {
@@ -148,7 +198,7 @@ final class DownloadManager {
   private func discard(_ downloads: [Download], skippingAutomatic: Bool) throws {
     guard !downloads.isEmpty else { return }
     let ids = downloads.map(\.id)
-    let files = downloads.compactMap { $0.file.flatMap(url(for:)) }
+    let files = downloads.compactMap { $0.file.flatMap(url(for:)) } + ids.map(partial(of:))
     let releasesSlot = downloads.contains { $0.isAutomatic && $0.status == .transferring }
     try commit {
       for download in downloads {
@@ -162,7 +212,7 @@ final class DownloadManager {
       presumedInterrupted.remove(id)
     }
     if releasesSlot { onAutomaticSlotReleased?() }
-    if !files.isEmpty { Task(priority: .utility) { await Self.removeFiles(files) } }
+    Task(priority: .utility) { await Self.removeFiles(files) }
   }
 
   private func isPinned(_ download: Download, at pinned: URL?) -> Bool {
@@ -172,7 +222,9 @@ final class DownloadManager {
 
   /// A transfer of an episode's media. Automatic downloads wait for a network that isn't
   /// cellular or in Low Data Mode, as Apple Podcasts' do; one you start uses any network.
-  private func makeTask(for episode: Episode, automatic: Bool) -> URLSessionTask {
+  private func makeTask(
+    for episode: Episode, automatic: Bool, continuing streamed: StreamFile? = nil
+  ) -> URLSessionTask {
     let anyNetwork = !automatic
     if episode.isHLS {
       let asset = AVURLAsset(
@@ -187,6 +239,14 @@ final class DownloadManager {
     var request = URLRequest(url: episode.audioURL)
     request.allowsExpensiveNetworkAccess = anyNetwork
     request.allowsConstrainedNetworkAccess = anyNetwork
+    if let streamed, let missing = streamed.missing {
+      request.url = streamed.record.location
+      request.setValue(
+        "bytes=\(missing.lowerBound)-\(missing.upperBound - 1)", forHTTPHeaderField: "Range")
+      request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+      // Other media is sent whole.
+      request.setValue(streamed.record.validator, forHTTPHeaderField: "If-Range")
+    }
     return mediaSession.downloadTask(with: request)
   }
 
@@ -246,6 +306,7 @@ final class DownloadManager {
       download.failureReason = String(localized: "The offline file is unavailable.")
     }
     await removeFiles(notReferencedAmong: Self.files(in: mediaDirectory))
+    await removePartials(among: Self.files(in: partialDirectory))
     try? save()
 
     // Pending delegate callbacks get a moment to deliver restored tasks before a missing task
@@ -261,7 +322,10 @@ final class DownloadManager {
 
   private func markInterruptedTransfers() {
     guard let current = inventory() else { return }
-    for download in current where download.status == .transferring && tasks[download.id] == nil {
+    for download in current
+    where download.status == .transferring && tasks[download.id] == nil
+      && !copying.contains(download.id)
+    {
       if validate(download) == nil {
         presumedInterrupted.insert(download.id)
         fail(download, String(localized: "The download was interrupted. Try again."))
@@ -279,10 +343,26 @@ final class DownloadManager {
     await Self.removeFiles(files.filter { !referenced.contains($0.lastPathComponent) })
   }
 
+  /// Removes listed copies of streams no longer being made into downloads.
+  private func removePartials(among directories: [URL]) async {
+    guard let downloads = inventory() else { return }
+    let used = Set(downloads.lazy.filter { $0.status == .transferring }.map(\.id.uuidString))
+    await Self.removeFiles(directories.filter { !used.contains($0.lastPathComponent) })
+  }
+
   // MARK: Transfer events
 
   fileprivate func stageMedia(_ task: URLSessionDownloadTask, temporaryURL: URL) {
     guard let id = transferID(task), let download = transferringDownload(id: id) else { return }
+    if let streamed = StreamFile(in: partial(of: id)) {
+      if stageRest(of: streamed, task, temporaryURL: temporaryURL, for: download) { return }
+      // A publisher with other media now may have given all of it. Otherwise it's asked to.
+      try? FileManager.default.removeItem(at: streamed.directory)
+      guard (task.response as? HTTPURLResponse)?.statusCode == 200 else {
+        mismatched.insert(id)
+        return
+      }
+    }
     // A transfer resumed from where it stopped asks for the rest of the file, so its
     // response is Partial Content, though the file it hands over is whole.
     guard let response = task.response as? HTTPURLResponse,
@@ -316,6 +396,23 @@ final class DownloadManager {
     }
   }
 
+  /// Stages what was missing from a copy of a stream, unless the response is something else. It's
+  /// put together before it's checked.
+  private func stageRest(
+    of streamed: StreamFile, _ task: URLSessionDownloadTask, temporaryURL: URL,
+    for download: Download
+  ) -> Bool {
+    let size = try? temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    guard let response = task.response as? HTTPURLResponse, let size,
+      streamed.isMissingPart(response, size: size),
+      (try? FileManager.default.moveItem(
+        at: temporaryURL, to: Self.rest(in: streamed.directory))) != nil
+    else { return false }
+    download.file = .media("\(download.id.uuidString).\(streamed.record.fileExtension)")
+    try? save()
+    return true
+  }
+
   fileprivate func stageStream(_ task: AVAssetDownloadTask, location: URL) {
     guard let id = transferID(task), let path = Self.homeRelativePath(location),
       let download = transferringDownload(id: id)
@@ -341,6 +438,8 @@ final class DownloadManager {
         : String(
           localized: "The download could not finish. Check your connection and available storage.")
       fail(download, message)
+    } else if mismatched.remove(id) != nil, let episode = download.episode {
+      transfer(episode, for: download)
     } else if validate(download, sessionID: sessionID) == nil {
       fail(
         download,
@@ -357,9 +456,14 @@ final class DownloadManager {
       reason == .userForceQuitApplication || reason == .backgroundUpdatesDisabled,
       let episode = download.episode
     else { return false }
+    // What's missing from a copy of a stream is asked for again: where it got to counts from
+    // the start of that, not of the media.
+    let streamed = StreamFile(in: partial(of: download.id))
+    let resumed =
+      streamed == nil
+      ? error.downloadTaskResumeData.map(mediaSession.downloadTask(withResumeData:)) : nil
     let task =
-      error.downloadTaskResumeData.map(mediaSession.downloadTask(withResumeData:))
-      ?? makeTask(for: episode, automatic: download.isAutomatic)
+      resumed ?? makeTask(for: episode, automatic: download.isAutomatic, continuing: streamed)
     // A stream starts over in a new package.
     if case .stream = download.file, let partial = download.file.flatMap(url(for:)) {
       download.file = nil
@@ -395,16 +499,18 @@ final class DownloadManager {
       if running.session == nil, let sessionID { validations[id] = (running.task, sessionID) }
       return running.task
     }
+    let partial = partial(of: id)
     let task = Task { [weak self] in
+      let streamed = await Self.assemble(partial, at: url)
       let ready = await Self.isPlayable(file, at: url)
       guard !Task.isCancelled, let self else { return }
-      self.finishValidation(id: id, file: file, ready: ready)
+      self.finishValidation(id: id, file: file, ready: ready, streamed: streamed)
     }
     validations[id] = (task, sessionID)
     return task
   }
 
-  private func finishValidation(id: UUID, file: DownloadFile, ready: Bool) {
+  private func finishValidation(id: UUID, file: DownloadFile, ready: Bool, streamed: Bool) {
     guard let running = validations.removeValue(forKey: id) else { return }
     defer { if let session = running.session { finishBackgroundEvents(for: session) } }
     guard let download = download(id: id), download.file == file,
@@ -415,6 +521,12 @@ final class DownloadManager {
       download.failureReason = nil
       if download.isAutomatic { onAutomaticSlotReleased?() }
       try? save()
+    } else if streamed, let episode = download.episode {
+      // What streamed didn't make a whole file, so all of it downloads.
+      if let unreadable = url(for: file) { try? FileManager.default.removeItem(at: unreadable) }
+      download.file = nil
+      try? save()
+      transfer(episode, for: download)
     } else {
       fail(download, String(localized: "This download is unreadable. Download it again."))
     }
@@ -512,6 +624,27 @@ final class DownloadManager {
     configuration.httpCookieStorage = nil
     configuration.urlCredentialStorage = nil
     return configuration
+  }
+
+  /// Where what's missing from a copy of a stream is put once it's downloaded.
+  private nonisolated static func rest(in partial: URL) -> URL { partial.appending(path: "rest") }
+
+  /// Puts the copy of a stream and what was missing from it together, and returns whether there
+  /// was a copy.
+  @concurrent
+  private nonisolated static func assemble(_ partial: URL, at url: URL) async -> Bool {
+    guard FileManager.default.fileExists(atPath: partial.path) else { return false }
+    do {
+      guard let streamed = StreamFile(in: partial) else { throw CocoaError(.fileNoSuchFile) }
+      if streamed.missing != nil { try streamed.fill(from: rest(in: partial)) }
+      streamed.close()
+      try url.deletingLastPathComponent().createDirectoryExcludedFromBackup()
+      try FileManager.default.moveItem(at: streamed.mediaURL, to: url)
+    } catch {
+      log.error("Could not finish a streamed download: \(error.localizedDescription)")
+    }
+    try? FileManager.default.removeItem(at: partial)
+    return true
   }
 
   @concurrent

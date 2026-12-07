@@ -48,6 +48,7 @@ actor StreamCache {
   static let scheme = "podvelin-stream"
   private static let longestRetryDelay = 4
   private static let pieceSize = 512 * 1_024
+  private static let smallestCopy = 1_000_000
   private static let log = Logger(category: "Streams")
 
   private nonisolated let queue = DispatchSerialQueue(
@@ -151,6 +152,30 @@ actor StreamCache {
     for name in Set(sources.map(Self.name(for:))).intersection(kept) {
       close(named: name)
       try? FileManager.default.removeItem(at: directory.appending(path: name))
+    }
+  }
+
+  /// Whether any of a stream may be kept.
+  nonisolated func mayKeep(_ source: URL) -> Bool {
+    let kept = directory.appending(path: Self.name(for: source), directoryHint: .isDirectory)
+    return FileManager.default.fileExists(atPath: kept.path)
+  }
+
+  /// Copies what's kept of a stream, to download only the rest, unless hardly any is. The copy
+  /// shares the original's storage, so even a large one takes no time.
+  func copy(_ source: URL, to destination: URL) {
+    let name = Self.name(for: source)
+    for stream in streams.values where stream.name == name { stream.file?.save() }
+    guard
+      let file = StreamFile(in: directory.appending(path: name, directoryHint: .isDirectory)),
+      file.missing.map({ file.record.length - $0.count >= Self.smallestCopy }) ?? true
+    else { return }
+    do {
+      try destination.deletingLastPathComponent().createDirectoryExcludedFromBackup()
+      try FileManager.default.copyItem(at: file.directory, to: destination)
+    } catch {
+      Self.log.error("Could not copy a stream: \(error.localizedDescription)")
+      try? FileManager.default.removeItem(at: destination)
     }
   }
 

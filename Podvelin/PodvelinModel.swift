@@ -89,13 +89,14 @@ final class PodvelinModel {
     let support = URL.applicationSupportDirectory.appending(
       path: "Podvelin", directoryHint: .isDirectory)
     let library = Library(context: context, preferences: preferences)
+    let streams = StreamCache()
     let downloads = DownloadManager(
       context: context,
       directory: support.appending(path: "Downloads", directoryHint: .isDirectory),
-      ownsFiles: isDurable)
+      streams: streams, ownsFiles: isDurable)
     let queue = PlaybackQueue(context: context, journal: isDurable ? .standard : nil)
     let playback = PlaybackController(
-      queue: queue, preferences: preferences,
+      queue: queue, preferences: preferences, streams: streams,
       localFile: { [downloads] in downloads.localURL(for: $0) },
       invalidateDownload: { [downloads] in downloads.invalidate($0, at: $1) })
 

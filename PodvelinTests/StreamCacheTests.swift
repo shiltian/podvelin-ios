@@ -289,6 +289,97 @@ struct StreamCacheTests {
     #expect(await cache.open(urls[2], listedType: nil).media == .kept)
   }
 
+  /// A download of an episode that streamed in full loads nothing, and works offline. The stream
+  /// stays until the episode is played.
+  @Test @MainActor func streamedEpisodesDownloadAtOnce() async throws {
+    let url = MediaServer.start()
+    let streams = cache()
+    let stream = await streams.open(url, listedType: nil)
+    try await loadAll(stream)
+    _ = MediaServer.takeRequests(url)
+    MediaServer.update(url) { $0.isReachable = false }
+
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let episode = Episode(Fixtures.episode("e1", audio: url.absoluteString), show: nil)
+    context.insert(episode)
+    let downloads = DownloadManager(
+      context: context, directory: directory.appending(path: "Downloads"),
+      streams: streams)
+    try downloads.start(episode, pinned: nil)
+    while episode.download?.status == .transferring {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(episode.download?.status == .available)
+    let file = try #require(downloads.localURL(for: episode))
+    #expect(try Data(contentsOf: file) == MediaServer.silence(seconds: 60))
+    let partials = directory.appending(path: "Downloads/Partial").path
+    #expect(try FileManager.default.contentsOfDirectory(atPath: partials).isEmpty)
+    #expect(MediaServer.takeRequests(url).isEmpty)
+    #expect(await cache().open(url, listedType: nil).media == .kept)
+  }
+
+  /// A stream's copy names what's missing, and takes only that: what fits the rest of the media,
+  /// from where it's missing.
+  @Test func copiesTakeWhatTheyMiss() async throws {
+    let url = MediaServer.start()
+    let media = MediaServer.silence(seconds: 60)
+    let streams = cache()
+    let stream = await streams.open(url, listedType: nil)
+    try await loadAll(stream)
+    await streams.close(stream)
+    let copy = directory.appending(path: "Copies/copy")
+    await streams.copy(url, to: copy)
+    // A copy short of the middle of the media, as after a skip.
+    let whole = try #require(StreamFile(in: copy))
+    let partial = try StreamFile(in: copy, for: whole.record)
+    try partial.write(Data(media[..<500_000]), at: 0)
+    try partial.write(Data(media[900_000...]), at: 900_000)
+    #expect(partial.missing == 500_000..<900_000)
+
+    func response(_ range: String, tag: String = "\"1\"", status: Int = 206) -> HTTPURLResponse {
+      HTTPURLResponse(
+        url: url, statusCode: status, httpVersion: "HTTP/1.1",
+        headerFields: ["Content-Type": "audio/mpeg", "Content-Range": range, "ETag": tag])!
+    }
+    let size = media.count
+    let rest = "bytes 500000-899999/\(size)"
+    #expect(partial.isMissingPart(response(rest), size: 400_000))
+    #expect(!partial.isMissingPart(response(rest), size: 399_999))
+    #expect(!partial.isMissingPart(response(rest, tag: "\"2\""), size: 400_000))
+    #expect(!partial.isMissingPart(response(rest, status: 200), size: 400_000))
+    #expect(!partial.isMissingPart(response("bytes 600000-999999/\(size)"), size: 400_000))
+    #expect(!partial.isMissingPart(response("bytes 500000-899999/\(size + 1)"), size: 400_000))
+
+    let file = directory.appending(path: "rest")
+    try media[500_000..<800_000].write(to: file)
+    #expect(throws: (any Error).self) { try partial.fill(from: file) }
+    try media[500_000..<900_000].write(to: file)
+    try partial.fill(from: file)
+    #expect(partial.isComplete && partial.missing == nil)
+    partial.close()
+    #expect(try Data(contentsOf: partial.mediaURL) == media)
+  }
+
+  /// Hardly anything kept isn't worth asking for the rest in parts.
+  @Test func smallStreamsArentCopied() async throws {
+    let url = MediaServer.start()
+    let streams = cache()
+    #expect(!streams.mayKeep(url))
+    let stream = await streams.open(url, listedType: nil)
+    _ = try await stream.asset.load(.duration)
+    await streams.close(stream)
+    #expect(streams.mayKeep(url))
+    let name = try #require(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+    let whole = try #require(StreamFile(in: directory.appending(path: name)))
+    let partial = try StreamFile(in: whole.directory, for: whole.record)
+    try partial.write(Data(count: 100_000), at: 0)
+    partial.close()
+    let copy = directory.appending(path: "Copies/copy")
+    await streams.copy(url, to: copy)
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+  }
+
   /// A file's kept parts and gaps, which last once saved.
   @Test func fileKeepsParts() throws {
     let url = URL(string: "https://example.com/media.mp3")!
