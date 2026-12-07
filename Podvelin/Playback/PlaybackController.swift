@@ -56,6 +56,7 @@ final class PlaybackController {
   @ObservationIgnored private var requestedEdition: TranscriptMediaEdition?
 
   @ObservationIgnored private let engine: PodcastAudioEngine
+  @ObservationIgnored private let streams: StreamCache
   @ObservationIgnored private let system = PlaybackSystemControls()
   @ObservationIgnored private let preferences: AppPreferences
   @ObservationIgnored private let localFile: (Episode) -> URL?
@@ -71,12 +72,13 @@ final class PlaybackController {
   @ObservationIgnored private var gainProbe = GainProbe()
 
   init(
-    queue: PlaybackQueue, preferences: AppPreferences,
+    queue: PlaybackQueue, preferences: AppPreferences, streams: StreamCache = StreamCache(),
     localFile: @escaping (Episode) -> URL? = { _ in nil },
     invalidateDownload: @escaping (Episode, URL) -> Void = { _, _ in }
   ) {
-    let engine = PodcastAudioEngine()
+    let engine = PodcastAudioEngine(streams: streams)
     self.engine = engine
+    self.streams = streams
     self.queue = queue
     self.preferences = preferences
     self.localFile = localFile
@@ -290,6 +292,13 @@ final class PlaybackController {
     let shouldPlay = isPlaybackRequested && !sleepTimer.stopsAtEpisodeEnd
     _ = queue.advance()
     activateSelection(autoplay: shouldPlay)
+  }
+
+  /// Removes what's kept of streams. An episode streams once until it's played.
+  func removeStreams(of episodes: [Episode]) {
+    let sources = episodes.filter(\.keepsStream).map(\.audioURL)
+    guard !sources.isEmpty else { return }
+    Task { [streams] in await streams.remove(sources) }
   }
 
   // MARK: Transport
@@ -535,7 +544,10 @@ final class PlaybackController {
     let token = beginOperation()
     phase = .loading
     let downloaded = useDownload ? localFile(episode) : nil
-    let streamURL = episode.audioURL
+    let stream: PodcastAudioEngine.Source =
+      episode.keepsStream
+      ? .keptStream(episode.audioURL, listedType: episode.audioMediaType)
+      : .media(episode.audioURL)
     let streamEdition = episode.streamEdition
     activeLocalURL = downloaded
     loadedEdition = downloaded != nil ? episode.mediaEdition : streamEdition
@@ -547,7 +559,7 @@ final class PlaybackController {
       do {
         if let downloaded {
           do {
-            try await engine.load(downloaded, gain: initialGain)
+            try await engine.load(.media(downloaded), gain: initialGain)
           } catch {
             try Task.checkCancellation()
             guard let self, self.generation == token else { return }
@@ -557,10 +569,10 @@ final class PlaybackController {
             self.invalidateDownload(episode, downloaded)
             self.activeLocalURL = nil
             self.loadedEdition = streamEdition
-            try await engine.load(streamURL, gain: initialGain)
+            try await engine.load(stream, gain: initialGain)
           }
         } else {
-          try await engine.load(streamURL, gain: initialGain)
+          try await engine.load(stream, gain: initialGain)
         }
         guard !Task.isCancelled, let self, self.generation == token else { return }
         self.loadedItem()
@@ -679,6 +691,11 @@ final class PlaybackController {
           localized: "The episode took too long to respond. Check your connection and try again."))
       return
     }
+    unloadPaused()
+  }
+
+  /// Unloads the media while paused, to load again when you play.
+  private func unloadPaused() {
     if phase == .ready { checkpoint() }
     let requested = (requestedPosition, requestedEdition)
     stopMedia()
@@ -735,16 +752,22 @@ final class PlaybackController {
       if let measured = Self.validDuration(duration) { episode.measuredDuration = measured }
       episode.finish(at: .now)
       moveOn()
+      removeStreams(of: [episode])
     case .failed:
       guard phase == .ready || phase == .seeking else { return }
-      if let episode = currentEpisode, let file = activeLocalURL {
-        invalidateDownload(episode, file)
+      if let episode = currentEpisode, activeLocalURL != nil || engine.playsKeptStream {
+        let file = activeLocalURL
+        if let file { invalidateDownload(episode, file) }
         if isPlaybackRequested {
           checkpoint()
           stopMedia()
           isPlaybackRequested = true
           errorMessage = nil
           startLoading(episode, useDownload: false)
+          return
+        }
+        if file == nil {
+          unloadPaused()
           return
         }
       }

@@ -329,6 +329,10 @@ extension Episode {
       || audioMediaType?.lowercased().contains("mpegurl") == true
   }
 
+  /// Whether what streams of the episode is kept. Video isn't, so AirPlay can send its address
+  /// to a TV, and the player loads HLS itself.
+  var keepsStream: Bool { hasSecureAudio && !isVideo && !isHLS }
+
   /// The player's measured duration, or the publisher's estimate before playback.
   var knownDuration: TimeInterval? {
     [measuredDuration, duration].lazy.compactMap { $0 }.first { $0.isFinite && $0 > 0 }

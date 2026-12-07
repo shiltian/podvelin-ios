@@ -11,6 +11,13 @@ final class PodcastAudioEngine {
     case outputChanged
   }
 
+  enum Source: Sendable {
+    /// A file, or a stream that isn't kept.
+    case media(URL)
+    /// A stream that's kept as it plays.
+    case keptStream(URL, listedType: String?)
+  }
+
   private struct MediaError: Error {}
   private struct SessionActivationError: Error {}
 
@@ -27,6 +34,11 @@ final class PodcastAudioEngine {
   private(set) var player = AVPlayer()
   private(set) var gainTap: PlaybackGainTap?
   private(set) var usesAirPlay = false
+  private let streams: StreamCache
+  private var stream: StreamCache.Stream?
+  private var streamFailed = false
+  /// The last stream closing, with whether it failed but may play opened again.
+  private var streamClosing: Task<Bool, Never>?
   private var loadingAsset: AVURLAsset?
   private var readiness: (id: ObjectIdentifier, continuation: CheckedContinuation<Void, Error>)?
   private var timeObserver: Any?
@@ -40,7 +52,8 @@ final class PodcastAudioEngine {
   private var sessionTransition: SessionTransition?
   var onEvent: ((Event) -> Void)?
 
-  init() {
+  init(streams: StreamCache) {
+    self.streams = streams
     connectPlayer()
   }
 
@@ -62,6 +75,10 @@ final class PodcastAudioEngine {
 
   var isPlaying: Bool { player.timeControlStatus == .playing }
 
+  /// Whether what plays goes through the stream cache, so loading it again after a failure
+  /// may play it otherwise.
+  var playsKeptStream: Bool { stream.map { $0.media != .unkept } ?? false }
+
   var isSessionReady: Bool { sessionActive && sessionTransition == nil }
 
   func refreshOutputRoute() {
@@ -70,14 +87,48 @@ final class PodcastAudioEngine {
       || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
   }
 
-  func load(_ url: URL, gain: Double) async throws {
+  func load(_ source: Source, gain: Double) async throws {
+    switch source {
+    case .media(let url):
+      try await load(AVURLAsset(url: url), gain: gain)
+    case .keptStream(let url, let listedType):
+      try await loadKeptStream(url, listedType: listedType, gain: gain)
+    }
+  }
+
+  /// Loads a stream through the cache, again for as long as the cache has another way to.
+  private func loadKeptStream(_ url: URL, listedType: String?, gain: Double) async throws {
+    while true {
+      _ = await streamClosing?.value
+      let opened = await streams.open(url, listedType: listedType) { [weak self] id in
+        Task { @MainActor [weak self] in self?.handleStreamFailure(id) }
+      }
+      guard !Task.isCancelled else {
+        await streams.close(opened)
+        throw CancellationError()
+      }
+      stream = opened
+      streamFailed = false
+      do {
+        try await load(opened.asset, gain: gain)
+        if streamFailed { throw MediaError() }
+        return
+      } catch {
+        try Task.checkCancellation()
+        streamFailed = true
+        unload()
+        guard await streamClosing?.value == true else { throw error }
+      }
+    }
+  }
+
+  private func load(_ asset: AVURLAsset, gain: Double) async throws {
     try Task.checkCancellation()
-    let asset = AVURLAsset(url: url)
     loadingAsset = asset
     defer {
       if loadingAsset === asset { loadingAsset = nil }
     }
-    let pathExtension = url.pathExtension.lowercased()
+    let pathExtension = asset.url.pathExtension.lowercased()
     let track: AVAssetTrack?
     if pathExtension == "m3u8" || pathExtension == "movpkg" {
       track = nil
@@ -161,6 +212,19 @@ final class PodcastAudioEngine {
     itemObservation = nil
     player.replaceCurrentItem(with: nil)
     gainTap = nil
+    closeStream()
+  }
+
+  private func closeStream() {
+    guard let stream else { return }
+    let failed = streamFailed
+    self.stream = nil
+    streamFailed = false
+    streamClosing = Task { [streams] in
+      if failed { return await streams.closeFailed(stream) }
+      await streams.close(stream)
+      return false
+    }
   }
 
   func rebuildPlayer() {
@@ -256,7 +320,7 @@ final class PodcastAudioEngine {
         MainActor.assumeIsolated {
           guard let self, let current = self.player.currentItem, ObjectIdentifier(current) == id
           else { return }
-          self.onEvent?(event)
+          if event == .failed { self.handleFailure() } else { self.onEvent?(event) }
         }
       }
     }
@@ -297,12 +361,24 @@ final class PodcastAudioEngine {
     case .readyToPlay:
       finishReadiness(.success(()), for: id)
     case .failed:
-      if !finishReadiness(.failure(item.error ?? MediaError()), for: id) {
-        onEvent?(.failed)
-      }
+      if !finishReadiness(.failure(item.error ?? MediaError()), for: id) { handleFailure() }
     default:
       break
     }
+  }
+
+  private func handleStreamFailure(_ id: UUID) {
+    guard stream?.id == id else { return }
+    if let readiness {
+      finishReadiness(.failure(MediaError()), for: readiness.id)
+    } else {
+      handleFailure()
+    }
+  }
+
+  private func handleFailure() {
+    streamFailed = stream != nil
+    onEvent?(.failed)
   }
 
   @discardableResult

@@ -172,7 +172,9 @@ final class PodvelinModel {
     guard
       perform({ try library.setPlayed(played, for: episodes, addingToHistory: addingToHistory) })
     else { return }
-    if played { playback.moveOnIfMarkedPlayed() }
+    guard played else { return }
+    playback.moveOnIfMarkedPlayed()
+    playback.removeStreams(of: episodes)
   }
 
   /// Pauses or resumes a control's target when the player has it loaded, so the control

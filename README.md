@@ -29,6 +29,7 @@ The PodvelinTests target uses Swift Testing. It covers playback contexts and que
 | `Discovery` | Apple directory search, the HTTPS feed client and parser, and HTML-to-text conversion. |
 | `Library` | Follows, saves, playlists, played state, and per-show settings resolved against the app's settings. |
 | `Playback` | `PlaybackQueue` owns each context's saved place and continuation. `PlaybackController` loads and plays the current episode through `PodcastAudioEngine` and the gain tap. |
+| `Streaming` | The cache that keeps what episodes stream, so each streams once until it's played. |
 | `Downloads` | Background transfers and automatic download rules. |
 | `UI`, `CarPlay`, `Transcript`, `Artwork` | Screens, the CarPlay interface, transcripts, and the artwork cache. |
 

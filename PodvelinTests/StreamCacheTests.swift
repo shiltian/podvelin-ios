@@ -1,0 +1,275 @@
+import AVFoundation
+import Foundation
+import Synchronization
+import Testing
+
+@testable import Podvelin
+
+/// A publisher's server, which gives parts of an episode's media at `/media.mp3` and redirects
+/// there from `/episode.mp3`. Each test has its own, by host.
+private final class MediaServer: URLProtocol {
+  struct State {
+    var media = MediaServer.silence(seconds: 60)
+    var entityTag = "\"1\""
+    var givesParts = true
+    var isReachable = true
+    /// The path and range of each request it answered.
+    var requests: [String] = []
+  }
+
+  static let states = Mutex<[String: State]>([:])
+
+  static func start(_ state: State = State()) -> URL {
+    let host = UUID().uuidString.lowercased() + ".example.com"
+    states.withLock { $0[host] = state }
+    return URL(string: "https://\(host)/episode.mp3")!
+  }
+
+  static func update(_ url: URL, _ change: (inout State) -> Void) {
+    states.withLock { change(&$0[url.host()!]!) }
+  }
+
+  /// The requests since they were last taken.
+  static func takeRequests(_ url: URL) -> [String] {
+    states.withLock { states in
+      defer { states[url.host()!]!.requests = [] }
+      return states[url.host()!]!.requests
+    }
+  }
+
+  static var configuration: URLSessionConfiguration {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MediaServer.self]
+    return configuration
+  }
+
+  /// Silent MPEG-1 Layer III frames at 128 kbit/s.
+  static func silence(seconds: Int) -> Data {
+    let frame = Data([0xFF, 0xFB, 0x90, 0xC4]) + Data(count: 413)
+    return (0..<seconds * 44_100 / 1_152).reduce(into: Data()) { data, _ in data += frame }
+  }
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+
+  override func startLoading() {
+    let url = request.url!
+    let range = request.value(forHTTPHeaderField: "Range") ?? ""
+    let state = Self.states.withLock { states in
+      states[url.host()!]!.requests.append("\(url.lastPathComponent) \(range)")
+      return states[url.host()!]!
+    }
+    guard state.isReachable else {
+      client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+      return
+    }
+    if url.lastPathComponent == "episode.mp3" {
+      let target = url.deletingLastPathComponent().appending(path: "media.mp3")
+      var redirected = request
+      redirected.url = target
+      let response = HTTPURLResponse(
+        url: url, statusCode: 302, httpVersion: "HTTP/1.1",
+        headerFields: ["Location": target.absoluteString])!
+      client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
+      return
+    }
+    let bounds = range.dropFirst("bytes=".count).split(separator: "-").compactMap { Int($0) }
+    let size = state.media.count
+    let part = state.givesParts ? bounds[0]..<min(bounds[1] + 1, size) : 0..<size
+    var headers = ["Content-Type": "audio/mpeg", "ETag": state.entityTag]
+    if state.givesParts {
+      headers["Content-Range"] = "bytes \(part.lowerBound)-\(part.upperBound - 1)/\(size)"
+    }
+    let response = HTTPURLResponse(
+      url: url, statusCode: state.givesParts ? 206 : 200, httpVersion: "HTTP/1.1",
+      headerFields: headers)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: state.media.subdata(in: part))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct StreamCacheTests {
+  private let directory = URL.temporaryDirectory.appending(path: "Streams-\(UUID().uuidString)")
+
+  /// A cache as it is after a launch.
+  private func cache(limit: Int = .max) -> StreamCache {
+    StreamCache(directory: directory, limit: limit, configuration: MediaServer.configuration)
+  }
+
+  /// Has a player load the whole stream.
+  @MainActor private func loadAll(_ stream: StreamCache.Stream) async throws {
+    let item = AVPlayerItem(asset: stream.asset)
+    let player = AVPlayer(playerItem: item)
+    while true {
+      try #require(item.status != .failed)
+      let loaded = item.loadedTimeRanges.last?.timeRangeValue.end.seconds ?? 0
+      if item.status == .readyToPlay, loaded >= item.duration.seconds - 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    player.replaceCurrentItem(with: nil)
+  }
+
+  private func kept() -> Int {
+    (try? FileManager.default.contentsOfDirectory(atPath: directory.path).count) ?? 0
+  }
+
+  /// An episode streamed before the app ended plays from what's kept, offline too.
+  @Test func streamsOnce() async throws {
+    let url = MediaServer.start()
+    let first = cache()
+    let stream = await first.open(url, listedType: nil)
+    #expect(stream.media == .new)
+    try await loadAll(stream)
+    await first.close(stream)
+    #expect(!MediaServer.takeRequests(url).isEmpty)
+
+    MediaServer.update(url) { $0.isReachable = false }
+    let again = await cache().open(url, listedType: nil)
+    #expect(again.media == .kept)
+    try await loadAll(again)
+    #expect(MediaServer.takeRequests(url).isEmpty)
+  }
+
+  /// Coming back to an episode loads only the rest, from where the redirects led.
+  @Test func loadsOnlyTheRest() async throws {
+    let url = MediaServer.start()
+    let first = cache()
+    let stream = await first.open(url, listedType: nil)
+    _ = try await stream.asset.load(.duration)
+    await first.close(stream)
+    let requests = MediaServer.takeRequests(url)
+    // Only the first request goes through the redirect.
+    #expect(requests.filter { $0.hasPrefix("episode.mp3") }.count == 1)
+
+    let second = cache()
+    let rest = await second.open(url, listedType: nil)
+    #expect(rest.media == .kept)
+    try await loadAll(rest)
+    await second.close(rest)
+    let restRequests = MediaServer.takeRequests(url)
+    #expect(restRequests.allSatisfy { $0.hasPrefix("media.mp3") && !$0.contains("bytes=0-") })
+  }
+
+  /// What's kept isn't mixed with media the publisher replaced it with, as with new ads: the
+  /// player starts over with the new media.
+  @Test @MainActor func replacedMediaLoadsAfresh() async throws {
+    let url = MediaServer.start()
+    let first = cache()
+    let stream = await first.open(url, listedType: nil)
+    try await loadAll(stream)
+    await first.close(stream)
+    // Only the start is kept, so the player has to ask for more.
+    let name = try #require(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+    let whole = try #require(StreamFile(in: directory.appending(path: name)))
+    let start = try whole.map().prefix(100_000)
+    let partial = try StreamFile(in: whole.directory, for: whole.record)
+    try partial.write(Data(start), at: 0)
+    partial.close()
+    let longer = MediaServer.silence(seconds: 90)
+    MediaServer.update(url) {
+      $0.media = longer
+      $0.entityTag = "\"2\""
+    }
+
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let episode = Episode(
+      Fixtures.episode("e1", duration: nil, audio: url.absoluteString), show: nil)
+    container.mainContext.insert(episode)
+    let queue = PlaybackQueue(context: container.mainContext)
+    let defaults = UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!
+    let playback = PlaybackController(
+      queue: queue, preferences: AppPreferences(defaults: defaults), streams: cache())
+    playback.play(episode)
+    while abs(playback.duration - 90) > 1 {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(playback.isPlaybackRequested)
+    playback.pause()
+  }
+
+  /// A server that only gives the whole file can't be kept, so the player loads it itself.
+  @Test func wholeFilesAreNotKept() async throws {
+    var state = MediaServer.State()
+    state.givesParts = false
+    let url = MediaServer.start(state)
+    let cache = cache()
+    let stream = await cache.open(url, listedType: nil)
+    await #expect(throws: (any Error).self) { try await stream.asset.load(.duration) }
+    #expect(kept() == 0)
+    #expect(await cache.closeFailed(stream))
+    let again = await cache.open(url, listedType: nil)
+    #expect(again.media == .unkept && again.asset.url == url)
+    #expect(await !cache.closeFailed(again))
+  }
+
+  /// With no connection, an episode nothing is kept of fails at once rather than waiting, and
+  /// is kept when it's played once there is one.
+  @Test func unreachableStreamFails() async throws {
+    var state = MediaServer.State()
+    state.isReachable = false
+    let url = MediaServer.start(state)
+    let cache = cache()
+    let stream = await cache.open(url, listedType: nil)
+    await #expect(throws: (any Error).self) { try await stream.asset.load(.duration) }
+    #expect(await !cache.closeFailed(stream))
+    #expect(await cache.open(url, listedType: nil).media == .new)
+  }
+
+  /// A played episode's stream is removed, though its feed may sign the address anew.
+  @Test func playedStreamsAreRemoved() async throws {
+    let url = MediaServer.start()
+    let cache = cache()
+    let stream = await cache.open(url, listedType: nil)
+    _ = try await stream.asset.load(.duration)
+    #expect(kept() == 1)
+    await cache.remove([URL(string: "https://other.example.com/episode.mp3")!])
+    #expect(kept() == 1)
+    await cache.remove([url.appending(queryItems: [URLQueryItem(name: "token", value: "new")])])
+    #expect(kept() == 0)
+  }
+
+  /// Beyond the space they may take, the streams used longest ago are removed.
+  @Test func oldStreamsMakeRoom() async throws {
+    let urls = [MediaServer.start(), MediaServer.start(), MediaServer.start()]
+    let cache = cache(limit: 1)
+    for url in urls {
+      let stream = await cache.open(url, listedType: nil)
+      _ = try await stream.asset.load(.duration)
+      await cache.close(stream)
+    }
+    _ = await cache.open(urls[2], listedType: nil)
+    #expect(kept() == 1)
+    #expect(await cache.open(urls[2], listedType: nil).media == .kept)
+  }
+
+  /// A file's kept parts and gaps, which last once saved.
+  @Test func fileKeepsParts() throws {
+    let url = URL(string: "https://example.com/media.mp3")!
+    let response = HTTPURLResponse(
+      url: url, statusCode: 206, httpVersion: "HTTP/1.1",
+      headerFields: ["Content-Type": "audio/mpeg", "Content-Range": "bytes 0-9/100"])!
+    let record = try #require(StreamFile.Record(response, from: url, listedType: nil))
+    #expect(record.length == 100 && record.fileExtension == "mp3")
+    let file = try StreamFile(in: directory, for: record)
+    try file.write(Data(repeating: 1, count: 10), at: 0)
+    try file.write(Data(repeating: 2, count: 20), at: 50)
+    #expect(file.part(from: 4) == 4..<10 && file.part(from: 10) == nil)
+    #expect(file.gapEnd(from: 10) == 50 && file.gapEnd(from: 70) == 100)
+    file.close()
+
+    let reopened = try #require(StreamFile(in: directory))
+    #expect(reopened.part(from: 55) == 55..<70 && !reopened.isComplete)
+    #expect(try reopened.map()[55..<70] == Data(repeating: 2, count: 15))
+    try reopened.write(Data(count: 40), at: 10)
+    try reopened.write(Data(count: 30), at: 70)
+    #expect(reopened.isComplete)
+    // The system can remove the media when storage is low.
+    reopened.close()
+    try FileManager.default.removeItem(at: reopened.mediaURL)
+    #expect(StreamFile(in: directory) == nil)
+  }
+}
