@@ -27,13 +27,23 @@ actor StreamCache {
     fileprivate let name: String
   }
 
+  /// Why a stream that started to load doesn't load now, though it's tried again.
+  enum Trouble: Sendable {
+    /// The publisher can't be reached.
+    case connection
+    /// The publisher answers with errors.
+    case publisher
+  }
+
   private struct OpenStream {
     let name: String
     let source: URL
     let listedType: String?
     let requests: StreamRequests
     let onFailure: @Sendable (UUID) -> Void
+    let onTrouble: @Sendable (UUID, Trouble?) -> Void
     var file: StreamFile?
+    var trouble: Trouble?
     /// How much more may load of a stream that plays later, or nil when all of it may.
     var allowance: Int?
     var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -48,7 +58,10 @@ actor StreamCache {
   }
 
   static let scheme = "podvelin-stream"
+  /// The longest wait, in seconds, before a publisher that can't be reached is asked again, and
+  /// one that answers with errors, which may be busy.
   private static let longestRetryDelay = 4
+  private static let longestErrorDelay = 30
   private static let pieceSize = 512 * 1_024
   private static let smallestCopy = 1_000_000
   /// The most that loads of a stream before it plays, in case it never does. A minute of audio
@@ -91,8 +104,10 @@ actor StreamCache {
 
   /// Opens an episode's stream for the player. `onFailure` is called when part of it can't be
   /// loaded: the player doesn't ask for that part again, or fail, but waits for it endlessly.
+  /// `onTrouble` is called when loading it runs into trouble, and with nil once it loads again.
   func open(
-    _ source: URL, listedType: String?, onFailure: @escaping @Sendable (UUID) -> Void = { _ in }
+    _ source: URL, listedType: String?, onFailure: @escaping @Sendable (UUID) -> Void = { _ in },
+    onTrouble: @escaping @Sendable (UUID, Trouble?) -> Void = { _, _ in }
   ) -> Stream {
     let id = UUID()
     let name = Self.name(for: source)
@@ -112,7 +127,7 @@ actor StreamCache {
     asset.resourceLoader.setDelegate(requests, queue: queue)
     streams[id] = OpenStream(
       name: name, source: source, listedType: listedType, requests: requests,
-      onFailure: onFailure, file: file)
+      onFailure: onFailure, onTrouble: onTrouble, file: file)
     return Stream(id: id, asset: asset, media: file == nil ? .new : .kept, name: name)
   }
 
@@ -266,10 +281,24 @@ actor StreamCache {
         // The place redirects led to may have expired.
         if let stream = streams[id] { stream.file?.record.location = stream.source }
         Self.log.info("Waiting to load a stream: \(error.localizedDescription)")
+        let trouble = error.code == .badServerResponse ? Trouble.publisher : .connection
+        report(trouble, of: id)
         // The first try again is at once, as after the app was suspended.
-        try await Task.sleep(for: .seconds(min(max(0, failures - 1), Self.longestRetryDelay)))
+        guard failures > 1 else { continue }
+        let delay =
+          switch trouble {
+          case .connection: min(failures - 1, Self.longestRetryDelay)
+          case .publisher: min(1 << min(failures - 2, 8), Self.longestErrorDelay)
+          }
+        try await Task.sleep(for: .seconds(delay))
       }
     }
+  }
+
+  private func report(_ trouble: Trouble?, of id: UUID) {
+    guard let stream = streams[id], stream.trouble != trouble else { return }
+    streams[id]?.trouble = trouble
+    stream.onTrouble(id, trouble)
   }
 
   private func describe(_ file: StreamFile, to request: AVAssetResourceLoadingRequest) throws {
@@ -325,6 +354,7 @@ actor StreamCache {
         try? file.write(piece, at: offset)
         data.respond(with: piece)
         offset += piece.count
+        report(nil, of: id)
       }
     }
     try Task.checkCancellation()

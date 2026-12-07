@@ -43,6 +43,8 @@ final class PlaybackController {
   private(set) var isPlaying = false
   private(set) var isPlaybackRequested = false
   private(set) var isBuffering = false
+  /// Why the stream doesn't load now, though what's loaded of it may still play.
+  private var streamTrouble: StreamCache.Trouble?
   private(set) var errorMessage: String?
   private(set) var persistenceError: String?
   private(set) var gainLimitation: String?
@@ -71,6 +73,10 @@ final class PlaybackController {
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var deadline: Task<Void, Never>?
   @ObservationIgnored private var bufferingDelay: Task<Void, Never>?
+  /// How long playback waits for a publisher that answers with errors. It waits for a
+  /// connection as long as it takes, and goes on by itself.
+  @ObservationIgnored var publisherPatience = Duration.seconds(30)
+  @ObservationIgnored private var publisherDeadline: Task<Void, Never>?
   @ObservationIgnored private var episodeDetails: Task<Void, Never>?
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var lastCheckpoint = ContinuousClock.now
@@ -100,12 +106,15 @@ final class PlaybackController {
     operation?.cancel()
     deadline?.cancel()
     bufferingDelay?.cancel()
+    publisherDeadline?.cancel()
     episodeDetails?.cancel()
   }
 
   var defaultRate: Double { preferences.values.playbackRate }
   var defaultGain: Double { preferences.values.playbackGain }
   var position: Double { requestedPosition ?? confirmedPosition }
+  /// Whether playback stopped for lack of a connection, and goes on once there's one.
+  var isWaitingForConnection: Bool { isBuffering && streamTrouble == .connection }
   var controlState: ControlState {
     if errorMessage != nil, phase == .unloaded { return .retry }
     if isBuffering { return .waiting }
@@ -700,16 +709,21 @@ final class PlaybackController {
   }
 
   /// Starts a cancellable media operation. A newer operation or a 30 second timeout
-  /// invalidates it, so a late result can't change the current episode.
+  /// invalidates it, so a late result can't change the current episode. While there's no
+  /// connection to a stream that started to load, it waits for one, as playback does.
   private func beginOperation() -> UUID {
     operation?.cancel()
     deadline?.cancel()
     let token = UUID()
     generation = token
     deadline = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(30))
-      guard !Task.isCancelled, let self, self.generation == token else { return }
-      self.operationTimedOut()
+      while true {
+        try? await Task.sleep(for: .seconds(30))
+        guard !Task.isCancelled, let self, self.generation == token else { return }
+        if self.isWaitingForConnection { continue }
+        self.operationTimedOut()
+        return
+      }
     }
     return token
   }
@@ -863,11 +877,14 @@ final class PlaybackController {
           guard !Task.isCancelled, let self else { return }
           self.bufferingDelay = nil
           self.isBuffering = self.isPlaybackRequested && !self.isPlaying
+          self.refreshPublisherDeadline()
         }
       }
     } else {
       clearBuffering()
     }
+    if streamTrouble != engine.streamTrouble { streamTrouble = engine.streamTrouble }
+    refreshPublisherDeadline()
     gainProbe.playbackChanged(isPlaying: isPlaying)
     refreshGainAvailability()
     publishNowPlaying()
@@ -877,6 +894,24 @@ final class PlaybackController {
     bufferingDelay?.cancel()
     bufferingDelay = nil
     if isBuffering { isBuffering = false }
+    refreshPublisherDeadline()
+  }
+
+  /// Stops, to be tried again, if the publisher still answers with errors a while after playback
+  /// reached the end of what's loaded.
+  private func refreshPublisherDeadline() {
+    guard isBuffering, phase == .ready, streamTrouble == .publisher else {
+      publisherDeadline?.cancel()
+      publisherDeadline = nil
+      return
+    }
+    guard publisherDeadline == nil else { return }
+    publisherDeadline = Task { [weak self, publisherPatience] in
+      try? await Task.sleep(for: publisherPatience)
+      guard !Task.isCancelled, let self else { return }
+      self.fail(
+        String(localized: "The publisher’s server isn’t responding. Try again in a moment."))
+    }
   }
 
   private func publishNowPlaying() {

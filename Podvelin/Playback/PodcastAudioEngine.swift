@@ -37,6 +37,8 @@ final class PodcastAudioEngine {
   private let streams: StreamCache
   private var stream: StreamCache.Stream?
   private var streamFailed = false
+  /// Why the stream doesn't load now, though it may yet.
+  private(set) var streamTrouble: StreamCache.Trouble?
   /// The last stream closing, with whether it failed but may play opened again.
   private var streamClosing: Task<Bool, Never>?
   private var loadingAsset: AVURLAsset?
@@ -102,9 +104,14 @@ final class PodcastAudioEngine {
   private func loadKeptStream(_ url: URL, listedType: String?, gain: Double) async throws {
     while true {
       _ = await streamClosing?.value
-      let opened = await streams.open(url, listedType: listedType) { [weak self] id in
-        Task { @MainActor [weak self] in self?.handleStreamFailure(id) }
-      }
+      let opened = await streams.open(
+        url, listedType: listedType,
+        onFailure: { [weak self] id in
+          Task { @MainActor [weak self] in self?.handleStreamFailure(id) }
+        },
+        onTrouble: { [weak self] id, trouble in
+          Task { @MainActor [weak self] in self?.handleStreamTrouble(id, trouble) }
+        })
       guard !Task.isCancelled else {
         await streams.close(opened)
         throw CancellationError()
@@ -221,6 +228,7 @@ final class PodcastAudioEngine {
     let failed = streamFailed
     self.stream = nil
     streamFailed = false
+    streamTrouble = nil
     streamClosing = Task { [streams] in
       if failed { return await streams.closeFailed(stream) }
       await streams.close(stream)
@@ -375,6 +383,12 @@ final class PodcastAudioEngine {
     } else {
       handleFailure()
     }
+  }
+
+  private func handleStreamTrouble(_ id: UUID, _ trouble: StreamCache.Trouble?) {
+    guard stream?.id == id else { return }
+    streamTrouble = trouble
+    onEvent?(.transport)
   }
 
   private func handleFailure() {

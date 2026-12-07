@@ -42,6 +42,10 @@ struct PlaybackScrubber: View {
         Text(PodvelinStyle.time(elapsed))
           .accessibilityLabel("Elapsed \(PodvelinStyle.time(elapsed))")
         Spacer()
+        if model.playback.isWaitingForConnection {
+          Text("Waiting for connection")
+          Spacer()
+        }
         if duration > 0 {
           let left = PodvelinStyle.time(max(0, duration - elapsed))
           Text("−" + left)

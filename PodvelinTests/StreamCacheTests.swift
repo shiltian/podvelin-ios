@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftData
 import Synchronization
 import Testing
 
@@ -13,6 +14,7 @@ private final class MediaServer: URLProtocol {
     var entityTag = "\"1\""
     var givesParts = true
     var isReachable = true
+    var isBusy = false
     /// The path and range of each request it answered.
     var requests: [String] = []
     /// Whether each request may be made in Low Data Mode.
@@ -84,6 +86,13 @@ private final class MediaServer: URLProtocol {
       client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
       return
     }
+    if state.isBusy {
+      let response = HTTPURLResponse(
+        url: url, statusCode: 503, httpVersion: "HTTP/1.1", headerFields: nil)!
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocolDidFinishLoading(self)
+      return
+    }
     let bounds = range.dropFirst("bytes=".count).split(separator: "-").compactMap { Int($0) }
     let size = state.media.count
     let part = state.givesParts ? bounds[0]..<min(bounds[1] + 1, size) : 0..<size
@@ -120,6 +129,32 @@ struct StreamCacheTests {
       try await Task.sleep(for: .milliseconds(20))
     }
     player.replaceCurrentItem(with: nil)
+  }
+
+  /// Keeps only the start of a stream, so a player has to ask for more.
+  @MainActor private func keepStart(of url: URL, bytes: Int = 40_000) async throws {
+    let cache = cache()
+    let stream = await cache.open(url, listedType: nil)
+    try await loadAll(stream)
+    await cache.close(stream)
+    let name = try #require(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+    let whole = try #require(StreamFile(in: directory.appending(path: name)))
+    let start = try whole.map().prefix(bytes)
+    let partial = try StreamFile(in: whole.directory, for: whole.record)
+    try partial.write(Data(start), at: 0)
+    partial.close()
+  }
+
+  @MainActor private func play(_ url: URL, in container: ModelContainer) -> PlaybackController {
+    let episode = Episode(
+      Fixtures.episode("e1", duration: nil, audio: url.absoluteString), show: nil)
+    container.mainContext.insert(episode)
+    let defaults = UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!
+    let playback = PlaybackController(
+      queue: PlaybackQueue(context: container.mainContext),
+      preferences: AppPreferences(defaults: defaults), streams: cache())
+    playback.play(episode)
+    return playback
   }
 
   private func kept() -> Int {
@@ -167,17 +202,7 @@ struct StreamCacheTests {
   /// player starts over with the new media.
   @Test @MainActor func replacedMediaLoadsAfresh() async throws {
     let url = MediaServer.start()
-    let first = cache()
-    let stream = await first.open(url, listedType: nil)
-    try await loadAll(stream)
-    await first.close(stream)
-    // Only the start is kept, so the player has to ask for more.
-    let name = try #require(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
-    let whole = try #require(StreamFile(in: directory.appending(path: name)))
-    let start = try whole.map().prefix(100_000)
-    let partial = try StreamFile(in: whole.directory, for: whole.record)
-    try partial.write(Data(start), at: 0)
-    partial.close()
+    try await keepStart(of: url)
     let longer = MediaServer.silence(seconds: 90)
     MediaServer.update(url) {
       $0.media = longer
@@ -185,19 +210,65 @@ struct StreamCacheTests {
     }
 
     let container = try PodvelinStore.makeContainer(inMemory: true)
-    let episode = Episode(
-      Fixtures.episode("e1", duration: nil, audio: url.absoluteString), show: nil)
-    container.mainContext.insert(episode)
-    let queue = PlaybackQueue(context: container.mainContext)
-    let defaults = UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!
-    let playback = PlaybackController(
-      queue: queue, preferences: AppPreferences(defaults: defaults), streams: cache())
-    playback.play(episode)
+    let playback = play(url, in: container)
     while abs(playback.duration - 90) > 1 {
       try #require(playback.errorMessage == nil)
       try await Task.sleep(for: .milliseconds(20))
     }
     #expect(playback.isPlaybackRequested)
+    playback.pause()
+  }
+
+  /// Playback that runs out without a connection says so, and goes on by itself from there once
+  /// there's one.
+  @Test @MainActor func playbackWaitsForAConnection() async throws {
+    let url = MediaServer.start()
+    // Enough for the player to start without the rest.
+    try await keepStart(of: url, bytes: 100_000)
+    MediaServer.update(url) { $0.isReachable = false }
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let playback = play(url, in: container)
+    playback.publisherPatience = .zero
+    while !playback.isWaitingForConnection || playback.position < 5 {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let position = playback.position
+    try await Task.sleep(for: .seconds(1))
+    #expect(playback.isWaitingForConnection && playback.controlState == .waiting)
+    #expect(playback.errorMessage == nil && playback.position == position)
+
+    MediaServer.update(url) { $0.isReachable = true }
+    while !playback.isPlaying {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(abs(playback.position - position) < 1 && !playback.isWaitingForConnection)
+    playback.pause()
+  }
+
+  /// Playback that runs out while the publisher answers with errors stops after a while, to be
+  /// tried again from what's kept.
+  @Test @MainActor func playbackGivesUpOnABusyPublisher() async throws {
+    let url = MediaServer.start()
+    try await keepStart(of: url)
+    MediaServer.update(url) { $0.isBusy = true }
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let playback = play(url, in: container)
+    playback.publisherPatience = .milliseconds(500)
+    while playback.controlState != .retry {
+      #expect(!playback.isWaitingForConnection)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(playback.errorMessage != nil)
+    let name = try #require(FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+    #expect(StreamFile(in: directory.appending(path: name)) != nil)
+
+    MediaServer.update(url) { $0.isBusy = false }
+    playback.retry()
+    while !playback.isPlaying {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
     playback.pause()
   }
 

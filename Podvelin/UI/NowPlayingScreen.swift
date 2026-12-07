@@ -9,6 +9,9 @@ struct MiniPlayer: View {
   var body: some View {
     if let episode = model.playback.currentEpisode {
       let compact = placement == .inline
+      let detail =
+        model.playback.isWaitingForConnection
+        ? String(localized: "Waiting for connection") : episode.showTitle
       HStack(spacing: compact ? 2 : 6) {
         Button(action: openPlayer) {
           HStack(spacing: 10) {
@@ -16,7 +19,7 @@ struct MiniPlayer: View {
               url: episode.effectiveArtworkURL, title: episode.showTitle, size: compact ? 30 : 36, corner: 7)
             VStack(alignment: .leading, spacing: 1) {
               Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-              Text(episode.showTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+              Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
           }
@@ -25,7 +28,7 @@ struct MiniPlayer: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(episode.title), \(episode.showTitle)")
+        .accessibilityLabel("\(episode.title), \(detail)")
         .accessibilityHint("Opens Now Playing")
 
         let state = model.playback.controlState
