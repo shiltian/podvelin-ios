@@ -2,7 +2,6 @@ import AVFoundation
 import Foundation
 import OSLog
 import SwiftData
-import UniformTypeIdentifiers
 
 /// Transfers episode media for offline listening with background sessions. Each transfer's
 /// state lives on its `Download` record, so status, file, and episode stay together.
@@ -175,8 +174,7 @@ final class DownloadManager {
   /// cellular or in Low Data Mode, as Apple Podcasts' do; one you start uses any network.
   private func makeTask(for episode: Episode, automatic: Bool) -> URLSessionTask {
     let anyNetwork = !automatic
-    let mime = episode.audioMediaType?.lowercased() ?? ""
-    if episode.audioURL.pathExtension.lowercased() == "m3u8" || mime.contains("mpegurl") {
+    if episode.isHLS {
       let asset = AVURLAsset(
         url: episode.audioURL,
         options: [
@@ -294,24 +292,12 @@ final class DownloadManager {
       fail(download, String(localized: "The publisher could not provide the audio file."))
       return
     }
-    let type = response.mimeType?.lowercased() ?? ""
-    guard !type.hasPrefix("text/"), !type.contains("mpegurl"), type != "application/json" else {
+    guard !response.isText else {
       fail(download, String(localized: "The publisher did not return a downloadable media file."))
       return
     }
-    // The player reads a file by the type its name gives, so the file is named for the first
-    // media type found: the server's, then the one the feed lists. Podcast audio of no
-    // recognizable type is almost always MP3.
-    let candidates = [
-      response.suggestedFilename.map { URL(fileURLWithPath: $0).pathExtension },
-      response.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension },
-      download.episode?.audioMediaType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension },
-      download.sourceURL.pathExtension,
-    ]
-    let ext =
-      candidates.compactMap { $0?.lowercased() }.first {
-        UTType(filenameExtension: $0)?.conforms(to: .audiovisualContent) == true
-      } ?? "mp3"
+    let ext = response.mediaFileExtension(
+      listedType: download.episode?.audioMediaType, source: download.sourceURL)
     let filename = "\(id.uuidString).\(ext)"
     let destination = mediaDirectory.appending(path: filename)
     do {

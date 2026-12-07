@@ -323,6 +323,12 @@ extension Episode {
   var isSaved: Bool { savedAt != nil }
   var isDownloaded: Bool { download?.status == .available }
 
+  /// Whether the publisher streams the episode as HLS rather than as one media file.
+  var isHLS: Bool {
+    audioURL.pathExtension.lowercased() == "m3u8"
+      || audioMediaType?.lowercased().contains("mpegurl") == true
+  }
+
   /// The player's measured duration, or the publisher's estimate before playback.
   var knownDuration: TimeInterval? {
     [measuredDuration, duration].lazy.compactMap { $0 }.first { $0.isFinite && $0 > 0 }
