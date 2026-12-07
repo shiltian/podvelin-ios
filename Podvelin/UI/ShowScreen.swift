@@ -51,6 +51,21 @@ struct ShowEpisodesScreen: View {
   }
 }
 
+/// What See All lists.
+private struct ShowEpisodeSearch: Hashable {
+  let showID: String
+  let order: EpisodeOrder
+  let filter: EpisodeFilter
+  let inSequence: Bool
+  let term: String
+
+  func callAsFunction(in context: ModelContext) throws -> [PersistentIdentifier] {
+    try EpisodeListing(
+      showID: showID, order: order, filter: filter, inSequence: inSequence, matching: term
+    ).identifiers(in: context)
+  }
+}
+
 private struct ShowPage: View {
   enum Scope {
     case overview, allEpisodes
@@ -100,6 +115,7 @@ private struct ShowPage: View {
   @State private var expandsSummary = false
   @State private var filter: EpisodeFilter
   @State private var query = ""
+  @State private var list: EpisodeList?
   @State private var bulkAction: BulkAction?
 
   init(
@@ -130,6 +146,12 @@ private struct ShowPage: View {
 
   private var hasEpisodes: Bool { !firstEpisode.isEmpty }
 
+  private var search: ShowEpisodeSearch {
+    ShowEpisodeSearch(
+      showID: show.id, order: order, filter: filter, inSequence: show.isSerial,
+      term: query.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
   private var content: some View {
     // A refresh ends by recording when the feed was fetched, which updates the count.
     let episodeCount = scope == .overview && hasEpisodes ? show.listedEpisodeCount : 0
@@ -157,9 +179,11 @@ private struct ShowPage: View {
       }
 
       if hasEpisodes || show.fetchedAt != nil {
-        ShowEpisodeSection(
-          show: show, order: order, filter: filter, query: query, preview: scope == .overview,
-          episodeCount: listedCount)
+        if scope == .overview {
+          ShowEpisodePreview(show: show, order: order, filter: filter, episodeCount: listedCount)
+        } else if let list {
+          ShowEpisodeSection(show: show, filter: filter, query: search.term, list: list)
+        }
       }
 
       if scope == .overview {
@@ -222,6 +246,13 @@ private struct ShowPage: View {
       Text(action.confirmationMessage)
     }
     .task(id: show.id) { await load() }
+    .task(id: search) {
+      guard scope == .allEpisodes else { return }
+      let list = list ?? EpisodeList(context: model.container.mainContext)
+      self.list = list
+      let search = search
+      await list.find { try search(in: $0) }
+    }
     .refreshable { await load(force: true) }
   }
 

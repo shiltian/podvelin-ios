@@ -1052,6 +1052,47 @@ struct StoreTests {
     #expect(show.listedEpisodeCount == 4)
   }
 
+  /// See All's list, found off the main thread, is the show's in either order, whole, filtered,
+  /// or searched, whether it goes by date or in sequence.
+  @Test(arguments: [false, true]) func listsFoundInTheBackgroundMatch(serial: Bool) async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    show.isSerial = serial
+    context.insert(show)
+    for number in 1...30 {
+      var metadata = Fixtures.episode(
+        "e\(number)", published: number % 7 == 0 ? nil : Fixtures.date(daysAgo: Double(number)))
+      metadata.season = number % 3
+      metadata.episodeNumber = number % 5
+      let episode = Episode(metadata, show: show)
+      context.insert(episode)
+      if number % 2 == 0 { episode.playedAt = .now }
+      if number == 30 { episode.isListedInFeed = false }
+    }
+    try context.save()
+    let id = show.id
+    let list = EpisodeList(context: context)
+    #expect(list.identifiers == nil)
+    for order in [EpisodeOrder.newest, .oldest] {
+      for filter in [EpisodeFilter.all, .unplayed] {
+        for term in ["", "EPISODE E1"] {
+          await list.find {
+            try EpisodeListing(
+              showID: id, order: order, filter: filter, inSequence: serial, matching: term
+            ).identifiers(in: $0)
+          }
+          let expected = show.episodes(in: order, filter: filter).filter {
+            term.isEmpty || $0.title.localizedStandardContains(term)
+          }
+          try #require(!expected.isEmpty)
+          #expect(list.episodes().map(\.id) == expected.map(\.id))
+          #expect(list.identifiers?.compactMap { list.episode($0)?.id } == expected.map(\.id))
+        }
+      }
+    }
+  }
+
   @Test func releasesSkipUndatedAndFutureEpisodes() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let context = container.mainContext

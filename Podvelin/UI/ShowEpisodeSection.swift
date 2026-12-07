@@ -12,100 +12,58 @@ extension EpisodeFilter {
   }
 }
 
-/// A show's episodes, or the first few of them as a preview. The filter applies in the
-/// store, so a preview fetches only the rows it shows.
-struct ShowEpisodeSection: View {
-  private static let previewCount = 8
+/// The first few of a show's episodes. The filter applies in the store, so only the rows shown
+/// are fetched.
+struct ShowEpisodePreview: View {
+  private static let count = 8
 
-  @Environment(PodvelinModel.self) private var model
   let show: Show
   let filter: EpisodeFilter
-  let query: String
-  let preview: Bool
   /// Every episode the show lists that passes the filter, for See All.
   let episodeCount: Int
   private let listing: EpisodeListing
   @Query private var dated: [Episode]
   @Query private var undated: [Episode]
 
-  init(
-    show: Show, order: EpisodeOrder, filter: EpisodeFilter, query: String, preview: Bool,
-    episodeCount: Int
-  ) {
+  init(show: Show, order: EpisodeOrder, filter: EpisodeFilter, episodeCount: Int) {
     self.show = show
     self.filter = filter
-    self.query = query
-    self.preview = preview
     self.episodeCount = episodeCount
     let listing = EpisodeListing(
       showID: show.id, order: order, filter: filter, inSequence: show.isSerial)
     self.listing = listing
     var dated = listing.dated
     var undated = listing.undated
-    if preview {
-      dated.fetchLimit = listing.fetchLimit(for: Self.previewCount)
-      undated.fetchLimit = listing.fetchLimit(for: Self.previewCount)
-    }
+    dated.fetchLimit = listing.fetchLimit(for: Self.count)
+    undated.fetchLimit = listing.fetchLimit(for: Self.count)
     _dated = Query(dated)
     _undated = Query(undated)
   }
 
   var body: some View {
-    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    let episodes = visibleEpisodes(matching: term)
+    let episodes = listing.arrange(dated: dated, undated: undated).prefix(Self.count)
     let destination = PodvelinRoute.showEpisodes(show, filter)
 
     Section {
-      if preview {
-        NavigationLink(value: destination) {
-          HStack(spacing: 8) {
-            SectionTitle("Episodes")
-            Image(systemName: "chevron.forward")
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(PodvelinStyle.accent)
-              .accessibilityHidden(true)
-          }
-          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-          .contentShape(.rect)
+      NavigationLink(value: destination) {
+        HStack(spacing: 8) {
+          SectionTitle("Episodes")
+          Image(systemName: "chevron.forward")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(PodvelinStyle.accent)
+            .accessibilityHidden(true)
         }
-        .navigationLinkIndicatorVisibility(.hidden)
-        .accessibilityIdentifier("show-episodes-heading")
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
       }
+      .navigationLinkIndicatorVisibility(.hidden)
+      .accessibilityIdentifier("show-episodes-heading")
 
-      if episodes.isEmpty {
-        if !term.isEmpty {
-          ContentUnavailableView.search(text: term)
-        } else if filter == .all {
-          ContentUnavailableView("No Playable Episodes", systemImage: "waveform")
-        } else {
-          ContentUnavailableView {
-            Label("No Matching Episodes", systemImage: "line.3.horizontal.decrease")
-          } description: {
-            Text("Choose a different filter to see more episodes.")
-          }
-        }
-      }
+      if episodes.isEmpty { NoShowEpisodes(filter: filter) }
 
-      ForEach(episodes) { episode in
-        EpisodeCell(
-          episode: episode, showsShow: false,
-          showsArtwork: episode.artworkURL != nil && episode.artworkURL != show.artworkURL,
-          target: .occurrence(
-            episode, PlaybackOccurrence(context: .show(show.id), entryID: episode.id))
-        )
-        .listRowInsets(.bottom, 0)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-          DownloadAction(episode: episode, swipe: true)
-          SaveEpisodeAction(episode: episode)
-            .tint(.orange)
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-          PlayedEpisodeAction(episode: episode)
-            .tint(PodvelinStyle.accent)
-        }
-      }
+      ForEach(episodes) { ShowEpisodeRow(episode: $0, show: show) }
 
-      if preview, episodeCount > episodes.count {
+      if episodeCount > episodes.count {
         NavigationLink(value: destination) {
           Text("See All (\(episodeCount.formatted()))")
             .foregroundStyle(PodvelinStyle.accent)
@@ -116,11 +74,85 @@ struct ShowEpisodeSection: View {
     }
     .listRowBackground(Color.clear)
   }
+}
 
-  private func visibleEpisodes(matching term: String) -> [Episode] {
-    let listed = listing.arrange(dated: dated, undated: undated)
-    let matching =
-      term.isEmpty ? listed : listed.filter { $0.title.localizedStandardContains(term) }
-    return preview ? Array(matching.prefix(Self.previewCount)) : matching
+/// Every episode of a show that a list found.
+struct ShowEpisodeSection: View {
+  let show: Show
+  let filter: EpisodeFilter
+  let query: String
+  let list: EpisodeList
+
+  var body: some View {
+    Section {
+      if let identifiers = list.identifiers {
+        if identifiers.isEmpty { NoShowEpisodes(filter: filter, query: query) }
+        ForEach(identifiers, id: \.self) { FoundEpisodeRow(id: $0, show: show, list: list) }
+      }
+    }
+    .listRowBackground(Color.clear)
+  }
+}
+
+private struct FoundEpisodeRow: View {
+  let id: PersistentIdentifier
+  let show: Show
+  let list: EpisodeList
+
+  var body: some View {
+    ShowEpisodeRow(episode: list.episode(id), show: show)
+  }
+}
+
+private struct ShowEpisodeRow: View {
+  /// Nil when it was deleted and the list hasn't dropped it yet.
+  let episode: Episode?
+  let show: Show
+
+  var body: some View {
+    // Always one row, so a list doesn't read every episode to count its rows.
+    VStack(spacing: 0) {
+      if let episode {
+        EpisodeCell(
+          episode: episode, showsShow: false,
+          showsArtwork: episode.artworkURL != nil && episode.artworkURL != show.artworkURL,
+          target: .occurrence(
+            episode, PlaybackOccurrence(context: .show(show.id), entryID: episode.id))
+        )
+      }
+    }
+    .listRowInsets(.bottom, 0)
+    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+      if let episode {
+        DownloadAction(episode: episode, swipe: true)
+        SaveEpisodeAction(episode: episode)
+          .tint(.orange)
+      }
+    }
+    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+      if let episode {
+        PlayedEpisodeAction(episode: episode)
+          .tint(PodvelinStyle.accent)
+      }
+    }
+  }
+}
+
+private struct NoShowEpisodes: View {
+  let filter: EpisodeFilter
+  var query = ""
+
+  var body: some View {
+    if !query.isEmpty {
+      ContentUnavailableView.search(text: query)
+    } else if filter == .all {
+      ContentUnavailableView("No Playable Episodes", systemImage: "waveform")
+    } else {
+      ContentUnavailableView {
+        Label("No Matching Episodes", systemImage: "line.3.horizontal.decrease")
+      } description: {
+        Text("Choose a different filter to see more episodes.")
+      }
+    }
   }
 }

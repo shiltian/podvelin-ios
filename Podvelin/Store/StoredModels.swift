@@ -19,9 +19,11 @@ struct EpisodeListing {
   /// Which way a serial show's sequence runs, when the listing follows one.
   private let sequence: EpisodeOrder?
 
-  /// Shows have no manual order; it lists newest first, or a sequence from its end.
+  /// Shows have no manual order; it lists newest first, or a sequence from its end. `term`
+  /// keeps the episodes whose titles contain it.
   init(
-    showID: String, order: EpisodeOrder, filter: EpisodeFilter = .all, inSequence: Bool = false
+    showID: String, order: EpisodeOrder, filter: EpisodeFilter = .all, inSequence: Bool = false,
+    matching term: String = ""
   ) {
     sequence = inSequence ? order : nil
     let direction: SortOrder = order == .oldest ? .forward : .reverse
@@ -30,9 +32,10 @@ struct EpisodeListing {
       SortDescriptor(\Episode.episodeNumber, order: direction), SortDescriptor(\Episode.id),
     ]
     dated = Self.descriptor(
-      showID: showID, dated: true, filter: filter,
+      showID: showID, dated: true, filter: filter, term: term,
       sortBy: [SortDescriptor(\.publishedAt, order: direction)] + numbered)
-    undated = Self.descriptor(showID: showID, dated: false, filter: filter, sortBy: numbered)
+    undated = Self.descriptor(
+      showID: showID, dated: false, filter: filter, term: term, sortBy: numbered)
   }
 
   /// How many of each fetch the first `limit` episodes need. A sequence is arranged after
@@ -44,6 +47,25 @@ struct EpisodeListing {
     guard let sequence else { return dated + undated }
     let ordered = Self.serialSequence(dated + undated)
     return sequence == .oldest ? ordered : ordered.reversed()
+  }
+
+  /// The saved episodes' records' identifiers in the listing's order.
+  func identifiers(in context: ModelContext) throws -> [PersistentIdentifier] {
+    guard sequence == nil else { return try arranged(in: context).map(\.persistentModelID) }
+    var (dated, undated) = (dated, undated)
+    dated.includePendingChanges = false
+    undated.includePendingChanges = false
+    return try context.fetchIdentifiers(dated) + context.fetchIdentifiers(undated)
+  }
+
+  /// The episodes in the listing's order, with only what that goes by read.
+  private func arranged(in context: ModelContext) throws -> [Episode] {
+    var (dated, undated) = (dated, undated)
+    let properties: [PartialKeyPath<Episode>] =
+      sequence == nil ? [\.id] : [\.id, \.season, \.episodeNumber, \.kind, \.publishedAt]
+    dated.propertiesToFetch = properties
+    undated.propertiesToFetch = properties
+    return try arrange(dated: context.fetch(dated), undated: context.fetch(undated))
   }
 
   /// Episodes in a serial show's sequence, which Apple Podcasts orders by season and number
@@ -72,18 +94,23 @@ struct EpisodeListing {
   }
 
   private static func descriptor(
-    showID: String, dated: Bool, filter: EpisodeFilter, sortBy: [SortDescriptor<Episode>]
+    showID: String, dated: Bool, filter: EpisodeFilter, term: String,
+    sortBy: [SortDescriptor<Episode>]
   ) -> FetchDescriptor<Episode> {
     let unplayed = filter == .unplayed
     let saved = filter == .saved
     let downloaded = filter == .downloaded
     let available = Download.Status.available
     let listed = Episode.isListed(in: showID)
+    let filtered = #Predicate<Episode> {
+      listed.evaluate($0) && ($0.publishedAt != nil) == dated
+        && (!unplayed || $0.playedAt == nil) && (!saved || $0.savedAt != nil)
+        && (!downloaded || $0.download?.status == available)
+    }
+    guard !term.isEmpty else { return FetchDescriptor(predicate: filtered, sortBy: sortBy) }
     return FetchDescriptor(
       predicate: #Predicate {
-        listed.evaluate($0) && ($0.publishedAt != nil) == dated
-          && (!unplayed || $0.playedAt == nil) && (!saved || $0.savedAt != nil)
-          && (!downloaded || $0.download?.status == available)
+        filtered.evaluate($0) && $0.title.localizedStandardContains(term)
       },
       sortBy: sortBy)
   }
