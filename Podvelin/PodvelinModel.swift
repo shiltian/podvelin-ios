@@ -64,7 +64,7 @@ final class PodvelinModel {
 
   var sheet: PodvelinSheet?
   var issue: String?
-  @ObservationIgnored private let background: BackgroundCatalog
+  @ObservationIgnored let background: BackgroundCatalog
   @ObservationIgnored private var showContinuations: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var preferenceUpdates: Task<Void, Never>?
 

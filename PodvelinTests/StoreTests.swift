@@ -1162,6 +1162,30 @@ struct StoreTests {
     #expect(show.listedEpisodeCount == 4)
   }
 
+  /// Search finds stored episodes by title, the most recent first, whether few or many match.
+  @Test func searchFindsTheLatestEpisodes() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    for number in 1...600 {
+      let published = number == 5 ? nil : Fixtures.date(daysAgo: Double(number * 7 % 601))
+      let episode = Episode(Fixtures.episode("e\(number)", published: published), show: show)
+      episode.title = number <= 5 ? "Rare \(number)" : "Common \(number)"
+      context.insert(episode)
+    }
+    try context.save()
+    let catalog = BackgroundCatalog(modelContainer: container)
+    #expect(try await catalog.episodes(titled: "RARE") == ["e1", "e2", "e3", "e4", "e5"])
+    #expect(try await catalog.episodes(titled: "rare", limit: 2) == ["e1", "e2"])
+    #expect(try await catalog.episodes(titled: "nothing").isEmpty)
+    let common = try context.fetch(FetchDescriptor<Episode>()).filter {
+      $0.title.hasPrefix("Common")
+    }.sorted { $0.publishedAt! > $1.publishedAt! }.prefix(24).map(\.id)
+    #expect(try await catalog.episodes(titled: "common") == common)
+    #expect(await catalog.shows(matching: Fixtures.show.title).map(\.id) == [show.id])
+  }
+
   /// See All's list, found off the main thread, is the show's in either order, whole, filtered,
   /// or searched, whether it goes by date or in sequence.
   @Test(arguments: [false, true]) func listsFoundInTheBackgroundMatch(serial: Bool) async throws {

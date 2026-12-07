@@ -59,6 +59,8 @@ actor BackgroundCatalog {
   /// Episodes added per save. Each save has every list on screen read its episodes again, and
   /// one that takes long holds up the main context's saves.
   private static let batchSize = 200
+  /// More matches than this are common enough that the latest few are soon found.
+  private static let commonMatches = 200
 
   private let container: ModelContainer
 
@@ -136,6 +138,39 @@ actor BackgroundCatalog {
     _ reading: @Sendable (ModelContext) throws -> Value
   ) throws -> Value {
     try reading(makeContext())
+  }
+
+  /// Stored shows whose title or author contains a term, followed ones first.
+  func shows(matching term: String) -> [PodcastShow] {
+    var descriptor = FetchDescriptor<Show>(
+      predicate: #Predicate {
+        $0.title.localizedStandardContains(term) || $0.author.localizedStandardContains(term)
+      },
+      sortBy: [
+        SortDescriptor(\.followedAt, order: .reverse),
+        SortDescriptor(\.lastOpenedAt, order: .reverse),
+      ])
+    descriptor.fetchLimit = 35
+    let shows = (try? makeContext().fetch(descriptor)) ?? []
+    return shows.filter { !$0.isPlaceholder }.map(\.metadata)
+  }
+
+  /// Stored episodes whose title contains a term, most recent first.
+  func episodes(titled term: String, limit: Int = 24) throws -> [String] {
+    let context = makeContext()
+    var matching = FetchDescriptor<Episode>(
+      predicate: #Predicate { $0.title.localizedStandardContains(term) })
+    // Titles are read as they're stored. Reading them all by date, as when few match, takes ten
+    // times as long the first time, since that's all over the store.
+    matching.fetchLimit = Self.commonMatches
+    var episodes = try context.fetch(matching)
+    if episodes.count == Self.commonMatches {
+      matching.sortBy = [SortDescriptor(\.publishedAt, order: .reverse)]
+      matching.fetchLimit = limit
+      episodes = try context.fetch(matching)
+    }
+    return episodes.sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
+      .prefix(limit).map(\.id)
   }
 
   /// Unfollowed shows beyond the most recently opened ones, without settings of their own or an

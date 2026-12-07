@@ -104,11 +104,10 @@ struct SearchScreen: View {
       do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
     }
     let catalog = model.catalog
-    showResults(
-      shows: request.scope != .episodes ? storedShows(matching: term) : [],
-      episodes: request.scope != .shows ? storedEpisodes(matching: term) : [])
-
+    let library = model.background
     await withTaskGroup(of: DirectoryOutcome.self) { group in
+      async let storedShows = request.scope != .episodes ? library.shows(matching: term) : []
+      async let storedIDs = request.scope != .shows ? try? library.episodes(titled: term) : []
       if request.scope != .episodes {
         group.addTask {
           do { return .shows(try await catalog.search(term)) } catch {
@@ -123,6 +122,9 @@ struct SearchScreen: View {
           }
         }
       }
+      let (shown, ids) = await (storedShows, storedIDs ?? [])
+      guard !Task.isCancelled else { return }
+      showResults(shows: shown, episodes: storedEpisodes(ids: ids))
       while let outcome = await group.next(), !Task.isCancelled {
         switch outcome {
         case .shows(let result):
@@ -144,33 +146,8 @@ struct SearchScreen: View {
     episodesError = nil
   }
 
-  /// Shows already in the library or catalog, followed shows first.
-  private func storedShows(matching term: String) -> [PodcastShow] {
-    var descriptor = FetchDescriptor<Show>(
-      predicate: #Predicate {
-        $0.title.localizedStandardContains(term) || $0.author.localizedStandardContains(term)
-      },
-      sortBy: [
-        SortDescriptor(\.followedAt, order: .reverse),
-        SortDescriptor(\.lastOpenedAt, order: .reverse),
-      ])
-    descriptor.fetchLimit = 35
-    return ((try? modelContext.fetch(descriptor)) ?? []).filter { !$0.isPlaceholder }
-      .map(\.metadata)
-  }
-
-  /// Stored episodes whose title matches, most recent first.
-  private func storedEpisodes(matching term: String) -> [Episode] {
-    var descriptor = FetchDescriptor<Episode>(
-      predicate: #Predicate { $0.title.localizedStandardContains(term) },
-      sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
-    descriptor.fetchLimit = 24
-    return (try? modelContext.fetch(descriptor)) ?? []
-  }
-
   private func storedEpisodes(ids: [String]) -> [Episode] {
-    let descriptor = FetchDescriptor<Episode>(predicate: #Predicate { ids.contains($0.id) })
-    let found = (try? modelContext.fetch(descriptor)) ?? []
+    let found = (try? modelContext.fetch(Episode.withIDs(ids))) ?? []
     let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     return ids.compactMap { byID[$0] }
   }
