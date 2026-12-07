@@ -58,6 +58,28 @@ private final class FeedServer: URLProtocol {
   }
 }
 
+/// Answers directory searches and feed requests by address, a feed only once it's let.
+private final class DirectoryServer: URLProtocol {
+  static let answers = Mutex<[String: Data]>([:])
+
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+  override func startLoading() { answer() }
+
+  private func answer() {
+    nonisolated(unsafe) let server = self
+    guard let url = request.url, let data = Self.answers.withLock({ $0[url.path()] }) else {
+      DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { server.answer() }
+      return
+    }
+    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: data)
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
+
 /// Serialized, since the servers are shared.
 @MainActor
 @Suite(.serialized)
@@ -97,6 +119,58 @@ struct PodcastServiceTests {
     #expect(
       PodvelinModel.refreshIssue(failures + [PodcastServiceError.offline], of: 6)
         == PodcastServiceError.offline.localizedDescription)
+  }
+
+  /// Episodes the directory finds are given as each show's feed loads, the most relevant first,
+  /// without waiting for the slowest. Searching again gives them at once, in the same order.
+  @Test func episodesAreFoundAsFeedsLoad() async throws {
+    func record(_ feed: String, _ guid: String) -> [String: Any] {
+      [
+        "kind": "podcast-episode", "collectionName": feed, "feedUrl": "https://example.com/\(feed)",
+        "episodeGuid": guid,
+      ]
+    }
+    func feed(_ guids: [String]) -> Data {
+      Fixtures.rss(
+        items: guids.map {
+          ($0, "Title \($0)", "https://example.com/\($0).mp3", "Mon, 01 Jun 2026 10:00:00 GMT")
+        })
+    }
+    let results = try JSONSerialization.data(withJSONObject: [
+      "results": [
+        record("slow", "s1"), record("fast", "f2"), record("slow", "s2"), record("fast", "f1"),
+      ]
+    ])
+    DirectoryServer.answers.withLock {
+      $0 = ["/search": results, "/fast": feed(["f1", "f2", "f3"])]
+    }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [DirectoryServer.self]
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let service = PodcastService(
+      container: container, store: CatalogStore(context: container.mainContext),
+      configuration: configuration)
+
+    let found = Mutex<[[String]]>([])
+    func titles() throws -> [[String]] {
+      let episodes = try ModelContext(container).fetch(FetchDescriptor<Episode>())
+      return found.withLock { $0 }.map { ids in
+        ids.compactMap { id in episodes.first { $0.id == id }?.title }
+      }
+    }
+    async let search: Void = service.searchEpisodes("title") { ids in found.withLock { $0.append(ids) } }
+    for _ in 0..<250 where found.withLock({ $0.isEmpty }) {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(try titles() == [["Title f2", "Title f1"]])
+
+    DirectoryServer.answers.withLock { $0["/slow"] = feed(["s1", "s2"]) }
+    try await search
+    #expect(try titles() == [["Title f2", "Title f1"], ["Title s1", "Title s2"]])
+
+    found.withLock { $0 = [] }
+    try await service.searchEpisodes("Title") { ids in found.withLock { $0.append(ids) } }
+    #expect(try titles() == [["Title f2", "Title f1", "Title s1", "Title s2"]])
   }
 
   /// An unchanged feed saves nothing, whether the publisher says so or sends it all again, so

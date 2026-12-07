@@ -105,49 +105,49 @@ actor PodcastService {
   }
 
   /// Searches the directory for episodes and loads their shows so the results can be
-  /// played. Returns the identifiers of matching stored episodes.
-  func searchEpisodes(_ query: String) async throws -> [String] {
+  /// played. As each show loads, it gives the identifiers of the show's matching stored
+  /// episodes, the most relevant first.
+  func searchEpisodes(_ query: String, found: @Sendable ([String]) -> Void) async throws {
     let term = Self.searchTerm(query)
-    guard !term.isEmpty else { return [] }
+    guard !term.isEmpty else { return }
     let key = term.lowercased()
-    if let ids = episodeSearchResults[key] { return ids }
+    if let ids = episodeSearchResults[key] { return found(ids) }
     let response = try await searchDirectory([
       URLQueryItem(name: "term", value: term),
       URLQueryItem(name: "entity", value: "podcastEpisode"),
       URLQueryItem(name: "limit", value: "18"),
     ])
-    var candidates: [(record: DirectoryRecord, showID: String)] = []
-    var shows: [String: PodcastShow] = [:]
+    var candidates: [String: (show: PodcastShow, records: [DirectoryRecord])] = [:]
     for record in response.results where record.kind == "podcast-episode" {
       guard let show = record.show else { continue }
       let id = await background.identifier(for: show)
-      guard shows[id] != nil || shows.count < 4 else { continue }
-      shows[id] = show
-      candidates.append((record, id))
+      guard candidates[id] != nil || candidates.count < 4 else { continue }
+      candidates[id, default: (show, [])].records.append(record)
     }
-    let loaded = await withTaskGroup(of: (String, String?).self) { group in
-      for (id, show) in shows {
-        group.addTask { (id, try? await self.refresh(show)) }
+    let ids = await withTaskGroup(of: [String].self) { group in
+      for (show, records) in candidates.values {
+        group.addTask { await self.episodes(of: show, listedAs: records) }
       }
-      var result: [String: String] = [:]
-      for await (id, stored) in group { result[id] = stored }
-      return result
+      var seen = Set<String>()
+      var ids: [String] = []
+      for await matches in group where !Task.isCancelled {
+        let new = matches.filter { seen.insert($0).inserted }
+        guard !new.isEmpty else { continue }
+        found(new)
+        ids += new
+      }
+      return ids
     }
     try Task.checkCancellation()
-    // Several results usually come from one show; its episodes are read once.
-    var archives: [String: [PodcastEpisode]] = [:]
-    var seen = Set<String>()
-    var ids: [String] = []
-    for (record, showID) in candidates {
-      guard let stored = loaded[showID] ?? nil else { continue }
-      if archives[stored] == nil { archives[stored] = await background.archive(of: stored).episodes }
-      guard let episode = record.match(in: archives[stored] ?? []),
-        seen.insert(episode.id).inserted
-      else { continue }
-      ids.append(episode.id)
-    }
     episodeSearchResults[key] = ids
-    return ids
+  }
+
+  /// Loads a show, and gives its stored episodes that the directory lists.
+  private func episodes(of show: PodcastShow, listedAs records: [DirectoryRecord]) async -> [String]
+  {
+    guard let id = try? await refresh(show) else { return [] }
+    let episodes = await background.archive(of: id).episodes
+    return records.compactMap { $0.match(in: episodes)?.id }
   }
 
   private func resolved(_ shows: [PodcastShow]) async -> [PodcastShow] {

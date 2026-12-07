@@ -105,37 +105,51 @@ struct SearchScreen: View {
     }
     let catalog = model.catalog
     let library = model.background
-    await withTaskGroup(of: DirectoryOutcome.self) { group in
-      async let storedShows = request.scope != .episodes ? library.shows(matching: term) : []
-      async let storedIDs = request.scope != .shows ? try? library.episodes(titled: term) : []
+    let (outcomes, found) = AsyncStream.makeStream(of: DirectoryOutcome.self)
+    async let directory: Void = Self.searchDirectory(request, in: catalog, found: found)
+    async let storedShows = request.scope != .episodes ? library.shows(matching: term) : []
+    async let storedIDs = request.scope != .shows ? try? library.episodes(titled: term) : []
+    let (shown, ids) = await (storedShows, storedIDs ?? [])
+    guard !Task.isCancelled else { return }
+    showResults(shows: shown, episodes: storedEpisodes(ids: ids))
+    for await outcome in outcomes {
+      guard !Task.isCancelled else { return }
+      switch outcome {
+      case .shows(let result):
+        var seen = Set<PodcastShow.ID>()
+        shows = (result + shows).filter { seen.insert($0.id).inserted }
+      case .episodes(let ids): mergeEpisodes(storedEpisodes(ids: ids))
+      case .showsFailed(let message): showsError = message
+      case .episodesFailed(let message): episodesError = message
+      }
+    }
+    await directory
+  }
+
+  /// Searches the directory, giving what's found as it's found.
+  nonisolated private static func searchDirectory(
+    _ request: SearchRequest, in catalog: PodcastService,
+    found: AsyncStream<DirectoryOutcome>.Continuation
+  ) async {
+    await withTaskGroup { group in
       if request.scope != .episodes {
         group.addTask {
-          do { return .shows(try await catalog.search(term)) } catch {
-            return .showsFailed(error.localizedDescription)
+          do { found.yield(.shows(try await catalog.search(request.term))) } catch {
+            found.yield(.showsFailed(error.localizedDescription))
           }
         }
       }
       if request.scope == .episodes || (request.scope == .all && request.submitted) {
         group.addTask {
-          do { return .episodes(try await catalog.searchEpisodes(term)) } catch {
-            return .episodesFailed(error.localizedDescription)
+          do {
+            try await catalog.searchEpisodes(request.term) { found.yield(.episodes($0)) }
+          } catch {
+            found.yield(.episodesFailed(error.localizedDescription))
           }
         }
       }
-      let (shown, ids) = await (storedShows, storedIDs ?? [])
-      guard !Task.isCancelled else { return }
-      showResults(shows: shown, episodes: storedEpisodes(ids: ids))
-      while let outcome = await group.next(), !Task.isCancelled {
-        switch outcome {
-        case .shows(let result):
-          var seen = Set<PodcastShow.ID>()
-          shows = (result + shows).filter { seen.insert($0.id).inserted }
-        case .episodes(let ids): mergeEpisodes(storedEpisodes(ids: ids))
-        case .showsFailed(let message): showsError = message
-        case .episodesFailed(let message): episodesError = message
-        }
-      }
     }
+    found.finish()
   }
 
   /// Replaces the results and their problems with a new term's.
