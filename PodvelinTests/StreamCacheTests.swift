@@ -380,6 +380,29 @@ struct StreamCacheTests {
     #expect(!FileManager.default.fileExists(atPath: copy.path))
   }
 
+  /// Media is told apart by when it changed, unless its server says that's whenever it's asked.
+  @Test func mediaIsToldApart() throws {
+    let url = URL(string: "https://example.com/media.mp3")!
+    func record(sent: String, modified: String) throws -> StreamFile.Record {
+      let response = HTTPURLResponse(
+        url: url, statusCode: 206, httpVersion: "HTTP/1.1",
+        headerFields: [
+          "Content-Type": "audio/mpeg", "Content-Range": "bytes 0-9/100", "Date": sent,
+          "Last-Modified": modified,
+        ])!
+      return try #require(StreamFile.Record(response, from: url, listedType: nil))
+    }
+    let now = "Mon, 07 Dec 2026 17:34:43 GMT"
+    let old = try record(sent: now, modified: "Sun, 06 Dec 2026 10:00:00 GMT")
+    let replaced = try record(sent: now, modified: "Sun, 06 Dec 2026 11:00:00 GMT")
+    #expect(old.validator == "Sun, 06 Dec 2026 10:00:00 GMT" && !replaced.isSameMedia(as: old))
+
+    let first = try record(
+      sent: "Mon, 07 Dec 2026 17:34:42 GMT", modified: "Mon, 07 Dec 2026 17:34:41 GMT")
+    let second = try record(sent: now, modified: now)
+    #expect(first.validator == nil && second.isSameMedia(as: first))
+  }
+
   /// A file's kept parts and gaps, which last once saved.
   @Test func fileKeepsParts() throws {
     let url = URL(string: "https://example.com/media.mp3")!

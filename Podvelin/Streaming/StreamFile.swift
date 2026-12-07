@@ -25,7 +25,18 @@ final class StreamFile {
       self.length = length
       fileExtension = response.mediaFileExtension(listedType: listedType, source: source)
       entityTag = response.value(forHTTPHeaderField: "ETag")
-      modified = response.value(forHTTPHeaderField: "Last-Modified")
+      modified = Self.modified(response)
+    }
+
+    /// When the media last changed. Some servers say it's whenever they're asked, so as in HTTP's
+    /// own rules, a time within a minute of the response's doesn't tell media apart.
+    private static func modified(_ response: HTTPURLResponse) -> String? {
+      guard let modified = response.value(forHTTPHeaderField: "Last-Modified") else { return nil }
+      guard let sent = response.value(forHTTPHeaderField: "Date"),
+        let sentDate = try? Date(sent, strategy: .http),
+        let modifiedDate = try? Date(modified, strategy: .http)
+      else { return modified }
+      return sentDate.timeIntervalSince(modifiedDate) < 60 ? nil : modified
     }
 
     /// What a request for another part can name the media by. A weak tag can't.
