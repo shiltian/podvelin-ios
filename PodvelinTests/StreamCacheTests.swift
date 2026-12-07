@@ -191,6 +191,49 @@ struct StreamCacheTests {
     playback.pause()
   }
 
+  /// The stream that plays next loads before it plays, from where it will start, and then plays
+  /// from what's kept. It never takes the place of the one playing.
+  @Test(arguments: [0.0, 400.0]) @MainActor func nextStreamLoadsAhead(position: Double)
+    async throws
+  {
+    var state = MediaServer.State()
+    state.media = MediaServer.silence(seconds: 600)
+    let url = MediaServer.start(state)
+    let cache = cache()
+    let preloader = StreamPreloader(streams: cache)
+    let target = StreamPreloader.Target(source: url, listedType: nil, position: position)
+    preloader.load(target)
+    await preloader.loading?.value
+    #expect(!MediaServer.takeRequests(url).isEmpty)
+    preloader.load(target)
+    await preloader.loading?.value
+    #expect(MediaServer.takeRequests(url).isEmpty)
+
+    MediaServer.update(url) { $0.isReachable = false }
+    let stream = await cache.open(url, listedType: nil)
+    #expect(stream.media == .kept)
+    let item = AVPlayerItem(asset: stream.asset)
+    let player = AVPlayer(playerItem: item)
+    while item.status != .readyToPlay { try await Task.sleep(for: .milliseconds(10)) }
+    await item.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+    while !item.isPlaybackLikelyToKeepUp { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await cache.openAhead(url, listedType: nil, onFailure: { _ in }) == nil)
+    player.replaceCurrentItem(with: nil)
+  }
+
+  /// A stream that can't load ahead is left for when it plays.
+  @Test @MainActor func streamsThatFailAheadAreLeft() async throws {
+    var state = MediaServer.State()
+    state.givesParts = false
+    let url = MediaServer.start(state)
+    let cache = cache()
+    let preloader = StreamPreloader(streams: cache)
+    preloader.load(StreamPreloader.Target(source: url, listedType: nil, position: 0))
+    await preloader.loading?.value
+    #expect(kept() == 0)
+    #expect(await cache.open(url, listedType: nil).media == .new)
+  }
+
   /// A server that only gives the whole file can't be kept, so the player loads it itself.
   @Test func wholeFilesAreNotKept() async throws {
     var state = MediaServer.State()

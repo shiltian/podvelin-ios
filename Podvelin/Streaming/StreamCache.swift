@@ -110,6 +110,19 @@ actor StreamCache {
     return Stream(id: id, asset: asset, media: file == nil ? .new : .kept, name: name)
   }
 
+  /// Opens a stream that plays later, unless it's open or wouldn't load: it's all kept, or it
+  /// can't be.
+  func openAhead(
+    _ source: URL, listedType: String?, onFailure: @escaping @Sendable (UUID) -> Void
+  ) -> Stream? {
+    let name = Self.name(for: source)
+    guard !unkeepable.contains(name), !streams.values.contains(where: { $0.name == name }) else {
+      return nil
+    }
+    let stream = open(source, listedType: listedType, onFailure: onFailure)
+    return streams[stream.id] == nil ? nil : stream
+  }
+
   /// Stops loading a stream the player is done with. What's kept stays.
   func close(_ stream: Stream) {
     if let stream = streams.removeValue(forKey: stream.id) { stop(stream) }

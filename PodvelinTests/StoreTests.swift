@@ -298,10 +298,42 @@ struct StoreTests {
     #expect(queue.advance())
     try queue.save()
     #expect(queue.activeContext == .episode("e1"))
+    #expect(queue.next?.episode.id == "e4")
     #expect(queue.advance())
     try queue.save()
     #expect(queue.records.map(\.key) == [PlaybackContextID.show(show.id).key])
     #expect(try ModelContext(container).fetchCount(FetchDescriptor<PlaybackContextRecord>()) == 1)
+  }
+
+  /// What plays next is what moving on plays, where it starts there: Up Next, then the context
+  /// past episodes marked played, and nothing after the last.
+  @Test func nextIsWhatMovingOnPlays() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episodes = (1...5).map { episode("e\($0)", in: show, context: context) }
+    let queue = PlaybackQueue(context: context)
+    #expect(queue.next == nil)
+    queue.start(
+      .show(show.id), entries: episodes.prefix(4).map { PlaybackEntry(episode: $0) },
+      startingAt: "e1")
+    #expect(queue.enqueue(episodes[4], first: true))
+    episodes[4].recordProgress(40, duration: nil, at: .now)
+    episodes[1].setPlayed(true, at: .now, addingToHistory: false)
+    episodes[2].recordProgress(90, duration: nil, at: .now)
+
+    var played: [String] = []
+    while let next = queue.next {
+      try #require(played.count < 5)
+      #expect(queue.advance())
+      #expect(queue.current?.episode.id == next.episode.id)
+      #expect(queue.active?.state.position == next.position)
+      played.append("\(next.episode.id)@\(Int(next.position))")
+    }
+    #expect(played == ["e5@40", "e3@90", "e4@0"])
+    #expect(queue.advance())
+    #expect(queue.current == nil)
   }
 
   /// Continue Playing's first entries are those of the whole list.

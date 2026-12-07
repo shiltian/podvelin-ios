@@ -165,6 +165,26 @@ final class PlaybackQueue {
     return limit.map { Array(listing.prefix($0)) } ?? listing
   }
 
+  /// The episode that plays once the current one is done, as `advance()` chooses it, and where
+  /// it starts.
+  var next: (episode: Episode, position: Double)? {
+    if let queued = upNext.items.lazy.compactMap({ self.episode(id: $0.episodeID) }).first {
+      return (queued, startPosition(for: queued))
+    }
+    guard let continuing else { return nil }
+    if continuing !== active {
+      guard let place = place(of: continuing), let id = PlaybackContextID(key: continuing.key)
+      else { return nil }
+      let episode = place.entry.episode
+      return (episode, position(in: place.state, as: id, of: episode))
+    }
+    var state = continuing.state
+    guard state.current != nil, advance(&state, now: .now),
+      let episode = state.current.flatMap({ self.episode(id: $0.episodeID) })
+    else { return nil }
+    return (episode, state.position)
+  }
+
   /// Whether a context other than a finished one still holds the episode partway through.
   func hasUnfinishedContext(for episode: Episode) -> Bool {
     records.contains { record in

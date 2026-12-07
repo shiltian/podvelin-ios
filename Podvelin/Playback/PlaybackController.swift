@@ -27,6 +27,8 @@ final class PlaybackController {
   static let rewindInterval = PlaybackSystemControls.rewindInterval
   static let forwardInterval = PlaybackSystemControls.forwardInterval
   private static let checkpointInterval: Duration = .seconds(5)
+  /// How long before an episode ends the next one starts loading.
+  private static let preloadInterval = 60.0
   private static let log = Logger(category: "Playback")
 
   let queue: PlaybackQueue
@@ -59,6 +61,7 @@ final class PlaybackController {
 
   @ObservationIgnored private let engine: PodcastAudioEngine
   @ObservationIgnored private let streams: StreamCache
+  @ObservationIgnored private let preloader: StreamPreloader
   @ObservationIgnored private let system = PlaybackSystemControls()
   @ObservationIgnored private let preferences: AppPreferences
   @ObservationIgnored private let localFile: (Episode) -> URL?
@@ -81,6 +84,7 @@ final class PlaybackController {
     let engine = PodcastAudioEngine(streams: streams)
     self.engine = engine
     self.streams = streams
+    preloader = StreamPreloader(streams: streams)
     self.queue = queue
     self.preferences = preferences
     self.localFile = localFile
@@ -304,6 +308,22 @@ final class PlaybackController {
     let shouldPlay = isPlaybackRequested && !sleepTimer.stopsAtEpisodeEnd
     _ = queue.advance()
     activateSelection(autoplay: shouldPlay)
+  }
+
+  /// Shortly before the episode ends, starts loading the next one's stream, so it follows
+  /// without a pause. What's next can still change, and is looked up again until then.
+  private func preloadNext() {
+    let remaining = (duration - confirmedPosition) / rate
+    guard isPlaying, duration > 0, remaining <= Self.preloadInterval,
+      !sleepTimer.stopsAtEpisodeEnd, let (episode, position) = queue.next, episode.keepsStream,
+      localFile(episode) == nil
+    else {
+      preloader.load(nil)
+      return
+    }
+    preloader.load(
+      StreamPreloader.Target(
+        source: episode.audioURL, listedType: episode.audioMediaType, position: position))
   }
 
   /// Removes what's kept of streams. An episode streams once until it's played.
@@ -727,6 +747,7 @@ final class PlaybackController {
     generation = UUID()
     operation?.cancel()
     completeOperation()
+    preloader.load(nil)
     isPlaybackRequested = false
     requestedPosition = nil
     requestedEdition = nil
@@ -756,7 +777,10 @@ final class PlaybackController {
       if let measured = engine.duration, measured != duration { duration = measured }
       confirmedPosition = clampedPosition(seconds)
       refreshGainAvailability()
-      if ContinuousClock.now - lastCheckpoint >= Self.checkpointInterval { persistProgress() }
+      if ContinuousClock.now - lastCheckpoint >= Self.checkpointInterval {
+        persistProgress()
+        preloadNext()
+      }
     case .transport:
       refreshTransport()
     case .finished:
