@@ -6,6 +6,8 @@ struct EpisodeArchive: Sendable {
   var episodes: [PodcastEpisode] = []
   /// Stored episodes the publisher stopped listing.
   var unlisted: Set<String> = []
+  /// The unlisted episodes you've saved, played, or otherwise used, which stay.
+  var kept: Set<String> = []
 }
 
 /// A feed response's validators and the address it was requested at.
@@ -22,7 +24,7 @@ struct FeedUpdate: Sendable {
   let show: PodcastShow
   let added: [PodcastEpisode]
   let changed: [PodcastEpisode]
-  /// Stored episodes the feed no longer lists.
+  /// Stored episodes the feed no longer lists, but for those already kept without it.
   let missing: [String]
   let validation: FeedValidation
 
@@ -36,7 +38,7 @@ struct FeedUpdate: Sendable {
       return previous != episode || archive.unlisted.contains(episode.id)
     }
     let listed = Set(feed.episodes.map(\.id))
-    missing = stored.keys.filter { !listed.contains($0) }
+    missing = stored.keys.filter { !listed.contains($0) && !archive.kept.contains($0) }
     self.validation = validation
   }
 
@@ -93,9 +95,24 @@ actor BackgroundCatalog {
   /// Every stored episode of a show, so a refresh keeps their identities.
   func archive(of id: String) -> EpisodeArchive {
     let episodes = (try? makeContext().fetch(Episode.stored(of: id))) ?? []
+    let unlisted = episodes.filter { !$0.isListedInFeed }
     return EpisodeArchive(
-      episodes: episodes.map(\.metadata),
-      unlisted: Set(episodes.lazy.filter { !$0.isListedInFeed }.map(\.id)))
+      episodes: episodes.map(\.metadata), unlisted: Set(unlisted.map(\.id)),
+      kept: Set(unlisted.lazy.filter(\.hasUserState).map(\.id)))
+  }
+
+  /// Whether the store already holds all that a feed gives, as when a publisher sends a feed
+  /// again that hasn't changed.
+  func holds(_ update: FeedUpdate) -> Bool {
+    let context = makeContext()
+    let records = CatalogRecords(context)
+    guard !update.changesEpisodes, let show = records.show(id: update.show.id),
+      show.fetchedAt != nil, show.etag == update.validation.etag,
+      show.lastModified == update.validation.lastModified
+    else { return false }
+    // Tried in this context, which isn't saved.
+    records.update(show, from: update)
+    return !context.hasChanges
   }
 
   /// Adds a show's new episodes, whose records nothing else has yet.
@@ -178,8 +195,8 @@ final class CatalogStore {
     return show.id
   }
 
-  /// Records a feed the publisher reports unchanged, at the address the request ended at
-  /// after any permanent redirect.
+  /// Records what came with a feed the publisher reports unchanged, and the address the
+  /// request ended at after any permanent redirect.
   func recordValidation(
     for id: String, at date: Date, etag: String?, lastModified: String?, address: URL
   ) throws {
@@ -208,9 +225,7 @@ final class CatalogStore {
     let show = records.show(id: owner) ?? records.insert(update.show)
     // A serial show's episodes play in sequence.
     let reorders = show.isSerial != update.show.isSerial
-    show.update(from: update.show)
-    records.addAlias(for: update.validation.requestedURL, to: show.id, replacing: true)
-    records.addAlias(for: show.feedURL, to: show.id, replacing: false)
+    records.update(show, from: update)
     try context.save()
 
     try await background.add(update.added, to: owner)
@@ -317,6 +332,13 @@ private struct CatalogRecords {
       artworkURL: stored.artworkURL ?? source.artworkURL, websiteURL: stored.websiteURL,
       directoryID: stored.directoryID ?? source.directoryID, isSerial: stored.isSerial,
       language: stored.language)
+  }
+
+  /// Brings a show up to date with its feed.
+  func update(_ show: Show, from update: FeedUpdate) {
+    show.update(from: update.show)
+    addAlias(for: update.validation.requestedURL, to: show.id, replacing: true)
+    addAlias(for: show.feedURL, to: show.id, replacing: false)
   }
 
   func addAlias(for url: URL, to id: String, replacing: Bool) {

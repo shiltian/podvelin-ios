@@ -74,6 +74,59 @@ struct PodcastServiceTests {
       configuration: configuration)
   }
 
+  /// An unchanged feed saves nothing, whether the publisher says so or sends it all again, so
+  /// refreshing doesn't have whatever is on screen read the store again. It isn't requested
+  /// again for a while. A new validator is saved, to be sent next time.
+  @Test func unchangedFeedsSaveNothing() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let feed = Fixtures.rss(
+      items: [("1", "One", "https://example.com/1.mp3", "Mon, 01 Jun 2026 10:00:00 GMT")])
+    let service = service(
+      in: container,
+      answering: [
+        .init(etag: "a", data: feed), .init(status: 304, etag: "a"), .init(status: 304),
+        .init(etag: "a", data: feed), .init(status: 304, etag: "b"),
+        .init(etag: "b", data: feed + Data("\n".utf8)),
+      ])
+    let saves = Mutex(0)
+    let observer = NotificationCenter.default.addObserver(
+      forName: ModelContext.didSave, object: nil, queue: nil
+    ) { [weak container] in
+      if ($0.object as? ModelContext)?.container === container { saves.withLock { $0 += 1 } }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    func savesRefreshing(force: Bool = true) async throws -> Int {
+      saves.withLock { $0 = 0 }
+      _ = try await service.refresh(Self.listing, force: force)
+      return saves.withLock { $0 }
+    }
+
+    #expect(try await savesRefreshing() > 0)
+    #expect(try container.mainContext.fetchCount(FetchDescriptor<Episode>()) == 1)
+    for _ in 0..<3 { #expect(try await savesRefreshing() == 0) }
+    #expect(try await savesRefreshing(force: false) == 0)
+    #expect(try await savesRefreshing() == 1)
+    #expect(try await savesRefreshing() == 0)
+    #expect(
+      FeedServer.requestedETags.withLock { $0 } == [nil, "a", "a", "a", "a", "b"])
+  }
+
+  /// A feed found unchanged counts as just read.
+  @Test func unchangedFeedsArentRequestedAgainSoon() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let feed = Fixtures.rss(
+      items: [("1", "One", "https://example.com/1.mp3", "Mon, 01 Jun 2026 10:00:00 GMT")])
+    let service = service(
+      in: container, answering: [.init(etag: "a", data: feed), .init(status: 304)])
+    let id = try await service.refresh(Self.listing)
+    let show = try #require(container.mainContext.first(Show.withID(id)))
+    show.fetchedAt = Fixtures.date(daysAgo: 1)
+    try container.mainContext.save()
+
+    for _ in 0..<2 { _ = try await service.refresh(Self.listing) }
+    #expect(FeedServer.requestedETags.withLock { $0 } == [nil, "a"])
+  }
+
   /// The feed of a show that lists every episode it ever had can be tens of megabytes.
   @Test func largeFeedsLoad() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)

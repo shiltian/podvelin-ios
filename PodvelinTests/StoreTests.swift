@@ -850,6 +850,35 @@ struct StoreTests {
     #expect(reported.count == 3)
   }
 
+  /// An episode kept after its feed drops it isn't a change each time the feed is read.
+  @Test func episodesKeptWithoutTheirFeedArentChanges() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let catalog = CatalogStore(context: context)
+    let published = Date.now
+    let kept = Fixtures.episode("kept", published: published)
+    let listed = Fixtures.episode("listed", published: published)
+    let first = PodcastFeed(show: Fixtures.show, episodes: [kept, listed])
+    #expect(try await catalog.apply(await update(first, reading: container)) == nil)
+    let saved = try #require(context.first(Episode.withID("kept")))
+    saved.savedAt = .now
+    try context.save()
+
+    let later = PodcastFeed(show: Fixtures.show, episodes: [listed])
+    let dropped = await update(later, reading: container)
+    #expect(dropped.missing == ["kept"])
+    #expect(!(await catalog.background.holds(dropped)))
+    #expect(try await catalog.apply(dropped) == nil)
+    let again = await update(later, reading: container)
+    #expect(!again.changesEpisodes)
+    #expect(await catalog.background.holds(again))
+
+    // It goes once you're done with it.
+    saved.savedAt = nil
+    try context.save()
+    #expect(await update(later, reading: container).missing == ["kept"])
+  }
+
   /// What you do to a show while its new episodes are added stays, and the main context sees
   /// the episodes.
   @Test func addingEpisodesLeavesTheirShowAlone() async throws {

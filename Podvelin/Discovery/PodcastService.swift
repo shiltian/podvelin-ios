@@ -13,6 +13,9 @@ actor PodcastService {
   private let background: BackgroundCatalog
   private let store: CatalogStore
   private let storefront: String
+  /// When feeds were last found unchanged. It isn't stored: a save for every followed show would
+  /// have whatever is on screen read its shows again as often.
+  private var unchangedAt: [String: Date] = [:]
   private var searchResults = ExpiringCache<[PodcastShow]>(lifetime: 600, capacity: 32)
   private var episodeSearchResults = ExpiringCache<[String]>(lifetime: 300, capacity: 16)
   /// Feed loads, shared by everyone asking for the same show. One stops once none of them
@@ -56,7 +59,8 @@ actor PodcastService {
   func refresh(_ show: PodcastShow, force: Bool = false) async throws -> String {
     let resolved = await background.resolved(show)
     if !force, let fetchedAt = await background.validators(for: resolved.id)?.fetchedAt,
-      fetchedAt.timeIntervalSinceNow > -Self.feedLifetime
+      max(fetchedAt, unchangedAt[resolved.id] ?? fetchedAt).timeIntervalSinceNow
+        > -Self.feedLifetime
     {
       return resolved.id
     }
@@ -157,17 +161,22 @@ actor PodcastService {
     }
     let response = try await http.fetch(request, limit: Self.feedSizeLimit)
     try Task.checkCancellation()
-    if response.http.statusCode == 304, validators?.fetchedAt != nil {
-      try await store.recordValidation(
-        for: show.id, at: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
-        lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"),
-        address: response.canonicalURL)
+    let canonical = response.canonicalURL
+    let etag = response.http.value(forHTTPHeaderField: "ETag")
+    let lastModified = response.http.value(forHTTPHeaderField: "Last-Modified")
+    if response.http.statusCode == 304, let validators, validators.fetchedAt != nil {
+      if canonical == show.feedURL, etag ?? validators.etag == validators.etag,
+        lastModified ?? validators.lastModified == validators.lastModified
+      {
+        unchangedAt[show.id] = .now
+      } else {
+        try await store.recordValidation(
+          for: show.id, at: .now, etag: etag, lastModified: lastModified, address: canonical)
+      }
       return show.id
     }
-    let canonical = response.canonicalURL
     let validation = FeedValidation(
-      fetchedAt: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
-      lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"), requestedURL: url)
+      fetchedAt: .now, etag: etag, lastModified: lastModified, requestedURL: url)
     var id = await background.identifier(for: show, resolvedURL: canonical)
     // Another address of the same feed can store it first. The feed then joins that show,
     // compared with its episodes.
@@ -180,6 +189,10 @@ actor PodcastService {
         parsing: response.data, baseURL: response.http.url ?? canonical, source: basis,
         archive: await background.archive(of: id), validation: validation)
       try Task.checkCancellation()
+      if await background.holds(update) {
+        unchangedAt[id] = .now
+        break
+      }
       guard let owner = try await store.apply(update) else { break }
       id = owner
     }
