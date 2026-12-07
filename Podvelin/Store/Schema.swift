@@ -451,8 +451,7 @@ enum PodvelinSchemaV3: VersionedSchema {
     @Attribute(.unique) var key: String
     var state: ContextPlayback
     var isActive: Bool
-    /// The position recorded while the context plays. It's kept out of `state`, which
-    /// everything showing the queue reads, so steady listening doesn't rewrite the queue.
+    /// The position recorded while the context played, before `PlaybackJournal` recorded it.
     var checkpoint: PlaybackCheckpoint?
 
     init(context: PlaybackContextID, state: ContextPlayback) {

@@ -93,7 +93,7 @@ final class PodvelinModel {
       context: context,
       directory: support.appending(path: "Downloads", directoryHint: .isDirectory),
       ownsFiles: isDurable)
-    let queue = PlaybackQueue(context: context)
+    let queue = PlaybackQueue(context: context, journal: isDurable ? .standard : nil)
     let playback = PlaybackController(
       queue: queue, preferences: preferences,
       localFile: { [downloads] in downloads.localURL(for: $0) },

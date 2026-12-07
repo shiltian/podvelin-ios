@@ -20,6 +20,11 @@ enum Fixtures {
       publishedAt: published, duration: duration, transcriptSources: [])
   }
 
+  /// A journal of playing positions in a file of its own.
+  static func journal() -> PlaybackJournal {
+    PlaybackJournal(at: URL.temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
+  }
+
   static func date(daysAgo days: Double, from now: Date = .now) -> Date {
     now.addingTimeInterval(-days * 86_400)
   }

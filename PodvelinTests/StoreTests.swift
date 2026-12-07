@@ -97,7 +97,8 @@ struct StoreTests {
     let entries = (1...3).map {
       PlaybackEntry(episode: episode("e\($0)", in: show, context: context))
     }
-    let queue = PlaybackQueue(context: context)
+    let journal = Fixtures.journal()
+    let queue = PlaybackQueue(context: context, journal: journal)
     let started = Date(timeIntervalSinceReferenceDate: 0)
     queue.start(.show(show.id), entries: entries, startingAt: "e1", position: 0, now: started)
     queue.checkpoint(10, duration: nil, now: started)
@@ -113,7 +114,7 @@ struct StoreTests {
     #expect(queue.resumePoint(for: .show(show.id))?.position == 10)
     try queue.save()
 
-    let reopened = PlaybackQueue(context: ModelContext(container))
+    let reopened = PlaybackQueue(context: ModelContext(container), journal: journal)
     #expect(reopened.resumePoint(for: .show(show.id))?.position == 70)
     #expect(reopened.items(limit: 1).map(\.entry.episode.id) == ["e2"])
   }
@@ -189,12 +190,14 @@ struct StoreTests {
     let show = Show(Fixtures.show)
     context.insert(show)
     let entry = PlaybackEntry(episode: episode("e1", in: show, context: context))
-    let queue = PlaybackQueue(context: context)
+    let journal = Fixtures.journal()
+    let queue = PlaybackQueue(context: context, journal: journal)
     let started = Date(timeIntervalSinceReferenceDate: 0)
     queue.start(.show(show.id), entries: [entry], startingAt: "e1", position: 0, now: started)
     queue.checkpoint(0, duration: nil, now: started)
     queue.recordProgress(5, duration: nil, now: started.addingTimeInterval(5))
     let playing = try #require(queue.current?.episode)
+    try queue.save()
     #expect(playing.progress == 5)
 
     let episodeChanged = Mutex(false)
@@ -205,10 +208,10 @@ struct StoreTests {
     }
     queue.recordProgress(10, duration: nil, now: started.addingTimeInterval(10))
     #expect(!episodeChanged.withLock { $0 })
-    try queue.save()
+    #expect(!context.hasChanges)
 
     let reopened = ModelContext(container)
-    _ = PlaybackQueue(context: reopened)
+    _ = PlaybackQueue(context: reopened, journal: journal)
     let restored = try #require(try reopened.fetch(FetchDescriptor<Episode>()).first)
     #expect(restored.progress == 10)
     #expect(restored.lastListenedAt == started.addingTimeInterval(10))
@@ -228,7 +231,8 @@ struct StoreTests {
     let place = PlaybackContextID.show(show.id)
     let start = Date(timeIntervalSinceReferenceDate: 0)
     func minutes(_ count: Double) -> Date { start.addingTimeInterval(count * 60) }
-    let queue = PlaybackQueue(context: context)
+    let journal = Fixtures.journal()
+    let queue = PlaybackQueue(context: context, journal: journal)
     queue.start(place, entries: entries, startingAt: "e1", position: 0, now: start)
     let replayed = try #require(queue.current?.episode)
     replayed.finish(at: start)
@@ -236,7 +240,7 @@ struct StoreTests {
     queue.recordProgress(540, duration: nil, now: minutes(8))
     try queue.save()
 
-    let reopened = PlaybackQueue(context: ModelContext(container))
+    let reopened = PlaybackQueue(context: ModelContext(container), journal: journal)
     #expect(reopened.resumePoint(for: place)?.position == 540)
 
     reopened.checkpoint(540, duration: nil, now: minutes(9))
@@ -244,8 +248,28 @@ struct StoreTests {
     marked.setPlayed(true, at: minutes(10), addingToHistory: true)
     marked.setPlayed(false, at: minutes(11), addingToHistory: true)
     try reopened.save()
-    #expect(
-      PlaybackQueue(context: ModelContext(container)).resumePoint(for: place)?.position == 540)
+    let again = PlaybackQueue(context: ModelContext(container), journal: journal)
+    #expect(again.resumePoint(for: place)?.position == 540)
+  }
+
+  /// Versions before the journal kept the position of steady listening with the context.
+  @Test func relaunchResumesFromAnEarlierVersionsCheckpoint() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let entry = PlaybackEntry(episode: episode("e1", in: show, context: context))
+    let started = Date(timeIntervalSinceReferenceDate: 0)
+    let queue = PlaybackQueue(context: context)
+    queue.start(.show(show.id), entries: [entry], startingAt: "e1", position: 0, now: started)
+    queue.active?.checkpoint = PlaybackCheckpoint(
+      entryID: "e1", position: 70, recordedAt: started.addingTimeInterval(70))
+    try queue.save()
+
+    let reopened = PlaybackQueue(
+      context: ModelContext(container), journal: Fixtures.journal())
+    #expect(reopened.resumePoint(for: .show(show.id))?.position == 70)
+    #expect(reopened.active?.checkpoint == nil)
   }
 
   /// A context with nothing to come back to isn't kept: an episode that played on its own,

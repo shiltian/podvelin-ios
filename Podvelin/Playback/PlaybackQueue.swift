@@ -14,9 +14,13 @@ final class PlaybackQueue {
   private let context: ModelContext
   private(set) var records: [PlaybackContextRecord]
   private let upNext: UpNextRecord
+  @ObservationIgnored private let journal: PlaybackJournal?
+  /// The position last recorded while playing, until the context's place has it.
+  @ObservationIgnored private var recorded: PlaybackJournal.Entry?
 
-  init(context: ModelContext) {
+  init(context: ModelContext, journal: PlaybackJournal? = nil) {
     self.context = context
+    self.journal = journal
     records = (try? context.fetch(FetchDescriptor<PlaybackContextRecord>())) ?? []
     if let stored = try? context.fetch(FetchDescriptor<UpNextRecord>()).first {
       upNext = stored
@@ -359,27 +363,40 @@ final class PlaybackQueue {
   /// records nothing, so the episode isn't listened to again.
   func checkpoint(_ position: Double, duration: TimeInterval?, now: Date = .now) {
     guard let active, position.isFinite, position >= 0 else { return }
-    let played = active.checkpoint.map { $0.entryID == active.state.current?.id } ?? false
+    let played = isRecorded(active.state.current, in: active)
     guard played || position != active.state.position else { return }
-    active.state.position = position
-    active.state.updatedAt = now
-    if active.checkpoint != nil { active.checkpoint = nil }
+    var state = active.state
+    state.position = position
+    state.updatedAt = now
+    active.state = state
+    recorded = nil
     recordEpisodeProgress(position, duration: duration, now: now)
   }
 
-  /// Records a position while playing as the active context's checkpoint. The context's
-  /// place, which shares its stored value with the queue, and the episode, which lists of
-  /// episodes observe, are saved when playback pauses or moves, so steady listening rewrites
-  /// neither. The first checkpoint of an occurrence also records the episode, so it joins
-  /// your history as you start listening.
+  /// Records a position while playing, in the journal. The context's place, which shares its
+  /// stored value with the queue, and the episode, which lists of episodes observe, are saved
+  /// when playback pauses or moves, so steady listening rewrites neither. The first position
+  /// recorded for an occurrence is also the episode's, so it joins your history as you start
+  /// listening.
   func recordProgress(_ position: Double, duration: TimeInterval?, now: Date = .now) {
     guard let active, let reference = active.state.current, position.isFinite, position >= 0
     else { return }
-    if active.checkpoint?.entryID != reference.id {
+    if !isRecorded(reference, in: active) {
       recordEpisodeProgress(position, duration: duration, now: now)
     }
-    active.checkpoint = PlaybackCheckpoint(
-      entryID: reference.id, position: position, recordedAt: now)
+    let entry = PlaybackJournal.Entry(
+      context: active.key,
+      checkpoint: PlaybackCheckpoint(entryID: reference.id, position: position, recordedAt: now))
+    recorded = entry
+    journal?.record(entry)
+  }
+
+  /// Whether an occurrence played since its context's place was saved.
+  private func isRecorded(
+    _ reference: PlaybackReference?, in record: PlaybackContextRecord
+  ) -> Bool {
+    guard let recorded, let reference else { return false }
+    return recorded.context == record.key && recorded.checkpoint.entryID == reference.id
   }
 
   private func recordEpisodeProgress(_ position: Double, duration: TimeInterval?, now: Date) {
@@ -392,17 +409,22 @@ final class PlaybackQueue {
   /// episode's replay keeps its position and marking an episode played elsewhere doesn't
   /// move the place.
   private func restoreCheckpoints() {
+    let last = journal?.read()
     for record in records {
-      guard let checkpoint = record.checkpoint else { continue }
+      // Versions before the journal kept it with the context.
+      let journaled = last?.context == record.key ? last?.checkpoint : nil
+      guard let checkpoint = journaled ?? record.checkpoint else { continue }
       if let current = record.state.current, checkpoint.entryID == current.id,
         checkpoint.recordedAt > record.state.updatedAt
       {
-        record.state.position = checkpoint.position
-        record.state.updatedAt = checkpoint.recordedAt
+        var state = record.state
+        state.position = checkpoint.position
+        state.updatedAt = checkpoint.recordedAt
+        record.state = state
         episode(id: current.episodeID)?.restoreProgress(
           checkpoint.position, at: checkpoint.recordedAt)
       }
-      record.checkpoint = nil
+      if record.checkpoint != nil { record.checkpoint = nil }
     }
   }
 
