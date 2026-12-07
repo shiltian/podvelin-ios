@@ -109,6 +109,8 @@ private struct ShowPage: View {
   @Query private var downloads: [Download]
 
   @State private var failure: String?
+  /// Whether you asked for the last load, rather than opening the page.
+  @State private var isRefresh = false
   @State private var loading = false
   @State private var artworkTint: Color?
   @State private var scrolledPastHeader = false
@@ -174,6 +176,10 @@ private struct ShowPage: View {
         .listRowBackground(Color.clear)
       } else if loading && !hasEpisodes {
         ProgressView("Loading Episodes")
+          .listRowSeparator(.hidden)
+          .listRowBackground(Color.clear)
+      } else if let failure, isRefresh {
+        RefreshIssue(message: failure)
           .listRowSeparator(.hidden)
           .listRowBackground(Color.clear)
       }
@@ -432,6 +438,7 @@ private struct ShowPage: View {
     guard !loading else { return }
     loading = true
     failure = nil
+    isRefresh = force
     defer { loading = false }
     do {
       let current = try await model.refresh(show, force: force)

@@ -115,6 +115,18 @@ struct InlineIssue: View {
   }
 }
 
+/// Says that a refresh failed, above what's already there.
+struct RefreshIssue: View {
+  let message: String
+
+  var body: some View {
+    Label(message, systemImage: "exclamationmark.circle")
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
 struct WaveMark: Shape {
   func path(in rect: CGRect) -> Path {
     let points: [(CGFloat, CGFloat)] = [

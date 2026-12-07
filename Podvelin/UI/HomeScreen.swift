@@ -15,6 +15,10 @@ struct HomeScreen: View {
     let continuations = model.playback.queue.continuations(limit: Self.shelfLimit)
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
+        if let issue = model.refreshIssue {
+          RefreshIssue(message: issue)
+            .padding(.horizontal, PodvelinStyle.inset)
+        }
         if !newEpisodes.isEmpty {
           HomeEpisodeShelf(scope: .newEpisodes, items: newEpisodes) { episode in
             HomeReleaseCard(episode: episode)

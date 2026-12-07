@@ -214,6 +214,10 @@ struct HomeEpisodeCollection: View {
       case .newEpisodes:
         List {
           let episodes = model.newEpisodes.episodes()
+          if let issue = model.refreshIssue {
+            RefreshIssue(message: issue)
+              .listRowSeparator(.hidden)
+          }
           if episodes.isEmpty {
             ContentUnavailableView("No New Episodes", systemImage: "waveform")
           }

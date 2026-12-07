@@ -64,6 +64,8 @@ final class PodvelinModel {
 
   var sheet: PodvelinSheet?
   var issue: String?
+  /// Why followed shows couldn't all be refreshed when you last asked, until they are.
+  private(set) var refreshIssue: String?
   @ObservationIgnored let background: BackgroundCatalog
   @ObservationIgnored private var showContinuations: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var preferenceUpdates: Task<Void, Never>?
@@ -135,16 +137,30 @@ final class PodvelinModel {
 
   var followedShows: [Show] { automation.followedShows }
 
-  /// Refreshes followed shows' feeds, then applies automatic downloads and notifications.
+  /// Refreshes followed shows' feeds, then applies automatic downloads and notifications. Only
+  /// a refresh you ask for, which is forced, says that it failed.
   func refreshFollowedShows(force: Bool = false, automationOnly: Bool = false) async {
     let shows = followedShows.filter {
       !automationOnly || library.feedPreferences(for: $0).checksForUpdates
     }
-    await catalog.refresh(shows.map(\.metadata), force: force)
+    let failures = await catalog.refresh(shows.map(\.metadata), force: force)
     // Time alone releases episodes and ends their 30 days.
     await newEpisodes.update()
     guard !Task.isCancelled else { return }
+    if force || (failures.isEmpty && !automationOnly) {
+      refreshIssue = Self.refreshIssue(failures, of: shows.count)
+    }
     await automation.reconcile()
+  }
+
+  static func refreshIssue(_ failures: [any Error], of count: Int) -> String? {
+    guard !failures.isEmpty else { return nil }
+    if failures.contains(where: { $0 as? PodcastServiceError == .offline }) {
+      return PodcastServiceError.offline.localizedDescription
+    }
+    return failures.count == count
+      ? String(localized: "Your shows couldn’t be refreshed. Try again in a moment.")
+      : String(localized: "Some shows couldn’t be refreshed. Try again in a moment.")
   }
 
   /// Stores a show from search or an address and returns its record.

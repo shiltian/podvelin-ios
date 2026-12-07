@@ -74,6 +74,31 @@ struct PodcastServiceTests {
       configuration: configuration)
   }
 
+  /// Refreshing shows gives what went wrong with those that failed, which the app says in short.
+  @Test func failedRefreshesAreReported() async throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let feed = Fixtures.rss(
+      items: [("1", "One", "https://example.com/1.mp3", "Mon, 01 Jun 2026 10:00:00 GMT")])
+    let shows = (1...6).map { number in
+      PodcastShow(
+        id: "s\(number)", title: "Show \(number)", author: "", summary: "",
+        feedURL: URL(string: "https://example.com/feed\(number)")!, artworkURL: nil)
+    }
+    let service = service(
+      in: container,
+      answering: (1...12).map { .init(status: $0 == 2 || $0 == 6 ? 503 : 200, data: feed) })
+    let failures = await service.refresh(shows, force: true)
+    #expect(failures.map { $0 as? PodcastServiceError } == [.httpStatus(503), .httpStatus(503)])
+    #expect(await service.refresh(shows, force: true).isEmpty)
+
+    #expect(PodvelinModel.refreshIssue([], of: 6) == nil)
+    let some = try #require(PodvelinModel.refreshIssue(failures, of: 6))
+    #expect(some != PodvelinModel.refreshIssue(failures, of: 2))
+    #expect(
+      PodvelinModel.refreshIssue(failures + [PodcastServiceError.offline], of: 6)
+        == PodcastServiceError.offline.localizedDescription)
+  }
+
   /// An unchanged feed saves nothing, whether the publisher says so or sends it all again, so
   /// refreshing doesn't have whatever is on screen read the store again. It isn't requested
   /// again for a while. A new validator is saved, to be sent next time.

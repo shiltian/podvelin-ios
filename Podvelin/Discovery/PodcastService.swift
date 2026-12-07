@@ -79,15 +79,29 @@ actor PodcastService {
   }
 
   /// Refreshes several shows a few at a time. A show that fails keeps its stored episodes.
-  func refresh(_ shows: [PodcastShow], force: Bool) async {
-    await withTaskGroup(of: Void.self) { group in
+  /// Returns the error of each that failed.
+  func refresh(_ shows: [PodcastShow], force: Bool) async -> [any Error] {
+    let failures = await withTaskGroup(of: (any Error)?.self) { group in
+      var failures: [any Error] = []
       for (index, show) in shows.enumerated() {
-        if index >= Self.refreshConcurrency { await group.next() }
-        guard !Task.isCancelled else { return }
-        group.addTask { _ = try? await self.refresh(show, force: force) }
+        if index >= Self.refreshConcurrency, let failure = await group.next() ?? nil {
+          failures.append(failure)
+        }
+        guard !Task.isCancelled else { break }
+        group.addTask {
+          do {
+            try await self.refresh(show, force: force)
+            return nil
+          } catch {
+            return error
+          }
+        }
       }
+      for await case let failure? in group { failures.append(failure) }
+      return failures
     }
     try? await store.prune()
+    return failures
   }
 
   /// Searches the directory for episodes and loads their shows so the results can be
