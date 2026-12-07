@@ -246,6 +246,33 @@ struct StreamCacheTests {
     playback.pause()
   }
 
+  /// Moving to a part that can't load doesn't play on from before, or count as playing, and plays
+  /// from there by itself once there's a connection.
+  @Test @MainActor func movingWaitsForAConnection() async throws {
+    let url = MediaServer.start()
+    try await keepStart(of: url, bytes: 100_000)
+    MediaServer.update(url) { $0.isReachable = false }
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let playback = play(url, in: container)
+    while !playback.isPlaying { try await Task.sleep(for: .milliseconds(20)) }
+    playback.seek(to: 40)
+    try await Task.sleep(for: .seconds(1.5))
+    // The player gives up on the move after 9 seconds, and can say it plays all along.
+    for _ in 0..<110 {
+      try #require(playback.isWaitingForConnection && !playback.isPlaying)
+      try #require(abs(playback.position - 40) < 0.5)
+      try await Task.sleep(for: .milliseconds(100))
+    }
+
+    MediaServer.update(url) { $0.isReachable = true }
+    while !playback.isPlaying {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(abs(playback.position - 40) < 2 && !playback.isWaitingForConnection)
+    playback.pause()
+  }
+
   /// Playback that runs out while the publisher answers with errors stops after a while, to be
   /// tried again from what's kept.
   @Test @MainActor func playbackGivesUpOnABusyPublisher() async throws {

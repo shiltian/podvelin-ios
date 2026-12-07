@@ -28,6 +28,8 @@ final class PodcastAudioEngine {
     let task: Task<Void, Error>
   }
 
+  /// How long the media may take to move or to go on before it counts as stalled.
+  private static let stallDelay = Duration.milliseconds(500)
   private static let sessionConfigurationQueue = DispatchQueue(
     label: AppIdentifier.scoped("audio-session"), qos: .userInitiated)
 
@@ -47,6 +49,12 @@ final class PodcastAudioEngine {
   private var transportObservation: NSKeyValueObservation?
   private var outputObservation: NSKeyValueObservation?
   private var itemObservation: NSKeyValueObservation?
+  private var clockObservation: NSObjectProtocol?
+  private var clockCheck: Task<Void, Never>?
+  /// The move under way.
+  private var seekID: UUID?
+  /// Where the media stalled, until it plays on from there.
+  private var stall: Double?
   private var notifications: [NSObjectProtocol] = []
   private var sessionConfigured = false
   private var sessionActive = false
@@ -75,7 +83,9 @@ final class PodcastAudioEngine {
     return seconds
   }
 
-  var isPlaying: Bool { player.timeControlStatus == .playing }
+  /// The player also says it plays when there's nothing loaded to play, as after a move without
+  /// a connection, so it counts as playing only while the media doesn't stall.
+  var isPlaying: Bool { player.timeControlStatus == .playing && stall == nil }
 
   var asset: AVURLAsset? { player.currentItem?.asset as? AVURLAsset }
 
@@ -201,14 +211,34 @@ final class PodcastAudioEngine {
     _ = changeSessionActivation(to: false)
   }
 
+  /// Moves the media. While it can't play from there, the player goes on with what it played
+  /// before, which is silenced. It isn't paused: the system would suspend the app in the
+  /// background, and it couldn't play once that loads.
   func seek(to position: Double) async -> Bool {
     guard !Task.isCancelled, let item = player.currentItem else { return false }
-    return await withCheckedContinuation { continuation in
+    let id = UUID()
+    seekID = id
+    let delay = Task { [weak self] in
+      try? await Task.sleep(for: Self.stallDelay)
+      guard !Task.isCancelled, let self, self.seekID == id else { return }
+      self.player.volume = 0
+      self.stall(at: position)
+    }
+    let finished = await withCheckedContinuation { continuation in
       item.seek(
         to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero,
         toleranceAfter: .zero
       ) { finished in continuation.resume(returning: finished) }
     }
+    delay.cancel()
+    if seekID == id {
+      seekID = nil
+      player.volume = 1
+      // A stall this move didn't run into was elsewhere.
+      if stall != position { stall = nil }
+      checkClock()
+    }
+    return finished
   }
 
   func unload() {
@@ -217,6 +247,7 @@ final class PodcastAudioEngine {
     loadingAsset?.cancelLoading()
     loadingAsset = nil
     player.currentItem?.cancelPendingSeeks()
+    forgetStall()
     itemObservation = nil
     player.replaceCurrentItem(with: nil)
     gainTap = nil
@@ -304,11 +335,17 @@ final class PodcastAudioEngine {
     timeObserver = player.addPeriodicTimeObserver(
       forInterval: CMTime(value: 1, timescale: 4), queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.onEvent?(.clock) }
+      MainActor.assumeIsolated {
+        self?.endStall()
+        self?.onEvent?(.clock)
+      }
     }
     transportObservation = player.observe(\.timeControlStatus, options: [.new]) {
       @Sendable [weak self] _, _ in
-      Task { @MainActor [weak self] in self?.onEvent?(.transport) }
+      Task { @MainActor [weak self] in
+        self?.checkClock()
+        self?.onEvent?(.transport)
+      }
     }
     outputObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) {
       @Sendable [weak self] _, _ in
@@ -368,12 +405,66 @@ final class PodcastAudioEngine {
     let id = ObjectIdentifier(item)
     switch item.status {
     case .readyToPlay:
+      observeClock(of: item)
       finishReadiness(.success(()), for: id)
     case .failed:
       if !finishReadiness(.failure(item.error ?? MediaError()), for: id) { handleFailure() }
     default:
       break
     }
+  }
+
+  private func observeClock(of item: AVPlayerItem) {
+    if let clockObservation { NotificationCenter.default.removeObserver(clockObservation) }
+    // The player posts this from a thread of its own, which mustn't wait for the main thread:
+    // that may be waiting for the player.
+    clockObservation = item.timebase.map { timebase in
+      NotificationCenter.default.addObserver(
+        forName: CMTimebase.effectiveRateChanged, object: timebase, queue: nil
+      ) { @Sendable [weak self] _ in
+        Task { @MainActor [weak self] in self?.checkClock() }
+      }
+    }
+  }
+
+  /// Notes a stall if the player says it plays but the media's clock stays stopped.
+  private func checkClock() {
+    clockCheck?.cancel()
+    clockCheck = nil
+    guard stall == nil, isPlaying, clockIsStopped else { return }
+    clockCheck = Task { [weak self] in
+      try? await Task.sleep(for: Self.stallDelay)
+      guard !Task.isCancelled, let self else { return }
+      self.clockCheck = nil
+      guard self.isPlaying, self.clockIsStopped, let position = self.position else { return }
+      self.stall(at: position)
+    }
+  }
+
+  private var clockIsStopped: Bool { player.currentItem?.timebase?.rate == 0 }
+
+  private func stall(at position: Double) {
+    guard stall != position else { return }
+    stall = position
+    onEvent?(.transport)
+  }
+
+  /// Ends a stall once the media plays on. Its clock also starts for a moment now and then while
+  /// there's still nothing to play.
+  private func endStall() {
+    guard let stall, seekID == nil, let position, abs(position - stall) > 0.2 else { return }
+    self.stall = nil
+    onEvent?(.transport)
+  }
+
+  private func forgetStall() {
+    if let clockObservation { NotificationCenter.default.removeObserver(clockObservation) }
+    clockObservation = nil
+    clockCheck?.cancel()
+    clockCheck = nil
+    seekID = nil
+    stall = nil
+    player.volume = 1
   }
 
   private func handleStreamFailure(_ id: UUID) {
@@ -405,6 +496,7 @@ final class PodcastAudioEngine {
   }
 
   private func disconnectPlayer() {
+    forgetStall()
     if let timeObserver { player.removeTimeObserver(timeObserver) }
     timeObserver = nil
     transportObservation = nil
