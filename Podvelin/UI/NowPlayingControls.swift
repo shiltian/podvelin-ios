@@ -44,6 +44,7 @@ struct PlaybackScrubber: View {
         Spacer()
         if model.playback.isWaitingForConnection {
           Text("Waiting for connection")
+            .minimumScaleFactor(0.4)
           Spacer()
         }
         if duration > 0 {
