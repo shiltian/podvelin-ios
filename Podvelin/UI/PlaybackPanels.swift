@@ -6,9 +6,8 @@ struct QueueScreen: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    let queue = model.playback.queue.items
-    let manual = queue.filter(\.isManual)
-    let next = queue.filter { !$0.isManual }
+    let manual = model.playback.queue.queuedItems
+    let next = model.playback.queue.continuation
 
     NavigationStack {
       List {
@@ -26,7 +25,7 @@ struct QueueScreen: View {
         }
         if !manual.isEmpty {
           Section {
-            ForEach(manual) { queueRow($0) }
+            ForEach(manual) { QueueRow(item: $0) }
               .onMove(perform: model.playback.moveQueueItems)
               .onDelete { offsets in
                 for offset in offsets {
@@ -45,7 +44,7 @@ struct QueueScreen: View {
         }
         if !next.isEmpty {
           Section("Up Next") {
-            ForEach(next) { queueRow($0) }
+            ForEach(next, id: \.id) { ContinuationRow(reference: $0) }
           }
         }
         if manual.isEmpty && next.isEmpty {
@@ -67,8 +66,25 @@ struct QueueScreen: View {
       }
     }
   }
+}
 
-  private func queueRow(_ item: PlaybackQueueItem) -> some View {
+private struct ContinuationRow: View {
+  @Environment(PodvelinModel.self) private var model
+  let reference: PlaybackReference
+
+  var body: some View {
+    // Always one row, so the list doesn't read every episode to count its rows.
+    VStack(spacing: 0) {
+      if let item = model.playback.queue.item(for: reference) { QueueRow(item: item) }
+    }
+  }
+}
+
+private struct QueueRow: View {
+  @Environment(PodvelinModel.self) private var model
+  let item: PlaybackQueueItem
+
+  var body: some View {
     Button {
       model.play(.queued(item))
     } label: {

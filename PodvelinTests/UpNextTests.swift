@@ -45,6 +45,8 @@ struct UpNextTests {
     #expect(queue.enqueue(y, first: true))
     #expect(queue.items.map(\.entry.episode.id) == ["y", "x", "e2", "e3"])
     #expect(queue.items.map(\.isManual) == [true, true, false, false])
+    // The Queue screen shows the same, reading the show's episodes one at a time.
+    #expect(queue.queuedItems + queue.continuation.compactMap(queue.item) == queue.items)
 
     #expect(queue.advance())
     #expect(queue.current?.episode.id == "y")
@@ -52,6 +54,7 @@ struct UpNextTests {
     // The show moved past the episode that ended, and continues after Up Next.
     #expect(queue.resumePoint(for: place)?.entry.episode.id == "e2")
     #expect(queue.items.map(\.entry.episode.id) == ["x", "e2", "e3"])
+    #expect(queue.queuedItems + queue.continuation.compactMap(queue.item) == queue.items)
 
     #expect(queue.advance())
     #expect(queue.current?.episode.id == "x")

@@ -47,24 +47,36 @@ final class PlaybackQueue {
     return records.first { $0.key == key }
   }
 
-  /// Up Next, then where the continuing context goes on: its place, while queued episodes
-  /// play, and its continuation.
+  /// Up Next, then the continuation.
   var items: [PlaybackQueueItem] { items(limit: nil) }
+
+  /// Up Next.
+  var queuedItems: [PlaybackQueueItem] { items(limit: upNext.items.count) }
+
+  /// Where the continuing context goes on: its place, while queued episodes play, and its
+  /// continuation. It can be long, so `item(for:)` fetches each episode as it's shown.
+  var continuation: [PlaybackReference] {
+    guard let continuing else { return [] }
+    var state = continuing.state
+    var references: [PlaybackReference] = []
+    if continuing !== active, let place = place(of: continuing) {
+      state = place.state
+      references.append(place.entry.reference)
+    }
+    references += state.upcoming
+    // What Up Next plays, the context passes over when it gets there.
+    let queued = Set(upNext.items.map(\.episodeID))
+    return references.filter { !queued.contains($0.episodeID) }
+  }
+
+  /// An item of the continuation, unless its episode is no longer stored.
+  func item(for reference: PlaybackReference) -> PlaybackQueueItem? {
+    entry(for: reference).map { PlaybackQueueItem(entry: $0, isManual: false) }
+  }
 
   /// The first queue items. Only their episodes are fetched.
   func items(limit: Int?) -> [PlaybackQueueItem] {
-    var references = upNext.items.map { ($0, true) }
-    if let continuing {
-      // What Up Next plays, the context passes over when it gets there.
-      let queued = Set(upNext.items.map(\.episodeID))
-      var state = continuing.state
-      if continuing !== active, let place = place(of: continuing) {
-        state = place.state
-        references.append((place.entry.reference, false))
-      }
-      references += state.upcoming.map { ($0, false) }
-      references.removeAll { !$1 && queued.contains($0.episodeID) }
-    }
+    let references = upNext.items.map { ($0, true) } + continuation.map { ($0, false) }
     let shown = limit.map { references.prefix($0) } ?? references[...]
     let episodes = self.episodes(ids: Set(shown.map(\.0.episodeID)))
     return shown.compactMap { reference, isManual in
