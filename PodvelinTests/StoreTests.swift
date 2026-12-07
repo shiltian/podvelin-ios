@@ -525,8 +525,10 @@ struct StoreTests {
     add("unfollowed-latest", daysAgo: 1, to: show("unfollowed", followed: false))
     try context.save()
 
-    let listed = try context.fetch(HomeEpisodeScope.newEpisodes(now: now))
-    #expect(listed.map(\.id) == ["daily-latest", "weekly-latest"])
+    let listed = EpisodeList(context: context) { try EpisodeList.newEpisodes(in: $0, now: now) }
+    listed.findNow()
+    #expect(listed.episodes().map(\.id) == ["daily-latest", "weekly-latest"])
+    #expect(listed.episodes(limit: 1).map(\.id) == ["daily-latest"])
   }
 
   /// A show's listing finds its episodes, saved or not, and leaves out other shows' episodes,
@@ -734,7 +736,7 @@ struct StoreTests {
     _ feed: PodcastFeed, reading container: ModelContainer,
     requestedURL: URL = Fixtures.feedURL, etag: String? = nil
   ) async -> FeedUpdate {
-    let archive = await CatalogReader(modelContainer: container).archive(of: feed.show.id)
+    let archive = await BackgroundCatalog(modelContainer: container).archive(of: feed.show.id)
     return FeedUpdate(
       feed, comparedWith: archive,
       validation: FeedValidation(
@@ -773,7 +775,7 @@ struct StoreTests {
     #expect(byID["kept"]?.progress == 120)
     #expect(byID["saved"]?.isListedInFeed == false)
     #expect(byID["dropped"] == nil)
-    let reader = CatalogReader(modelContainer: container)
+    let reader = BackgroundCatalog(modelContainer: container)
     #expect(await reader.validators(for: Fixtures.show.id)?.etag == "2")
   }
 
@@ -1072,7 +1074,7 @@ struct StoreTests {
   func movedFeedStaysOneShow(newAddressFirst: Bool) async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let catalog = CatalogStore(context: container.mainContext)
-    let reader = CatalogReader(modelContainer: container)
+    let reader = BackgroundCatalog(modelContainer: container)
     // Opens a listing and stores its feed, which always ends at the new address.
     func load(_ source: PodcastShow) async throws -> String {
       _ = try catalog.open(source)
@@ -1100,7 +1102,7 @@ struct StoreTests {
   @Test func feedLoadedAtTwoAddressesAtOnceStaysOneShow() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let catalog = CatalogStore(context: container.mainContext)
-    let reader = CatalogReader(modelContainer: container)
+    let reader = BackgroundCatalog(modelContainer: container)
     var ids: [String] = []
     var updates: [FeedUpdate] = []
     for url in [Self.oldURL, Self.newURL] {
@@ -1140,7 +1142,7 @@ struct StoreTests {
     try catalog.recordValidation(
       for: id, at: .now, etag: "2", lastModified: nil, address: Self.newURL)
 
-    let reader = CatalogReader(modelContainer: container)
+    let reader = BackgroundCatalog(modelContainer: container)
     #expect(await reader.resolved(Self.listing(Self.oldURL)).feedURL == Self.newURL)
     #expect(await reader.identifier(for: Self.listing(Self.newURL)) == id)
   }

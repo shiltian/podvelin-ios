@@ -222,7 +222,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       let updates = Observations {
         (
           Selection(model.playback), model.playback.isPlaying,
-          model.playback.queue.items(limit: limit).map(\.id)
+          model.playback.queue.items(limit: limit).map(\.id),
+          model.newEpisodes.identifiers
         )
       }
       for await _ in updates {
@@ -298,7 +299,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private func homeGroups() -> [RowGroup] {
     let limit = min(16, listLimit)
     let playback = model.playback
-    let latest = fetch(HomeEpisodeScope.newEpisodes(limit: limit))
+    let latest = model.newEpisodes.episodes(limit: limit)
     let resumeLimit = latest.isEmpty ? limit : (limit + 1) / 2
     let continuing = playback.queue.continuations.prefix(resumeLimit)
     let resume = continuing.map { point in

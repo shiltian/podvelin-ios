@@ -19,36 +19,6 @@ enum HomeEpisodeScope: String {
     }
   }
 
-  /// Each followed show's latest episode, released in the last 30 days, until you play or
-  /// start it, newest first. An episode you've started is in Continue Playing instead, and a
-  /// show whose latest episode you've played has none here, even with older ones unplayed.
-  static func newEpisodes(limit: Int? = nil, now: Date = .now) -> FetchDescriptor<Episode> {
-    let cutoff = now.addingTimeInterval(-30 * 86_400)
-    // The release date is compared as it's stored, after it's known to be there, so the store
-    // reads the episodes of those 30 days through its index rather than every one.
-    let released = #Predicate<Episode> { episode in
-      episode.publishedAt != nil && episode.publishedAt! >= cutoff && episode.publishedAt! <= now
-    }
-    let unplayed = #Predicate<Episode> { episode in
-      episode.show?.followedAt != nil && episode.isListedInFeed && episode.playedAt == nil
-        && episode.progress == 0
-    }
-    // A later episode of the same show is looked for through the show's index.
-    let latest = #Predicate<Episode> { episode in
-      !episode.show!.episodes.contains { (later: Episode) -> Bool in
-        later.isListedInFeed && later.publishedAt != nil
-          && later.publishedAt! > episode.publishedAt! && later.publishedAt! <= now
-      }
-    }
-    var descriptor = FetchDescriptor<Episode>(
-      predicate: #Predicate {
-        released.evaluate($0) && unplayed.evaluate($0) && latest.evaluate($0)
-      },
-      sortBy: [SortDescriptor(\.publishedAt, order: .reverse)])
-    descriptor.fetchLimit = limit
-    return descriptor
-  }
-
   func cardWidth(available: CGFloat, accessible: Bool) -> CGFloat {
     if accessible { return min(available, 420) }
     switch self {
@@ -236,7 +206,6 @@ struct HomeContinuationCard: View {
 
 struct HomeEpisodeCollection: View {
   @Environment(PodvelinModel.self) private var model
-  @Query(HomeEpisodeScope.newEpisodes()) private var newEpisodes: [Episode]
   let scope: HomeEpisodeScope
 
   var body: some View {
@@ -244,7 +213,7 @@ struct HomeEpisodeCollection: View {
       switch scope {
       case .newEpisodes:
         List {
-          let episodes = newEpisodes
+          let episodes = model.newEpisodes.episodes()
           if episodes.isEmpty {
             ContentUnavailableView("No New Episodes", systemImage: "waveform")
           }

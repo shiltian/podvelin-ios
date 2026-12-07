@@ -57,6 +57,7 @@ final class PodvelinModel {
   let catalog: PodcastService
   let library: Library
   let playback: PlaybackController
+  let newEpisodes: EpisodeList
   let downloads: DownloadManager
   let automation: ShowAutomation
   let transcriber: Transcriber
@@ -103,6 +104,8 @@ final class PodvelinModel {
     self.playback = playback
     let catalogStore = CatalogStore(context: context) { [queue] in queue.referencedEpisodeIDs }
     catalog = PodcastService(container: container, store: catalogStore)
+    newEpisodes = EpisodeList(context: context) { try EpisodeList.newEpisodes(in: $0) }
+    newEpisodes.findNow()
     automation = ShowAutomation(
       context: context, library: library, downloads: downloads, playback: playback)
     transcriber = Transcriber(playback: playback, library: library)
@@ -135,6 +138,8 @@ final class PodvelinModel {
       !automationOnly || library.feedPreferences(for: $0).checksForUpdates
     }
     await catalog.refresh(shows.map(\.metadata), force: force)
+    // Time alone releases episodes and ends their 30 days.
+    await newEpisodes.update()
     guard !Task.isCancelled else { return }
     await automation.reconcile()
   }

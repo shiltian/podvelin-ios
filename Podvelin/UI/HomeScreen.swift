@@ -6,10 +6,12 @@ struct HomeScreen: View {
   @Query(
     filter: #Predicate<Show> { $0.followedAt != nil }, sort: \Show.followedAt, order: .reverse)
   private var followed: [Show]
-  @Query(HomeEpisodeScope.newEpisodes(limit: 20)) private var newEpisodes: [Episode]
+  /// The most episodes a shelf holds. Its page lists them all.
+  private static let shelfLimit = 20
   let openSearch: () -> Void
 
   var body: some View {
+    let newEpisodes = model.newEpisodes.episodes(limit: Self.shelfLimit)
     let continuations = model.playback.queue.continuations
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {

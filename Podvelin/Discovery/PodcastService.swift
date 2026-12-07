@@ -10,7 +10,7 @@ actor PodcastService {
   private static let refreshConcurrency = 4
 
   private let http: PodcastHTTPClient
-  private let reader: CatalogReader
+  private let background: BackgroundCatalog
   private let store: CatalogStore
   private let storefront: String
   private var searchResults = ExpiringCache<[PodcastShow]>(lifetime: 600, capacity: 32)
@@ -24,7 +24,7 @@ actor PodcastService {
     configuration: URLSessionConfiguration = .ephemeral
   ) {
     http = PodcastHTTPClient(configuration: configuration)
-    reader = CatalogReader(modelContainer: container)
+    background = store.background
     self.store = store
     let code = (storefront ?? Locale.current.region?.identifier ?? "US").uppercased()
     self.storefront =
@@ -54,8 +54,8 @@ actor PodcastService {
   /// Loads a show's feed into the store unless it was fetched recently.
   @discardableResult
   func refresh(_ show: PodcastShow, force: Bool = false) async throws -> String {
-    let resolved = await reader.resolved(show)
-    if !force, let fetchedAt = await reader.validators(for: resolved.id)?.fetchedAt,
+    let resolved = await background.resolved(show)
+    if !force, let fetchedAt = await background.validators(for: resolved.id)?.fetchedAt,
       fetchedAt.timeIntervalSinceNow > -Self.feedLifetime
     {
       return resolved.id
@@ -102,7 +102,7 @@ actor PodcastService {
     var shows: [String: PodcastShow] = [:]
     for record in response.results where record.kind == "podcast-episode" {
       guard let show = record.show else { continue }
-      let id = await reader.identifier(for: show)
+      let id = await background.identifier(for: show)
       guard shows[id] != nil || shows.count < 4 else { continue }
       shows[id] = show
       candidates.append((record, id))
@@ -122,7 +122,7 @@ actor PodcastService {
     var ids: [String] = []
     for (record, showID) in candidates {
       guard let stored = loaded[showID] ?? nil else { continue }
-      if archives[stored] == nil { archives[stored] = await reader.archive(of: stored).episodes }
+      if archives[stored] == nil { archives[stored] = await background.archive(of: stored).episodes }
       guard let episode = record.match(in: archives[stored] ?? []),
         seen.insert(episode.id).inserted
       else { continue }
@@ -136,7 +136,7 @@ actor PodcastService {
     var seen = Set<String>()
     var result: [PodcastShow] = []
     for show in shows {
-      let known = await reader.resolved(show)
+      let known = await background.resolved(show)
       if seen.insert(known.id).inserted { result.append(known) }
     }
     return result
@@ -146,7 +146,7 @@ actor PodcastService {
     guard let url = PodcastURL.https(show.feedURL.absoluteString) else {
       throw PodcastServiceError.invalidURL
     }
-    let validators = await reader.validators(for: show.id)
+    let validators = await background.validators(for: show.id)
     var request = URLRequest(url: url)
     request.setValue(
       "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.3",
@@ -168,7 +168,7 @@ actor PodcastService {
     let validation = FeedValidation(
       fetchedAt: .now, etag: response.http.value(forHTTPHeaderField: "ETag"),
       lastModified: response.http.value(forHTTPHeaderField: "Last-Modified"), requestedURL: url)
-    var id = await reader.identifier(for: show, resolvedURL: canonical)
+    var id = await background.identifier(for: show, resolvedURL: canonical)
     // Another address of the same feed can store it first. The feed then joins that show,
     // compared with its episodes.
     for _ in 0..<2 {
@@ -178,7 +178,7 @@ actor PodcastService {
         directoryID: show.directoryID, isSerial: show.isSerial)
       let update = try await Self.update(
         parsing: response.data, baseURL: response.http.url ?? canonical, source: basis,
-        archive: await reader.archive(of: id), validation: validation)
+        archive: await background.archive(of: id), validation: validation)
       try Task.checkCancellation()
       guard let owner = try await store.apply(update) else { break }
       id = owner

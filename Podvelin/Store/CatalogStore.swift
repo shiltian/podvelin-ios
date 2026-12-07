@@ -47,7 +47,7 @@ struct FeedUpdate: Sendable {
 /// Reads the catalog off the main thread. Each call reads in a context of its own, so it
 /// sees what the main context saved before it. A `@ModelActor` would run its work on the
 /// thread that calls it, which can be the main thread.
-actor CatalogReader {
+actor BackgroundCatalog {
   struct Validators: Sendable {
     let fetchedAt: Date?
     let etag: String?
@@ -60,7 +60,13 @@ actor CatalogReader {
     container = modelContainer
   }
 
-  private var records: CatalogRecords { CatalogRecords(ModelContext(container)) }
+  private var records: CatalogRecords { CatalogRecords(makeContext()) }
+
+  private func makeContext() -> ModelContext {
+    let context = ModelContext(container)
+    context.autosaveEnabled = false
+    return context
+  }
 
   /// The stored identity for a show found in the directory or entered by address. A show
   /// opened at an address the publisher moved belongs to the show already stored at the
@@ -87,6 +93,12 @@ actor CatalogReader {
       episodes: episodes.map(\.metadata),
       unlisted: Set(episodes.lazy.filter { !$0.isListedInFeed }.map(\.id)))
   }
+
+  func read<Value: Sendable>(
+    _ reading: @Sendable (ModelContext) throws -> Value
+  ) throws -> Value {
+    try reading(makeContext())
+  }
 }
 
 /// Writes publisher metadata in the main context, where the library, player, and downloads
@@ -101,6 +113,7 @@ final class CatalogStore {
   /// Episodes written per step, so a large feed doesn't hold up the main thread.
   private static let batchSize = 50
 
+  nonisolated let background: BackgroundCatalog
   private let context: ModelContext
   private let referencedEpisodeIDs: () -> Set<String>
   /// Told a show's identifier when a feed changes its episodes or their order, so what plays
@@ -108,6 +121,7 @@ final class CatalogStore {
   var onEpisodesChange: ((String) -> Void)?
 
   init(context: ModelContext, referencedEpisodeIDs: @escaping () -> Set<String> = { [] }) {
+    background = BackgroundCatalog(modelContainer: context.container)
     self.context = context
     self.referencedEpisodeIDs = referencedEpisodeIDs
   }
