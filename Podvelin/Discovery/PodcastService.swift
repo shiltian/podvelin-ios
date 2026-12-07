@@ -5,6 +5,8 @@ import SwiftData
 actor PodcastService {
   /// A feed fetched within this interval is reused instead of requested again.
   private static let feedLifetime: TimeInterval = 600
+  /// The largest feed that's read. The feeds of daily shows that list every episode reach 30 MB.
+  private static let feedSizeLimit = 64 * 1_024 * 1_024
   private static let refreshConcurrency = 4
 
   private let http: PodcastHTTPClient
@@ -153,7 +155,7 @@ actor PodcastService {
       request.setValue(validators?.etag, forHTTPHeaderField: "If-None-Match")
       request.setValue(validators?.lastModified, forHTTPHeaderField: "If-Modified-Since")
     }
-    let response = try await http.fetch(request, limit: 16 * 1_024 * 1_024)
+    let response = try await http.fetch(request, limit: Self.feedSizeLimit)
     try Task.checkCancellation()
     if response.http.statusCode == 304, validators?.fetchedAt != nil {
       try await store.recordValidation(
