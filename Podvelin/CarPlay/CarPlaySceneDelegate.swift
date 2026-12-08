@@ -525,7 +525,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       case .failed(let message):
         if !playback.isPlaybackRequested { self.showPlaybackError(message, for: selection) }
       case .timedOut:
-        if playback.isPlaying {
+        // Playback that waits for a connection goes on by itself once there's one.
+        if playback.isPlaying || playback.isWaitingForConnection {
           self.showNowPlaying()
         } else if playback.isPlaybackRequested {
           playback.pause()
