@@ -1,56 +1,107 @@
-# Podvelin
+<p align="center">
+  <img src="Podvelin/Resources/Assets.xcassets/AppIcon.appiconset/Podvelin.png" width="112" alt="Podvelin’s app icon">
+</p>
 
-Podvelin is a native iPhone and iPad podcast player with Home, Library, and Search. It uses public podcast directory and RSS feeds, and keeps follows, saved episodes, playlists, per-context playback progress, downloads, and cached transcripts on the device.
+<h1 align="center">Podvelin</h1>
 
-## Run in Xcode
+<p align="center">
+  A native podcast player for iPhone, iPad, and CarPlay.<br>
+  No account, no ads, no analytics.
+</p>
 
-Open [Podvelin.xcodeproj](Podvelin.xcodeproj) in Xcode 27.2 or later, select the **Podvelin** scheme, and run on an iPhone or simulator with iOS 27.0 or later. Select a development team for the Podvelin target when running on your iPhone.
+<p align="center">
+  <img src="https://img.shields.io/badge/iOS-27.0%2B-0B614F" alt="iOS 27.0 or later">
+  <img src="https://img.shields.io/badge/Swift-6-F05138" alt="Swift 6">
+  <img src="https://img.shields.io/badge/Xcode-27.2%2B-147EFB" alt="Xcode 27.2 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/home.png" width="240" alt="Home, with new episodes and episodes to continue">
+  <img src="docs/images/show.png" width="240" alt="A show’s page, with its latest episode">
+  <img src="docs/images/player.png" width="240" alt="The player">
+</p>
+
+## Features
+
+- **Find shows.** Search Apple’s podcast directory, or follow any public feed by its address.
+- **Pick up where you left off.** Every show and playlist keeps its own place.
+- **Listen your way.** Play at 0.5× to 3×, turn quiet shows up and loud ones down, and set a sleep timer. Speed and volume gain can differ by show.
+- **Keep listening when the signal drops.** Playback resumes by itself once the connection returns, and what you’ve already streamed doesn’t load again.
+- **Download automatically.** Choose what each show downloads and how long it’s kept. Automatic downloads stay off cellular data and Low Data Mode.
+- **Read along.** Open the publisher’s transcript, or have your iPhone make one. Tap a line to play from there.
+- **Stay organized.** Queue episodes, build playlists, save favorites, and get notified of new ones.
+
+## Build and run
+
+You need Xcode 27.2 or later. Podvelin has no third-party dependencies.
 
 ```sh
-xcodebuild -project Podvelin.xcodeproj -scheme Podvelin \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/podvelin-build \
-  CODE_SIGNING_ALLOWED=NO build
+git clone https://github.com/shiltian/podvelin-ios.git
+cd podvelin-ios
+open Podvelin.xcodeproj
 ```
+
+Select the **Podvelin** scheme and a simulator with iOS 27 or later, then run.
+
+### On your own device
+
+In [`Config/Podvelin.xcconfig`](Config/Podvelin.xcconfig), set your own bundle identifier and team:
+
+```
+PRODUCT_BUNDLE_IDENTIFIER = com.example.Podvelin
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM[sdk=iphoneos*] = YOUR_TEAM_ID
+```
+
+Then delete the `CODE_SIGN_IDENTITY`, `PROVISIONING_PROFILE_SPECIFIER`, and `CODE_SIGN_ENTITLEMENTS` lines.
+
+The entitlements are only for CarPlay. To use it, [ask Apple for the CarPlay Audio entitlement](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development), then keep the `CODE_SIGN_ENTITLEMENTS` line and sign with a profile that includes it.
 
 ## Test
 
 ```sh
 xcodebuild test -project Podvelin.xcodeproj -scheme Podvelin \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max'
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
 ```
 
-The PodvelinTests target uses Swift Testing. It covers playback contexts and queues, the SwiftData store, feed parsing and identity, automatic download rules, settings, and HTML text handling.
+Any simulator with iOS 27 or later works.
 
-## Code structure
+## How it’s built
 
-| Folder | Responsibility |
+Podvelin is written in Swift 6 with SwiftUI, SwiftData, and AVFoundation.
+
+| Folder | What’s in it |
 | --- | --- |
-| `Store` | The SwiftData schema (`Show`, `Episode`, `Playlist`, `PlaylistItem`, `PlaybackContextRecord`, `Download`, `FeedAlias`), the container, and feed ingestion, which parses and compares feeds and adds new episodes off the main thread, and applies changes to stored records in the main context. Every screen, the player, CarPlay, and downloads read the same records. |
-| `Discovery` | Apple directory search, the HTTPS feed client and parser, and HTML-to-text conversion. |
-| `Library` | Follows, saves, playlists, played state, and per-show settings resolved against the app's settings. |
-| `Playback` | `PlaybackQueue` owns each context's saved place and continuation. `PlaybackController` loads and plays the current episode through `PodcastAudioEngine` and the gain tap. |
-| `Streaming` | The cache that keeps what episodes stream, so each streams once until it's played, and loads the start of the next one before the playing one ends. |
-| `Downloads` | Background transfers and automatic download rules. |
-| `UI`, `CarPlay`, `Transcript`, `Artwork` | Screens, the CarPlay interface, transcripts, and the artwork cache. |
+| [`Store`](Podvelin/Store) | The SwiftData schema, and saving feeds to it |
+| [`Discovery`](Podvelin/Discovery) | Directory search, and loading and parsing feeds |
+| [`Library`](Podvelin/Library) | Followed shows, saved episodes, playlists, and per-show settings |
+| [`Playback`](Podvelin/Playback) | The player, the queue, and the Lock Screen controls |
+| [`Streaming`](Podvelin/Streaming) | The cache that keeps what you stream and loads the next episode early |
+| [`Downloads`](Podvelin/Downloads) | Background downloads, automatic downloads, and notifications |
+| [`Transcript`](Podvelin/Transcript) | Publishers’ transcripts and ones made on the device |
+| [`Artwork`](Podvelin/Artwork) | Loading and caching artwork |
+| [`UI`](Podvelin/UI), [`CarPlay`](Podvelin/CarPlay) | What you see on iPhone, iPad, and in the car |
 
-App-wide settings live in **Settings → Apps → Podvelin** and apply when you return to the app. Per-show settings are in each show's menu.
+## Privacy
 
-## Test CarPlay
+Your library and listening history are stored on your device, and transcripts Podvelin makes are made there too. Podvelin connects only to:
 
-Builds sign with `Config/PodvelinCarPlay.entitlements`, which requests Apple's CarPlay Audio entitlement. iOS lists Podvelin in CarPlay only when the signed app has it, so the `Podvelin iOS` provisioning profile must include CarPlay Audio for `me.tianshilei.Podvelin`. [Apple's provisioning guide](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development)
+- **Apple**, to search its podcast directory and to download speech models
+- **The podcasts’ own servers**, for feeds, artwork, transcripts, and episodes. As with any podcast app, they and the services they use can see those requests.
 
-Install the signed build on an iPhone connected to your Mac by USB. Select the iPhone in Xcode's Device Hub, then choose **Device → CarPlay Simulator**. Verify that Podvelin appears, a downloaded episode plays with the iPhone locked, skip and Up Next work, and the iPhone shows the same current episode and progress. [Apple's CarPlay Simulator guide](https://developer.apple.com/documentation/carplay/testing-your-app-in-carplay-simulator)
+## Contributing
 
-## Playback and transcripts
-
-Podvelin uses AVPlayer with the iOS 27 audio tap for supported HLS media and a track tap for progressive audio. The gain control reports when the route or media cannot apply gain. AirPlay playback remains available with episode gain disabled.
-
-Search supports public directory queries and opening a publisher’s HTTPS feed. Publisher transcripts can be cached for offline reading. On supported iPhones, you can also generate a transcript of an episode with Apple Speech, streamed or downloaded. Turn on Automatic Transcripts in Settings or for a show to transcribe episodes as they play.
-
-The [research and playback lab](.agents/README.md) contain the device measurements, app requirements, and remaining release gates. The lab is a separate target.
-
-## Format Swift
+Bug reports and pull requests are welcome. Before you open a pull request, run the tests and format your changes:
 
 ```sh
-swift format format --in-place --recursive Podvelin .agents/spikes/playback
+swift format --in-place --recursive Podvelin PodvelinTests
 ```
+
+## License
+
+Podvelin is available under the [MIT license](LICENSE).
+
+---
+
+<sub>Podvelin isn’t affiliated with Apple. The screenshots show NASA’s podcasts. NASA doesn’t endorse Podvelin.</sub>
