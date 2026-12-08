@@ -14,6 +14,8 @@ private final class MediaServer: URLProtocol {
     var entityTag = "\"1\""
     var givesParts = true
     var isReachable = true
+    /// How requests fail while it isn't reachable.
+    var error = URLError.Code.notConnectedToInternet
     var isBusy = false
     /// The path and range of each request it answered.
     var requests: [String] = []
@@ -73,7 +75,7 @@ private final class MediaServer: URLProtocol {
       return states[url.host()!]!
     }
     guard state.isReachable else {
-      client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+      client?.urlProtocol(self, didFailWithError: URLError(state.error))
       return
     }
     if url.lastPathComponent == "episode.mp3" {
@@ -270,6 +272,40 @@ struct StreamCacheTests {
       try await Task.sleep(for: .milliseconds(20))
     }
     #expect(abs(playback.position - 40) < 2 && !playback.isWaitingForConnection)
+    playback.pause()
+  }
+
+  /// Playback that waits too long, for a connection or a publisher that doesn't answer, stops where
+  /// it ran out, and plays from there only once it's tried again.
+  @Test(arguments: [URLError.Code.notConnectedToInternet, .timedOut]) @MainActor
+  func playbackStopsWaiting(error: URLError.Code) async throws {
+    let url = MediaServer.start()
+    try await keepStart(of: url, bytes: 100_000)
+    MediaServer.update(url) {
+      $0.isReachable = false
+      $0.error = error
+    }
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let playback = play(url, in: container)
+    while !playback.isPlaying { try await Task.sleep(for: .milliseconds(20)) }
+    playback.patience = .seconds(2)
+    while !playback.isWaitingForConnection { try await Task.sleep(for: .milliseconds(20)) }
+    let position = playback.position
+    try await Task.sleep(for: .seconds(1))
+    #expect(playback.isWaitingForConnection)
+    while playback.controlState != .retry { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(playback.errorMessage != nil && !playback.isPlaybackRequested)
+    #expect(position > 2 && abs(playback.position - position) < 1)
+
+    MediaServer.update(url) { $0.isReachable = true }
+    try await Task.sleep(for: .seconds(1))
+    #expect(!playback.isPlaying)
+    playback.retry()
+    while !playback.isPlaying {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(abs(playback.position - position) < 1)
     playback.pause()
   }
 

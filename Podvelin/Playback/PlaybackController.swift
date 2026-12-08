@@ -73,8 +73,11 @@ final class PlaybackController {
   @ObservationIgnored private var operation: Task<Void, Never>?
   @ObservationIgnored private var deadline: Task<Void, Never>?
   @ObservationIgnored private var bufferingDelay: Task<Void, Never>?
-  /// How long playback waits for a publisher that answers with errors. It waits for a
-  /// connection as long as it takes, and goes on by itself.
+  /// How long playback waits, as for a connection, and goes on by itself. Much later, its sound
+  /// could come as a surprise.
+  @ObservationIgnored var patience = Duration.seconds(15 * 60)
+  @ObservationIgnored private var patienceDeadline: Task<Void, Never>?
+  /// How long playback waits for a publisher that answers with errors.
   @ObservationIgnored var publisherPatience = Duration.seconds(30)
   @ObservationIgnored private var publisherDeadline: Task<Void, Never>?
   @ObservationIgnored private var episodeDetails: Task<Void, Never>?
@@ -106,6 +109,7 @@ final class PlaybackController {
     operation?.cancel()
     deadline?.cancel()
     bufferingDelay?.cancel()
+    patienceDeadline?.cancel()
     publisherDeadline?.cancel()
     episodeDetails?.cancel()
   }
@@ -721,17 +725,17 @@ final class PlaybackController {
         try? await Task.sleep(for: .seconds(30))
         guard !Task.isCancelled, let self, self.generation == token else { return }
         if self.isWaitingForConnection { continue }
-        self.operationTimedOut()
+        self.timedOut()
         return
       }
     }
     return token
   }
 
-  /// A media operation that takes too long fails while you're waiting to play. After a
-  /// pause nothing waits on it: the media unloads, keeping its place and any skip on the
-  /// way, and loads again when you play.
-  private func operationTimedOut() {
+  /// A media operation or a wait that takes too long fails while you're waiting to play.
+  /// After a pause nothing waits on it: the media unloads, keeping its place and any skip on
+  /// the way, and loads again when you play.
+  private func timedOut() {
     guard !isPlaybackRequested else {
       fail(
         String(
@@ -877,14 +881,14 @@ final class PlaybackController {
           guard !Task.isCancelled, let self else { return }
           self.bufferingDelay = nil
           self.isBuffering = self.isPlaybackRequested && !self.isPlaying
-          self.refreshPublisherDeadline()
+          self.refreshWaitDeadlines()
         }
       }
     } else {
       clearBuffering()
     }
     if streamTrouble != engine.streamTrouble { streamTrouble = engine.streamTrouble }
-    refreshPublisherDeadline()
+    refreshWaitDeadlines()
     gainProbe.playbackChanged(isPlaying: isPlaying)
     refreshGainAvailability()
     publishNowPlaying()
@@ -894,23 +898,35 @@ final class PlaybackController {
     bufferingDelay?.cancel()
     bufferingDelay = nil
     if isBuffering { isBuffering = false }
-    refreshPublisherDeadline()
+    refreshWaitDeadlines()
   }
 
-  /// Stops, to be tried again, if the publisher still answers with errors a while after playback
-  /// reached the end of what's loaded.
-  private func refreshPublisherDeadline() {
-    guard isBuffering, phase == .ready, streamTrouble == .publisher else {
-      publisherDeadline?.cancel()
-      publisherDeadline = nil
+  /// Stops, to be tried again, if playback still waits after a long while, or a shorter one if
+  /// the publisher answers with errors once playback reached the end of what's loaded.
+  private func refreshWaitDeadlines() {
+    refresh(\.patienceDeadline, after: patience, while: isBuffering) { $0.timedOut() }
+    let isRefused = isBuffering && phase == .ready && streamTrouble == .publisher
+    refresh(\.publisherDeadline, after: publisherPatience, while: isRefused) {
+      $0.fail(String(localized: "The publisher’s server isn’t responding. Try again in a moment."))
+    }
+  }
+
+  /// Has a deadline run while it applies, from when it first did.
+  private func refresh(
+    _ deadline: ReferenceWritableKeyPath<PlaybackController, Task<Void, Never>?>,
+    after duration: Duration, while applies: Bool,
+    stop: @escaping @MainActor (PlaybackController) -> Void
+  ) {
+    guard applies else {
+      self[keyPath: deadline]?.cancel()
+      self[keyPath: deadline] = nil
       return
     }
-    guard publisherDeadline == nil else { return }
-    publisherDeadline = Task { [weak self, publisherPatience] in
-      try? await Task.sleep(for: publisherPatience)
+    guard self[keyPath: deadline] == nil else { return }
+    self[keyPath: deadline] = Task { [weak self] in
+      try? await Task.sleep(for: duration)
       guard !Task.isCancelled, let self else { return }
-      self.fail(
-        String(localized: "The publisher’s server isn’t responding. Try again in a moment."))
+      stop(self)
     }
   }
 
