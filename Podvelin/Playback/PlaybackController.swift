@@ -742,11 +742,11 @@ final class PlaybackController {
           localized: "The episode took too long to respond. Check your connection and try again."))
       return
     }
-    unloadPaused()
+    unloadKeepingPlace()
   }
 
-  /// Unloads the media while paused, to load again when you play.
-  private func unloadPaused() {
+  /// Unloads the media, to load again when you play, keeping its place and any skip on the way.
+  private func unloadKeepingPlace() {
     if phase == .ready { checkpoint() }
     let requested = (requestedPosition, requestedEdition)
     stopMedia()
@@ -780,9 +780,7 @@ final class PlaybackController {
   }
 
   private func fail(_ message: String) {
-    if phase == .ready { checkpoint() }
-    stopMedia()
-    engine.releaseSession()
+    unloadKeepingPlace()
     errorMessage = message
   }
 
@@ -823,7 +821,7 @@ final class PlaybackController {
           return
         }
         if file == nil {
-          unloadPaused()
+          unloadKeepingPlace()
           return
         }
       }

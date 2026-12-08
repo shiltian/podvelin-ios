@@ -309,6 +309,29 @@ struct StreamCacheTests {
     playback.pause()
   }
 
+  /// Playback that stops waiting on the way to a part plays from there once it's tried again.
+  @Test @MainActor func movesOutlastTheWait() async throws {
+    let url = MediaServer.start()
+    try await keepStart(of: url, bytes: 100_000)
+    MediaServer.update(url) { $0.isReachable = false }
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let playback = play(url, in: container)
+    while !playback.isPlaying { try await Task.sleep(for: .milliseconds(20)) }
+    playback.patience = .seconds(1)
+    playback.seek(to: 40)
+    while playback.controlState != .retry { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(playback.position == 40)
+
+    MediaServer.update(url) { $0.isReachable = true }
+    playback.retry()
+    while !playback.isPlaying {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(abs(playback.position - 40) < 1)
+    playback.pause()
+  }
+
   /// Playback that runs out while the publisher answers with errors stops after a while, to be
   /// tried again from what's kept.
   @Test @MainActor func playbackGivesUpOnABusyPublisher() async throws {
