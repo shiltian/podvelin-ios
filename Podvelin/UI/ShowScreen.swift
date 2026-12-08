@@ -434,8 +434,9 @@ private struct ShowPage: View {
     .menuOrder(.fixed)
   }
 
+  /// Loads the show's feed. A refresh you ask for while it loads waits for the same load.
   private func load(force: Bool = false) async {
-    guard !loading else { return }
+    guard force || !loading else { return }
     loading = true
     failure = nil
     isRefresh = force
