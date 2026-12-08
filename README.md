@@ -58,6 +58,8 @@ Then delete the `CODE_SIGN_IDENTITY`, `PROVISIONING_PROFILE_SPECIFIER`, and `COD
 
 The entitlements are only for CarPlay. To use it, [ask Apple for the CarPlay Audio entitlement](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development), then keep the `CODE_SIGN_ENTITLEMENTS` line and sign with a profile that includes it.
 
+To install an optimized build from your checkout, select **Podvelin Release** in Xcode, choose your iPhone, and run. Xcode uses your development signing and launches the app without a debugger. Both schemes use Debug for **Test** and **Analyze**.
+
 ## Test
 
 ```sh
