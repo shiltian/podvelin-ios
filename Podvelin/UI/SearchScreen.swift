@@ -120,8 +120,8 @@ struct SearchScreen: View {
         var seen = Set<PodcastShow.ID>()
         shows = (result + shows).filter { seen.insert($0.id).inserted }
       case .episodes(let result):
-        let known = Set(ids)
-        episodes = titled + storedEpisodes(ids: result.filter { !known.contains($0) })
+        var seen = Set<Episode.ID>()
+        episodes = (storedEpisodes(ids: result) + titled).filter { seen.insert($0.id).inserted }
       case .showsFailed(let message): showsError = message
       case .episodesFailed(let message): episodesError = message
       }
