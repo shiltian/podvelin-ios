@@ -105,8 +105,8 @@ actor PodcastService {
   }
 
   /// Searches the directory for episodes and loads their shows so the results can be
-  /// played. As each show loads, it gives the identifiers of the show's matching stored
-  /// episodes, the most relevant first.
+  /// played. As each show loads, it gives the identifiers of all the matching stored episodes
+  /// so far, the most relevant first.
   func searchEpisodes(_ query: String, found: @Sendable ([String]) -> Void) async throws {
     let term = Self.searchTerm(query)
     guard !term.isEmpty else { return }
@@ -117,24 +117,24 @@ actor PodcastService {
       URLQueryItem(name: "entity", value: "podcastEpisode"),
       URLQueryItem(name: "limit", value: "18"),
     ])
-    var candidates: [String: (show: PodcastShow, records: [DirectoryRecord])] = [:]
-    for record in response.results where record.kind == "podcast-episode" {
+    var candidates: [String: (show: PodcastShow, records: [Int: DirectoryRecord])] = [:]
+    for (rank, record) in response.results.enumerated() where record.kind == "podcast-episode" {
       guard let show = record.show else { continue }
       let id = await background.identifier(for: show)
       guard candidates[id] != nil || candidates.count < 4 else { continue }
-      candidates[id, default: (show, [])].records.append(record)
+      candidates[id, default: (show, [:])].records[rank] = record
     }
-    let ids = await withTaskGroup(of: [String].self) { group in
+    let ids = await withTaskGroup(of: [Int: String].self) { group in
       for (show, records) in candidates.values {
         group.addTask { await self.episodes(of: show, listedAs: records) }
       }
-      var seen = Set<String>()
+      var ranked: [Int: String] = [:]
       var ids: [String] = []
-      for await matches in group where !Task.isCancelled {
-        let new = matches.filter { seen.insert($0).inserted }
-        guard !new.isEmpty else { continue }
-        found(new)
-        ids += new
+      for await matches in group where !Task.isCancelled && !matches.isEmpty {
+        ranked.merge(matches) { known, _ in known }
+        var seen = Set<String>()
+        ids = ranked.sorted { $0.key < $1.key }.map(\.value).filter { seen.insert($0).inserted }
+        found(ids)
       }
       return ids
     }
@@ -142,12 +142,13 @@ actor PodcastService {
     episodeSearchResults[key] = ids
   }
 
-  /// Loads a show, and gives its stored episodes that the directory lists.
-  private func episodes(of show: PodcastShow, listedAs records: [DirectoryRecord]) async -> [String]
+  /// Loads a show, and gives its stored episodes that the directory lists, by their rank there.
+  private func episodes(of show: PodcastShow, listedAs records: [Int: DirectoryRecord]) async
+    -> [Int: String]
   {
-    guard let id = try? await refresh(show) else { return [] }
+    guard let id = try? await refresh(show) else { return [:] }
     let episodes = await background.archive(of: id).episodes
-    return records.compactMap { $0.match(in: episodes)?.id }
+    return records.compactMapValues { $0.match(in: episodes)?.id }
   }
 
   private func resolved(_ shows: [PodcastShow]) async -> [PodcastShow] {

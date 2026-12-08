@@ -121,8 +121,8 @@ struct PodcastServiceTests {
         == PodcastServiceError.offline.localizedDescription)
   }
 
-  /// Episodes the directory finds are given as each show's feed loads, the most relevant first,
-  /// without waiting for the slowest. Searching again gives them at once, in the same order.
+  /// Episodes the directory finds are given as each show's feed loads, without waiting for the
+  /// slowest, in the directory's order. Searching again gives them at once, in the same order.
   @Test func episodesAreFoundAsFeedsLoad() async throws {
     func record(_ feed: String, _ guid: String) -> [String: Any] {
       [
@@ -166,11 +166,12 @@ struct PodcastServiceTests {
 
     DirectoryServer.answers.withLock { $0["/slow"] = feed(["s1", "s2"]) }
     try await search
-    #expect(try titles() == [["Title f2", "Title f1"], ["Title s1", "Title s2"]])
+    let all = ["Title s1", "Title f2", "Title s2", "Title f1"]
+    #expect(try titles() == [["Title f2", "Title f1"], all])
 
     found.withLock { $0 = [] }
     try await service.searchEpisodes("Title") { ids in found.withLock { $0.append(ids) } }
-    #expect(try titles() == [["Title f2", "Title f1", "Title s1", "Title s2"]])
+    #expect(try titles() == [all])
   }
 
   /// An unchanged feed saves nothing, whether the publisher says so or sends it all again, so

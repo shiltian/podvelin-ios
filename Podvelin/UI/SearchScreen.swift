@@ -111,14 +111,17 @@ struct SearchScreen: View {
     async let storedIDs = request.scope != .shows ? try? library.episodes(titled: term) : []
     let (shown, ids) = await (storedShows, storedIDs ?? [])
     guard !Task.isCancelled else { return }
-    showResults(shows: shown, episodes: storedEpisodes(ids: ids))
+    let titled = storedEpisodes(ids: ids)
+    showResults(shows: shown, episodes: titled)
     for await outcome in outcomes {
       guard !Task.isCancelled else { return }
       switch outcome {
       case .shows(let result):
         var seen = Set<PodcastShow.ID>()
         shows = (result + shows).filter { seen.insert($0.id).inserted }
-      case .episodes(let ids): mergeEpisodes(storedEpisodes(ids: ids))
+      case .episodes(let result):
+        let known = Set(ids)
+        episodes = titled + storedEpisodes(ids: result.filter { !known.contains($0) })
       case .showsFailed(let message): showsError = message
       case .episodesFailed(let message): episodesError = message
       }
@@ -164,20 +167,6 @@ struct SearchScreen: View {
     let found = (try? modelContext.fetch(Episode.withIDs(ids))) ?? []
     let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     return ids.compactMap { byID[$0] }
-  }
-
-  private func mergeEpisodes(_ results: [Episode]) {
-    var merged = episodes
-    var positions = Dictionary(uniqueKeysWithValues: merged.enumerated().map { ($1.id, $0) })
-    for episode in results {
-      if let index = positions[episode.id] {
-        merged[index] = episode
-      } else {
-        positions[episode.id] = merged.count
-        merged.append(episode)
-      }
-    }
-    episodes = merged
   }
 
   private struct SearchRequest: Equatable {
