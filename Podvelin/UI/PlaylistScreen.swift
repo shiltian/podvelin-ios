@@ -66,15 +66,11 @@ struct PlaylistScreen: View {
           }
           .onDelete { offsets in
             let removed = offsets.map { items[$0] }
-            if model.perform({ try model.library.removeItems(removed, from: playlist) }) {
-              model.playlistChanged(playlist)
-            }
+            edit { try model.library.removeItems(removed, from: playlist) }
           }
           .onMove { offsets, destination in
-            if model.perform({
+            edit {
               try model.library.moveItems(in: playlist, fromOffsets: offsets, toOffset: destination)
-            }) {
-              model.playlistChanged(playlist)
             }
           }
           .moveDisabled(playlist.displayOrder != .manual)
@@ -102,11 +98,7 @@ struct PlaylistScreen: View {
         orders: EpisodeOrders(display: playlist.displayOrder, playback: playlist.playbackOrder),
         allowsManual: true
       ) { field, order in
-        if model.perform({ try model.library.setOrder(order, field: field, for: playlist) }),
-          field == .playback
-        {
-          model.playlistChanged(playlist)
-        }
+        edit { try model.library.setOrder(order, field: field, for: playlist) }
       }
       Button("Rename Playlist", systemImage: "pencil") { rename = true }
       Button("Delete Playlist", systemImage: "trash", role: .destructive) {
@@ -115,6 +107,10 @@ struct PlaylistScreen: View {
     } label: {
       Label("Playlist Options", systemImage: "ellipsis.circle")
     }
+  }
+
+  private func edit(_ change: () throws -> Void) {
+    model.perform { try model.editPlaylist(playlist, change) }
   }
 
   private func delete(continueEpisode: Bool) {
@@ -175,8 +171,7 @@ struct PlaylistPicker: View {
           ForEach(playlists) { playlist in
             Button {
               do {
-                try model.library.add(episode, to: playlist)
-                model.playlistChanged(playlist)
+                try model.editPlaylist(playlist) { try model.library.add(episode, to: playlist) }
                 dismiss()
               } catch {
                 self.error = error.localizedDescription

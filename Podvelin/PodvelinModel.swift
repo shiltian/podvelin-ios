@@ -385,7 +385,9 @@ final class PodvelinModel {
     }
   }
 
-  func playlistChanged(_ playlist: Playlist) {
+  /// Edits a playlist's episodes or orders, and brings what plays after them up to date.
+  func editPlaylist(_ playlist: Playlist, _ edit: () throws -> Void) throws {
+    try edit()
     playback.updateContinuation(
       for: .playlist(playlist.id), entries: playbackEntries(for: playlist).map(\.reference))
   }
