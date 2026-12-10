@@ -72,7 +72,10 @@ struct SearchScreen: View {
           }
         }
         if let episodesError {
-          InlineIssue(title: "Episode Search Unavailable", detail: episodesError) {
+          InlineIssue(
+            title: episodes.isEmpty ? "Episode Search Unavailable" : "Some Episodes Unavailable",
+            detail: episodesError
+          ) {
             searchRevision += 1
           }
           .listRowBackground(Color.clear)

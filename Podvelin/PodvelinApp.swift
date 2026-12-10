@@ -1,6 +1,7 @@
 import BackgroundTasks
 import OSLog
 import SwiftUI
+import Synchronization
 import UIKit
 import UserNotifications
 
@@ -59,21 +60,32 @@ final class PodvelinDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
   }
 
   private func refreshShows(task: BGAppRefreshTask) {
+    // BackgroundTasks supports completing from the expiration handler. Only the caller
+    // that claims completion gets to use the task from its queue.
+    nonisolated(unsafe) let refresh = task
+    let completed = Atomic(false)
+    @Sendable func finish(success: Bool, cancelling work: Task<Void, Never>? = nil) {
+      guard !completed.exchange(true, ordering: .relaxed) else { return }
+      work?.cancel()
+      refresh.setTaskCompleted(success: success)
+    }
+
     let work = Task {
       // The next refresh is scheduled before anything else, so it comes even if the system ends
       // the app during this one.
       await Self.scheduleRefresh(ifNeeded: model.automation.needsBackgroundRefresh)
+      guard !Task.isCancelled else { return }
       // Transfers the system kept are picked up before refreshing, as on launch, so ones the
       // refresh removes are also stopped.
       await model.downloads.reconcile()
+      guard !Task.isCancelled else { return }
       await model.refreshFollowedShows(automationOnly: true)
-      if !Task.isCancelled { task.setTaskCompleted(success: true) }
+      finish(success: true)
     }
     // Canceled work can still wait for a feed that something else loads too, such as CarPlay, and
     // the system can end an app that doesn't say at once that it stopped.
-    task.expirationHandler = {
-      work.cancel()
-      task.setTaskCompleted(success: false)
+    task.expirationHandler = { @Sendable in
+      finish(success: false, cancelling: work)
     }
   }
 

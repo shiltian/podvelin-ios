@@ -174,9 +174,8 @@ struct PodcastServiceTests {
     #expect(try titles() == [all])
   }
 
-  /// A search that finds nothing because shows failed to load says so, and one that finds some
-  /// episodes gives those. Searching again finds the episodes of the shows that failed. Once
-  /// every show has loaded, nothing is requested again.
+  /// A search reports failed feeds and gives any matches it found. Searching again finds the
+  /// episodes of the shows that failed. Once every show has loaded, nothing is requested again.
   @Test func searchingAgainRetriesShowsThatFailed() async throws {
     let results = try JSONSerialization.data(withJSONObject: [
       "results": ["a", "b"].map {
@@ -202,7 +201,9 @@ struct PodcastServiceTests {
       return found.withLock { $0.count }
     }
     await #expect(throws: PodcastServiceError.httpStatus(503)) { try await search() }
-    #expect(try await search() == 1)
+    #expect(found.withLock { $0.isEmpty })
+    await #expect(throws: PodcastServiceError.httpStatus(503)) { try await search() }
+    #expect(found.withLock { $0.count } == 1)
     for _ in 0..<2 { #expect(try await search() == 2) }
     #expect(FeedServer.requestedETags.withLock { $0.count } == 8)
   }

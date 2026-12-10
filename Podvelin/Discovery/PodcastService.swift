@@ -106,8 +106,8 @@ actor PodcastService {
 
   /// Searches the directory for episodes and loads their shows so the results can be
   /// played. As each show loads, it gives the identifiers of all the matching stored episodes
-  /// so far, the most relevant first. It fails when it finds none and a show couldn't be loaded,
-  /// which may have some.
+  /// so far, the most relevant first. A failed feed is reported after the matches have been given,
+  /// so an incomplete search can be retried.
   func searchEpisodes(_ query: String, found: @Sendable ([String]) -> Void) async throws {
     let term = Self.searchTerm(query)
     guard !term.isEmpty else { return }
@@ -155,12 +155,8 @@ actor PodcastService {
       return (ids, failure)
     }
     try Task.checkCancellation()
-    if let failure {
-      // Nothing is kept, so searching again asks for the shows that failed again.
-      if ids.isEmpty { throw failure }
-    } else {
-      episodeSearchResults[key] = ids
-    }
+    if let failure { throw failure }
+    episodeSearchResults[key] = ids
   }
 
   /// Loads a show, and gives its stored episodes that the directory lists, by their rank there.
