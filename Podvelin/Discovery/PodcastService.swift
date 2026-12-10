@@ -124,29 +124,36 @@ actor PodcastService {
       guard candidates[id] != nil || candidates.count < 4 else { continue }
       candidates[id, default: (show, [:])].records[rank] = record
     }
-    let ids = await withTaskGroup(of: [Int: String].self) { group in
+    let (ids, isComplete) = await withTaskGroup(of: [Int: String]?.self) { group in
       for (show, records) in candidates.values {
-        group.addTask { await self.episodes(of: show, listedAs: records) }
+        group.addTask { try? await self.episodes(of: show, listedAs: records) }
       }
       var ranked: [Int: String] = [:]
       var ids: [String] = []
-      for await matches in group where !Task.isCancelled && !matches.isEmpty {
+      var isComplete = true
+      for await matches in group where !Task.isCancelled {
+        guard let matches else {
+          isComplete = false
+          continue
+        }
+        guard !matches.isEmpty else { continue }
         ranked.merge(matches) { known, _ in known }
         var seen = Set<String>()
         ids = ranked.sorted { $0.key < $1.key }.map(\.value).filter { seen.insert($0).inserted }
         found(ids)
       }
-      return ids
+      return (ids, isComplete)
     }
     try Task.checkCancellation()
-    episodeSearchResults[key] = ids
+    // Searching again asks for the shows that failed to load again.
+    if isComplete { episodeSearchResults[key] = ids }
   }
 
   /// Loads a show, and gives its stored episodes that the directory lists, by their rank there.
-  private func episodes(of show: PodcastShow, listedAs records: [Int: DirectoryRecord]) async
-    -> [Int: String]
-  {
-    guard let id = try? await refresh(show) else { return [:] }
+  private func episodes(
+    of show: PodcastShow, listedAs records: [Int: DirectoryRecord]
+  ) async throws -> [Int: String] {
+    let id = try await refresh(show)
     let episodes = await background.archive(of: id).episodes
     return records.compactMapValues { $0.match(in: episodes)?.id }
   }

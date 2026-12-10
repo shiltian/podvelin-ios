@@ -174,6 +174,35 @@ struct PodcastServiceTests {
     #expect(try titles() == [all])
   }
 
+  /// Searching again finds the episodes of a show that failed to load before. Once every show
+  /// has loaded, nothing is requested again.
+  @Test func searchingAgainRetriesShowsThatFailed() async throws {
+    let results = try JSONSerialization.data(withJSONObject: [
+      "results": [
+        [
+          "kind": "podcast-episode", "collectionName": "Show",
+          "feedUrl": "https://example.com/feed", "episodeGuid": "1",
+        ]
+      ]
+    ])
+    let feed = Fixtures.rss(
+      items: [("1", "One", "https://example.com/1.mp3", "Mon, 01 Jun 2026 10:00:00 GMT")])
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let service = service(
+      in: container,
+      answering: [
+        .init(data: results), .init(status: 503), .init(data: results), .init(data: feed),
+      ])
+
+    let found = Mutex<[[String]]>([])
+    for _ in 0..<3 {
+      try await service.searchEpisodes("one") { ids in found.withLock { $0.append(ids) } }
+    }
+    let episode = try #require(try container.mainContext.fetch(FetchDescriptor<Episode>()).first)
+    #expect(found.withLock { $0 } == [[episode.id], [episode.id]])
+    #expect(FeedServer.requestedETags.withLock { $0.count } == 4)
+  }
+
   /// An unchanged feed saves nothing, whether the publisher says so or sends it all again, so
   /// refreshing doesn't have whatever is on screen read the store again. It isn't requested
   /// again for a while. A new validator is saved, to be sent next time.
