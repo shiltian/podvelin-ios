@@ -67,9 +67,14 @@ final class PodvelinDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
       // refresh removes are also stopped.
       await model.downloads.reconcile()
       await model.refreshFollowedShows(automationOnly: true)
-      task.setTaskCompleted(success: !Task.isCancelled)
+      if !Task.isCancelled { task.setTaskCompleted(success: true) }
     }
-    task.expirationHandler = { work.cancel() }
+    // Canceled work can still wait for a feed that something else loads too, such as CarPlay, and
+    // the system can end an app that doesn't say at once that it stopped.
+    task.expirationHandler = {
+      work.cancel()
+      task.setTaskCompleted(success: false)
+    }
   }
 
   nonisolated func userNotificationCenter(
