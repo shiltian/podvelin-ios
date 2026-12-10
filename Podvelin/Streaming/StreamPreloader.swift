@@ -33,9 +33,12 @@ final class StreamPreloader {
   func load(_ target: Target?) {
     guard target != self.target else { return }
     self.target = target
-    loading?.cancel()
-    loading = target.map { target in
-      Task { [streams] in await Self.load(target, into: streams) }
+    let previous = loading
+    previous?.cancel()
+    loading = Task { [streams] in
+      // It closes its stream first, since this may be the same one.
+      await previous?.value
+      if let target { await Self.load(target, into: streams) }
     }
   }
 
@@ -58,15 +61,28 @@ final class StreamPreloader {
       }
       return true
     }
-    _ = try? await stream.asset.loadTracks(withMediaType: .audio)
-    if !Task.isCancelled {
+    // Waits for a step that canceling the task doesn't stop, and that can take long when the
+    // publisher doesn't answer.
+    func completes(_ step: (_ completion: @escaping @Sendable () -> Void) -> Void) async -> Bool {
+      let isDone = Mutex(false)
+      step { isDone.withLock { $0 = true } }
+      return await waits { isDone.withLock { $0 } }
+    }
+    let hasTracks = await completes { completion in
+      stream.asset.loadTracks(withMediaType: .audio) { _, _ in completion() }
+    }
+    if hasTracks {
       let item = AVPlayerItem(asset: stream.asset)
       item.preferredForwardBufferDuration = buffer
       player.replaceCurrentItem(with: item)
       if await waits(until: { item.status == .readyToPlay }) {
         let start = CMTime(seconds: target.position, preferredTimescale: 600)
         if target.position > 0 {
-          await item.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+          _ = await completes { completion in
+            item.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+              completion()
+            }
+          }
         }
         let end = min(target.position + buffer, item.duration.seconds) - 1
         _ = await waits {
@@ -78,6 +94,7 @@ final class StreamPreloader {
       }
       player.replaceCurrentItem(with: nil)
     }
+    stream.asset.cancelLoading()
     await streams.close(stream)
   }
 }

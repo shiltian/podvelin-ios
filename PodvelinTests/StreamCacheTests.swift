@@ -19,6 +19,8 @@ private final class MediaServer: URLProtocol {
     var isBusy = false
     /// Loses the connection once, this far into a part.
     var dropsAfter: Int?
+    /// Leaves requests without an answer.
+    var hangs = false
     /// The path and range of each request it answered.
     var requests: [String] = []
     /// Whether each request may be made in Low Data Mode.
@@ -76,6 +78,7 @@ private final class MediaServer: URLProtocol {
       states[url.host()!]!.allowLowDataMode.append(request.allowsConstrainedNetworkAccess)
       return states[url.host()!]!
     }
+    if state.hangs { return }
     guard state.isReachable else {
       client?.urlProtocol(self, didFailWithError: URLError(state.error))
       return
@@ -444,6 +447,28 @@ struct StreamCacheTests {
     while !item.isPlaybackLikelyToKeepUp { try await Task.sleep(for: .milliseconds(10)) }
     #expect(await cache.openAhead(url, listedType: nil, onFailure: { _ in }) == nil)
     player.replaceCurrentItem(with: nil)
+  }
+
+  /// Loading ahead stops as soon as it's canceled, though the publisher doesn't answer, and can
+  /// start again at once.
+  @Test @MainActor func loadingAheadStopsWhenCanceled() async throws {
+    var state = MediaServer.State()
+    state.hangs = true
+    let url = MediaServer.start(state)
+    let preloader = StreamPreloader(streams: cache())
+    let target = StreamPreloader.Target(source: url, listedType: nil, position: 0)
+    preloader.load(target)
+    while MediaServer.takeRequests(url).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+
+    let canceled = ContinuousClock.now
+    let loading = preloader.loading
+    preloader.load(nil)
+    MediaServer.update(url) { $0.hangs = false }
+    preloader.load(target)
+    await loading?.value
+    #expect(ContinuousClock.now - canceled < .seconds(2))
+    await preloader.loading?.value
+    #expect(kept() == 1)
   }
 
   /// Little of a stream loads before it plays, however fast the publisher gives it, and none in
