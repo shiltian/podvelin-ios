@@ -163,10 +163,11 @@ final class DownloadManager {
     try remove(download, pinned: pinned, skippingAutomatic: true)
   }
 
-  /// Removes a show's downloads except the one playing.
-  func removeDownloads(for show: Show, pinned: URL?) throws {
-    let downloads = try context.fetch(Download.ofShow(show.id))
-    try discard(downloads.filter { !isPinned($0, at: pinned) }, skippingAutomatic: true)
+  /// Removes a show's downloads except the one playing. Automation then leaves their episodes
+  /// and the planned ones alone.
+  func removeDownloads(for show: Show, planned: [Episode], pinned: URL?) throws {
+    let downloads = try context.fetch(Download.ofShow(show.id)).filter { !isPinned($0, at: pinned) }
+    try discard(downloads, skippingAutomatic: true, planned: planned)
   }
 
   /// Removes automatic downloads that no longer meet their show's rules. The episodes stay
@@ -195,12 +196,16 @@ final class DownloadManager {
 
   /// Deletes download records, then their transfers and files once the deletion is saved. A
   /// deletion that can't be saved is undone, and the records keep their transfers and files.
-  private func discard(_ downloads: [Download], skippingAutomatic: Bool) throws {
-    guard !downloads.isEmpty else { return }
+  /// Automation skips the planned episodes as part of it.
+  private func discard(
+    _ downloads: [Download], skippingAutomatic: Bool, planned: [Episode] = []
+  ) throws {
+    guard !downloads.isEmpty || !planned.isEmpty else { return }
     let ids = downloads.map(\.id)
     let files = downloads.compactMap { $0.file.flatMap(url(for:)) } + ids.map(partial(of:))
     let releasesSlot = downloads.contains { $0.isAutomatic && $0.status == .transferring }
     try commit {
+      for episode in planned { episode.skipsAutomaticDownload = true }
       for download in downloads {
         if skippingAutomatic { download.episode?.skipsAutomaticDownload = true }
         context.delete(download)

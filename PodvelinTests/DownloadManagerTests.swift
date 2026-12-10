@@ -132,6 +132,39 @@ extension DownloadManagerTests {
       #expect(throws: DownloadError.couldNotSave) { try downloads.start(other, pinned: nil) }
       #expect(other.download == nil)
     }
+
+    let show = try #require(downloaded.show)
+    #expect(throws: DownloadError.couldNotSave) {
+      try downloads.removeDownloads(for: show, planned: [other], pinned: nil)
+    }
+    #expect(downloaded.download?.status == .available)
+    #expect(!downloaded.skipsAutomaticDownload && !other.skipsAutomaticDownload)
+  }
+
+  /// Removing a show's downloads keeps the one playing, and keeps automation from downloading the
+  /// episodes it planned to, even when there's nothing else to remove.
+  @Test func removingAShowsDownloadsSkipsPlannedEpisodes() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let playing = Episode(Fixtures.episode("playing", published: .now), show: show)
+    let planned = Episode(Fixtures.episode("planned", published: .now), show: show)
+    for episode in [playing, planned] { context.insert(episode) }
+    let download = Download(episode: playing, isAutomatic: false)
+    download.status = .available
+    download.file = .media("playing.mp3")
+    context.insert(download)
+    try context.save()
+    let downloads = DownloadManager(context: context, directory: directory)
+
+    try downloads.removeDownloads(
+      for: show, planned: [planned], pinned: try #require(downloads.localURL(for: playing)))
+
+    #expect(playing.download?.status == .available)
+    #expect(!downloads.canStartAutomatically(planned, at: .now))
+    #expect(!context.hasChanges)
   }
 
   /// Only removing a download yourself keeps automation from downloading the episode again.

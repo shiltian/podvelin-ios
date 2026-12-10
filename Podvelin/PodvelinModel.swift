@@ -426,8 +426,11 @@ final class PodvelinModel {
 
   /// Removes a show's downloads and keeps automation from downloading them again.
   func removeDownloads(for show: Show) {
-    for episode in automation.plannedDownloads(for: show) { episode.skipsAutomaticDownload = true }
-    perform { try downloads.removeDownloads(for: show, pinned: playback.activeLocalURL) }
+    perform {
+      try downloads.removeDownloads(
+        for: show, planned: automation.plannedDownloads(for: show),
+        pinned: playback.activeLocalURL)
+    }
   }
 
   // MARK: Preferences
