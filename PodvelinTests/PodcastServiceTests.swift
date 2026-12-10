@@ -174,33 +174,37 @@ struct PodcastServiceTests {
     #expect(try titles() == [all])
   }
 
-  /// Searching again finds the episodes of a show that failed to load before. Once every show
-  /// has loaded, nothing is requested again.
+  /// A search that finds nothing because shows failed to load says so, and one that finds some
+  /// episodes gives those. Searching again finds the episodes of the shows that failed. Once
+  /// every show has loaded, nothing is requested again.
   @Test func searchingAgainRetriesShowsThatFailed() async throws {
     let results = try JSONSerialization.data(withJSONObject: [
-      "results": [
+      "results": ["a", "b"].map {
         [
-          "kind": "podcast-episode", "collectionName": "Show",
-          "feedUrl": "https://example.com/feed", "episodeGuid": "1",
+          "kind": "podcast-episode", "collectionName": $0, "feedUrl": "https://example.com/\($0)",
+          "episodeGuid": "1",
         ]
-      ]
+      }
     ])
-    let feed = Fixtures.rss(
-      items: [("1", "One", "https://example.com/1.mp3", "Mon, 01 Jun 2026 10:00:00 GMT")])
-    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let directory = FeedServer.Answer(data: results)
+    let failure = FeedServer.Answer(status: 503)
+    let feed = FeedServer.Answer(
+      data: Fixtures.rss(
+        items: [("1", "One", "https://example.com/1.mp3", "Mon, 01 Jun 2026 10:00:00 GMT")]))
     let service = service(
-      in: container,
-      answering: [
-        .init(data: results), .init(status: 503), .init(data: results), .init(data: feed),
-      ])
+      in: try PodvelinStore.makeContainer(inMemory: true),
+      answering: [directory, failure, failure, directory, failure, feed, directory, feed])
 
-    let found = Mutex<[[String]]>([])
-    for _ in 0..<3 {
-      try await service.searchEpisodes("one") { ids in found.withLock { $0.append(ids) } }
+    let found = Mutex<[String]>([])
+    func search() async throws -> Int {
+      found.withLock { $0 = [] }
+      try await service.searchEpisodes("one") { ids in found.withLock { $0 = ids } }
+      return found.withLock { $0.count }
     }
-    let episode = try #require(try container.mainContext.fetch(FetchDescriptor<Episode>()).first)
-    #expect(found.withLock { $0 } == [[episode.id], [episode.id]])
-    #expect(FeedServer.requestedETags.withLock { $0.count } == 4)
+    await #expect(throws: PodcastServiceError.httpStatus(503)) { try await search() }
+    #expect(try await search() == 1)
+    for _ in 0..<2 { #expect(try await search() == 2) }
+    #expect(FeedServer.requestedETags.withLock { $0.count } == 8)
   }
 
   /// An unchanged feed saves nothing, whether the publisher says so or sends it all again, so

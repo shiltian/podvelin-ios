@@ -106,7 +106,8 @@ actor PodcastService {
 
   /// Searches the directory for episodes and loads their shows so the results can be
   /// played. As each show loads, it gives the identifiers of all the matching stored episodes
-  /// so far, the most relevant first.
+  /// so far, the most relevant first. It fails when it finds none and a show couldn't be loaded,
+  /// which may have some.
   func searchEpisodes(_ query: String, found: @Sendable ([String]) -> Void) async throws {
     let term = Self.searchTerm(query)
     guard !term.isEmpty else { return }
@@ -124,29 +125,42 @@ actor PodcastService {
       guard candidates[id] != nil || candidates.count < 4 else { continue }
       candidates[id, default: (show, [:])].records[rank] = record
     }
-    let (ids, isComplete) = await withTaskGroup(of: [Int: String]?.self) { group in
+    let (ids, failure) = await withTaskGroup(
+      of: Result<[Int: String], any Error>.self
+    ) { group in
       for (show, records) in candidates.values {
-        group.addTask { try? await self.episodes(of: show, listedAs: records) }
+        group.addTask {
+          do {
+            return .success(try await self.episodes(of: show, listedAs: records))
+          } catch {
+            return .failure(error)
+          }
+        }
       }
       var ranked: [Int: String] = [:]
       var ids: [String] = []
-      var isComplete = true
-      for await matches in group where !Task.isCancelled {
-        guard let matches else {
-          isComplete = false
-          continue
+      var failure: (any Error)?
+      for await result in group where !Task.isCancelled {
+        switch result {
+        case .success(let matches):
+          guard !matches.isEmpty else { continue }
+          ranked.merge(matches) { known, _ in known }
+          var seen = Set<String>()
+          ids = ranked.sorted { $0.key < $1.key }.map(\.value).filter { seen.insert($0).inserted }
+          found(ids)
+        case .failure(let error):
+          failure = error
         }
-        guard !matches.isEmpty else { continue }
-        ranked.merge(matches) { known, _ in known }
-        var seen = Set<String>()
-        ids = ranked.sorted { $0.key < $1.key }.map(\.value).filter { seen.insert($0).inserted }
-        found(ids)
       }
-      return (ids, isComplete)
+      return (ids, failure)
     }
     try Task.checkCancellation()
-    // Searching again asks for the shows that failed to load again.
-    if isComplete { episodeSearchResults[key] = ids }
+    if let failure {
+      // Nothing is kept, so searching again asks for the shows that failed again.
+      if ids.isEmpty { throw failure }
+    } else {
+      episodeSearchResults[key] = ids
+    }
   }
 
   /// Loads a show, and gives its stored episodes that the directory lists, by their rank there.
