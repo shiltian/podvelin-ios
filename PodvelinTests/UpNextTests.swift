@@ -187,6 +187,43 @@ struct UpNextTests {
     #expect(reopened.current?.episode.id == "e2")
   }
 
+  /// Episodes marked played aren't listed after the one playing, since the show passes over
+  /// them, and are again once they're unplayed. One you queued plays again, as one you only
+  /// finished does.
+  @Test func markedEpisodesAreUpNextOnlyWhenQueued() throws {
+    let listing = EpisodeListing(showID: show.id, order: .oldest)
+    for (index, episode) in episodes.enumerated() {
+      episode.publishedAt = Fixtures.date(daysAgo: Double(10 - index))
+    }
+    func bringUpToDate() throws {
+      try context.save()
+      let entries = try listing.playbackSequence(in: ModelContext(container))
+      queue.updateContinuation(for: place, entries: entries)
+    }
+    for episode in [episodes[0], episodes[1], x] {
+      episode.setPlayed(true, at: .now, addingToHistory: false)
+    }
+    episodes[2].finish(at: .now)
+    #expect(queue.enqueue(x, first: false))
+    try bringUpToDate()
+    #expect(queue.items.map(\.entry.episode.id) == ["x", "e3"])
+
+    episodes[1].setPlayed(false, at: .now, addingToHistory: false)
+    try bringUpToDate()
+    #expect(queue.items.map(\.entry.episode.id) == ["x", "e2", "e3"])
+
+    // A playlist's entries are at hand when it starts.
+    episodes[1].setPlayed(true, at: .now, addingToHistory: false)
+    queue.start(
+      .playlist(UUID()), entries: episodes.prefix(3).map { PlaybackEntry(episode: $0) },
+      startingAt: "e1")
+    let listed = queue.items.map(\.entry.episode.id)
+    #expect(listed == ["x", "e3"])
+    var played: [String] = []
+    while queue.advance(), let episode = queue.current?.episode { played.append(episode.id) }
+    #expect(played == listed)
+  }
+
   @Test func keepsTheEpisodesUpNextRefersTo() {
     #expect(queue.enqueue(x, first: false))
     #expect(queue.referencedEpisodeIDs.contains("x"))

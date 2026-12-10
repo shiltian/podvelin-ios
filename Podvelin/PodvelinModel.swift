@@ -194,14 +194,24 @@ final class PodvelinModel {
   // MARK: Playback
 
   /// Marks episodes played or unplayed. An episode marked played is done everywhere: shows
-  /// and playlists continue after it, and the player moves on from it.
+  /// and playlists continue after it, the player moves on from it, and it isn't up next unless
+  /// you queued it.
   func setPlayed(_ played: Bool, for episodes: [Episode], addingToHistory: Bool = false) {
     guard
       perform({ try library.setPlayed(played, for: episodes, addingToHistory: addingToHistory) })
     else { return }
-    guard played else { return }
-    playback.moveOnIfMarkedPlayed()
-    playback.removeStreams(of: episodes)
+    if played {
+      playback.moveOnIfMarkedPlayed()
+      playback.removeStreams(of: episodes)
+    }
+    // Any other show or playlist is brought up to date when it plays again.
+    switch playback.queue.continuingContext {
+    case .show(let id):
+      if let show = try? storedShow(id: id) { updateShowContinuation(show) }
+    case .playlist(let id):
+      if let playlist = playlist(id: id) { updatePlaylistContinuation(playlist) }
+    case .episode, nil: break
+    }
   }
 
   /// Pauses or resumes a control's target when the player has it loaded, so the control
@@ -388,8 +398,12 @@ final class PodvelinModel {
   /// Edits a playlist's episodes or orders, and brings what plays after them up to date.
   func editPlaylist(_ playlist: Playlist, _ edit: () throws -> Void) throws {
     try edit()
+    updatePlaylistContinuation(playlist)
+  }
+
+  private func updatePlaylistContinuation(_ playlist: Playlist) {
     playback.updateContinuation(
-      for: .playlist(playlist.id), entries: playbackEntries(for: playlist).map(\.reference))
+      for: .playlist(playlist.id), entries: PlaybackSequence(playbackEntries(for: playlist)))
   }
 
   func deletePlaylist(_ playlist: Playlist, continueEpisode: Bool) -> Bool {
@@ -408,11 +422,11 @@ final class PodvelinModel {
     let isSerial = show.isSerial
     showContinuations[id]?.cancel()
     showContinuations[id] = Task { [background, playback] in
-      let references = try? await background.read {
-        try EpisodeListing(showID: id, order: order, inSequence: isSerial).references(in: $0)
+      let entries = try? await background.read {
+        try EpisodeListing(showID: id, order: order, inSequence: isSerial).playbackSequence(in: $0)
       }
-      guard !Task.isCancelled, let references else { return }
-      playback.updateContinuation(for: .show(id), entries: references)
+      guard !Task.isCancelled, let entries else { return }
+      playback.updateContinuation(for: .show(id), entries: entries)
     }
   }
 

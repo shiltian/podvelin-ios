@@ -47,6 +47,10 @@ final class PlaybackQueue {
     return records.first { $0.key == key }
   }
 
+  var continuingContext: PlaybackContextID? {
+    continuing.flatMap { PlaybackContextID(key: $0.key) }
+  }
+
   /// Up Next, then the continuation.
   var items: [PlaybackQueueItem] { items(limit: nil) }
 
@@ -233,7 +237,7 @@ final class PlaybackQueue {
   ) -> Bool {
     guard let entry = entries.first(where: { $0.id == entryID }),
       let state = ContextPlayback(
-        entries: entries.map(\.reference), startingAt: entryID,
+        entries: PlaybackSequence(entries).references(at: entryID), startingAt: entryID,
         position: position ?? startPosition(for: entry.episode), now: now)
     else { return false }
     if let existing = record(for: id) {
@@ -264,11 +268,11 @@ final class PlaybackQueue {
   /// context has a saved place.
   @discardableResult
   func updateContinuation(
-    for id: PlaybackContextID, entries: @autoclosure () -> [PlaybackReference]
+    for id: PlaybackContextID, entries: @autoclosure () -> PlaybackSequence
   ) -> Bool {
     guard let record = record(for: id) else { return false }
     var state = record.state
-    guard state.updateContinuation(entries()) else { return false }
+    guard state.updateContinuation(entries().references(at: state.anchor.id)) else { return false }
     record.state = state
     return true
   }
@@ -497,8 +501,8 @@ final class PlaybackQueue {
     return Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
   }
 
-  /// Moves a context's state on, to where its next episode starts. Its continuation passes
-  /// over episodes marked played and ones no longer stored.
+  /// Moves a context's state on, to where its next episode starts. It passes over episodes
+  /// marked played or no longer stored since its continuation was brought up to date.
   private func advance(_ state: inout ContextPlayback, to id: String? = nil, now: Date) -> Bool {
     let isDone = { (reference: PlaybackReference) in
       self.episode(id: reference.episodeID)?.isMarkedPlayed ?? true

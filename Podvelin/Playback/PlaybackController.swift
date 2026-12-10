@@ -232,7 +232,7 @@ final class PlaybackController {
     let switching = queue.activeContext != context
     guard queue.resume(context) else { return }
     if let entries {
-      queue.updateContinuation(for: context, entries: entries.map(\.reference))
+      queue.updateContinuation(for: context, entries: PlaybackSequence(entries))
     }
     if switching {
       activateSelection(autoplay: true)
@@ -243,7 +243,7 @@ final class PlaybackController {
   }
 
   func updateContinuation(
-    for context: PlaybackContextID, entries: @autoclosure () -> [PlaybackReference]
+    for context: PlaybackContextID, entries: @autoclosure () -> PlaybackSequence
   ) {
     if queue.updateContinuation(for: context, entries: entries()) { save() }
   }

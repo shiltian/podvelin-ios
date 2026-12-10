@@ -58,16 +58,16 @@ struct EpisodeListing {
     return try context.fetchIdentifiers(dated) + context.fetchIdentifiers(undated)
   }
 
-  /// The episodes in the listing's order as a show's playback refers to them.
-  func references(in context: ModelContext) throws -> [PlaybackReference] {
-    try arranged(in: context).map { PlaybackReference(id: $0.id, episodeID: $0.id) }
+  /// The episodes in the listing's order as a show plays them.
+  func playbackSequence(in context: ModelContext) throws -> PlaybackSequence {
+    PlaybackSequence(try arranged(in: context).map { PlaybackEntry(episode: $0) })
   }
 
-  /// The episodes in the listing's order, with only what that goes by read.
+  /// The episodes in the listing's order, with only what that and playing them go by read.
   private func arranged(in context: ModelContext) throws -> [Episode] {
     var (dated, undated) = (dated, undated)
-    let properties: [PartialKeyPath<Episode>] =
-      sequence == nil ? [\.id] : [\.id, \.season, \.episodeNumber, \.kind, \.publishedAt]
+    var properties: [PartialKeyPath<Episode>] = [\.id, \.isMarkedPlayed]
+    if sequence != nil { properties += [\.season, \.episodeNumber, \.kind, \.publishedAt] }
     dated.propertiesToFetch = properties
     undated.propertiesToFetch = properties
     return try arrange(dated: context.fetch(dated), undated: context.fetch(undated))

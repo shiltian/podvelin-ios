@@ -124,6 +124,23 @@ struct PlaybackReference: Codable, Hashable, Sendable {
   let episodeID: String
 }
 
+/// A context's episodes in its playback order, and which of them are done.
+struct PlaybackSequence: Sendable {
+  private let references: [PlaybackReference]
+  private let markedPlayed: Set<String>
+
+  init(_ entries: [PlaybackEntry]) {
+    references = entries.map(\.reference)
+    markedPlayed = Set(entries.map(\.episode).filter(\.isMarkedPlayed).map(\.id))
+  }
+
+  /// What a context at an entry goes by. It passes over episodes marked played, so they aren't
+  /// up next either, but stays at its own entry.
+  func references(at id: String) -> [PlaybackReference] {
+    references.filter { $0.id == id || !markedPlayed.contains($0.episodeID) }
+  }
+}
+
 /// A position a context recorded while playing one of its occurrences.
 struct PlaybackCheckpoint: Codable, Equatable, Sendable {
   let entryID: String
