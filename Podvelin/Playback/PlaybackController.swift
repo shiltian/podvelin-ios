@@ -316,11 +316,12 @@ final class PlaybackController {
   }
 
   /// Loads the next episode after one that's done, playing it unless the sleep timer ends
-  /// with this one.
+  /// with this one. Nobody may be looking, so without a connection it waits for one, where an
+  /// episode you play yourself says so at once.
   private func moveOn() {
     let shouldPlay = isPlaybackRequested && !sleepTimer.stopsAtEpisodeEnd
     _ = queue.advance()
-    activateSelection(autoplay: shouldPlay)
+    activateSelection(autoplay: shouldPlay, waitsForConnection: true)
   }
 
   /// Shortly before the episode ends, starts loading the next one's stream, so it follows
@@ -552,7 +553,7 @@ final class PlaybackController {
     publishNowPlaying()
   }
 
-  private func activateSelection(autoplay: Bool) {
+  private func activateSelection(autoplay: Bool, waitsForConnection: Bool = false) {
     if sleepTimer.stopsAtEpisodeEnd { sleepTimer.cancel() }
     stopMedia()
     errorMessage = nil
@@ -560,21 +561,21 @@ final class PlaybackController {
     showSelection()
     save()
     if autoplay, currentEpisode != nil {
-      beginPlayback()
+      beginPlayback(waitsForConnection: waitsForConnection)
     } else if currentEpisode == nil {
       sleepTimer.cancel()
       engine.releaseSession()
     }
   }
 
-  private func beginPlayback() {
+  private func beginPlayback(waitsForConnection: Bool = false) {
     guard let currentEpisode else { return }
     resumeAfterInterruption = false
     errorMessage = nil
     isPlaybackRequested = true
     switch phase {
     case .unloaded:
-      startLoading(currentEpisode)
+      startLoading(currentEpisode, waitsForConnection: waitsForConnection)
     case .loading, .seeking:
       if phase == .loading, activeLocalURL != nil {
         engine.prepareSessionInParallel()
@@ -585,13 +586,16 @@ final class PlaybackController {
     }
   }
 
-  private func startLoading(_ episode: Episode, useDownload: Bool = true) {
+  private func startLoading(
+    _ episode: Episode, useDownload: Bool = true, waitsForConnection: Bool = false
+  ) {
     let token = beginOperation()
     phase = .loading
     let downloaded = useDownload ? localFile(episode) : nil
     let stream: PodcastAudioEngine.Source =
       episode.keepsStream
-      ? .keptStream(episode.audioURL, listedType: episode.audioMediaType)
+      ? .keptStream(
+        episode.audioURL, listedType: episode.audioMediaType, waits: waitsForConnection)
       : .media(episode.audioURL)
     let streamEdition = episode.streamEdition
     activeLocalURL = downloaded

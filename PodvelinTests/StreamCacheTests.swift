@@ -283,6 +283,56 @@ struct StreamCacheTests {
     playback.pause()
   }
 
+  /// Without a connection, the episode after one that ends waits for one and then plays by
+  /// itself, and stops if that takes too long. One you play yourself fails at once.
+  @Test(arguments: [true, false]) @MainActor
+  func theNextEpisodeWaitsForAConnection(returns: Bool) async throws {
+    var state = MediaServer.State()
+    state.isReachable = false
+    let url = MediaServer.start(state)
+    let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+    try MediaServer.silence(seconds: 2).write(to: file)
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let entries = [("downloaded", file), ("next", url)].map { id, audio in
+      let episode = Episode(
+        Fixtures.episode(id, duration: nil, audio: url.absoluteString), show: nil)
+      container.mainContext.insert(episode)
+      return PlaybackEntry(episode: episode)
+    }
+    let playback = PlaybackController(
+      queue: PlaybackQueue(context: container.mainContext),
+      preferences: AppPreferences(
+        defaults: UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!),
+      streams: cache(), localFile: { $0.id == "downloaded" ? file : nil })
+    let playlist = PlaybackContextID.playlist(UUID())
+
+    playback.play(context: playlist, entries: entries, startingAt: "next")
+    while playback.controlState != .retry { try await Task.sleep(for: .milliseconds(20)) }
+
+    if !returns { playback.patience = .seconds(6) }
+    playback.play(context: playlist, entries: entries, startingAt: "downloaded")
+    while !playback.isWaitingForConnection { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(playback.isCurrent("next"))
+    // It's asked for again and again, and waits all along.
+    for _ in 0..<40 {
+      try #require(playback.isWaitingForConnection && playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    guard returns else {
+      while playback.controlState != .retry { try await Task.sleep(for: .milliseconds(20)) }
+      #expect(playback.isCurrent("next") && !playback.isPlaybackRequested)
+      return
+    }
+    MediaServer.update(url) { $0.isReachable = true }
+    while !playback.isPlaying {
+      try #require(playback.errorMessage == nil)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(playback.isCurrent("next") && !playback.isWaitingForConnection)
+    #expect(playback.position < 2)
+    playback.pause()
+  }
+
   /// Playback that waits too long, for a connection or a publisher that doesn't answer, stops where
   /// it ran out, and plays from there only once it's tried again.
   @Test(arguments: [URLError.Code.notConnectedToInternet, .timedOut]) @MainActor
@@ -442,10 +492,10 @@ struct StreamCacheTests {
     let stream = await cache.open(url, listedType: nil)
     await #expect(throws: (any Error).self) { try await stream.asset.load(.duration) }
     #expect(kept() == 0)
-    #expect(await cache.closeFailed(stream))
+    #expect(await cache.closeFailed(stream) == .reopen)
     let again = await cache.open(url, listedType: nil)
     #expect(again.media == .unkept && again.asset.url == url)
-    #expect(await !cache.closeFailed(again))
+    #expect(await cache.closeFailed(again) == .fail)
   }
 
   /// With no connection, an episode nothing is kept of fails at once rather than waiting, and
@@ -457,7 +507,7 @@ struct StreamCacheTests {
     let cache = cache()
     let stream = await cache.open(url, listedType: nil)
     await #expect(throws: (any Error).self) { try await stream.asset.load(.duration) }
-    #expect(await !cache.closeFailed(stream))
+    #expect(await cache.closeFailed(stream) == .wait)
     #expect(await cache.open(url, listedType: nil).media == .new)
   }
 

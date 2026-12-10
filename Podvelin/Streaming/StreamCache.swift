@@ -35,6 +35,15 @@ actor StreamCache {
     case publisher
   }
 
+  /// What to do about a stream that couldn't be played.
+  enum Recovery: Sendable {
+    /// Open it again: it may play without what was kept of it, or without keeping it.
+    case reopen
+    /// Wait for the publisher, which can't be reached.
+    case wait
+    case fail
+  }
+
   private struct OpenStream {
     let name: String
     let source: URL
@@ -60,7 +69,7 @@ actor StreamCache {
   static let scheme = "podvelin-stream"
   /// The longest wait, in seconds, before a publisher that can't be reached is asked again, and
   /// one that answers with errors, which may be busy.
-  private static let longestRetryDelay = 4
+  static let longestRetryDelay = 4
   private static let longestErrorDelay = 30
   private static let pieceSize = 512 * 1_024
   private static let smallestCopy = 1_000_000
@@ -151,21 +160,21 @@ actor StreamCache {
     if let stream = streams.removeValue(forKey: stream.id) { stop(stream) }
   }
 
-  /// Closes a stream that couldn't be played, and returns whether it may play opened again:
-  /// without what was kept of it, or if none was, without keeping it.
-  func closeFailed(_ stream: Stream) -> Bool {
+  /// Closes a stream that couldn't be played, and returns what may play it. What was kept of it
+  /// is removed, or if none was, it isn't kept from now on.
+  func closeFailed(_ stream: Stream) -> Recovery {
     let failure = streams[stream.id]?.failure
     close(stream)
     switch stream.media {
     case .kept: break
     case .new:
       // Nothing is wrong with a stream that can't be reached.
-      if failure is URLError { return false }
+      if failure is URLError { return .wait }
       unkeepable.insert(stream.name)
-    case .unkept: return false
+    case .unkept: return .fail
     }
     try? FileManager.default.removeItem(at: directory.appending(path: stream.name))
-    return true
+    return .reopen
   }
 
   /// Removes what's kept of episodes' streams, as once they're played.

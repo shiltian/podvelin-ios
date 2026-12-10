@@ -14,8 +14,9 @@ final class PodcastAudioEngine {
   enum Source: Sendable {
     /// A file, or a stream that isn't kept.
     case media(URL)
-    /// A stream that's kept as it plays.
-    case keptStream(URL, listedType: String?)
+    /// A stream that's kept as it plays. One that `waits` loads once there's a connection,
+    /// rather than failing without one.
+    case keptStream(URL, listedType: String?, waits: Bool)
   }
 
   private struct MediaError: Error {}
@@ -39,10 +40,12 @@ final class PodcastAudioEngine {
   private let streams: StreamCache
   private var stream: StreamCache.Stream?
   private var streamFailed = false
-  /// Why the stream doesn't load now, though it may yet.
-  private(set) var streamTrouble: StreamCache.Trouble?
-  /// The last stream closing, with whether it failed but may play opened again.
-  private var streamClosing: Task<Bool, Never>?
+  /// What the open stream ran into, though it may load yet.
+  private var openTrouble: StreamCache.Trouble?
+  /// Whether a stream that can't be reached is opened again until it can.
+  private var awaitsConnection = false
+  /// The last stream closing, with what may play it if it failed.
+  private var streamClosing: Task<StreamCache.Recovery, Never>?
   private var loadingAsset: AVURLAsset?
   private var readiness: (id: ObjectIdentifier, continuation: CheckedContinuation<Void, Error>)?
   private var timeObserver: Any?
@@ -93,6 +96,9 @@ final class PodcastAudioEngine {
   /// may play it otherwise.
   var playsKeptStream: Bool { stream.map { $0.media != .unkept } ?? false }
 
+  /// Why the stream doesn't load now, though it may yet.
+  var streamTrouble: StreamCache.Trouble? { awaitsConnection ? .connection : openTrouble }
+
   var isSessionReady: Bool { sessionActive && sessionTransition == nil }
 
   func refreshOutputRoute() {
@@ -105,13 +111,18 @@ final class PodcastAudioEngine {
     switch source {
     case .media(let url):
       try await load(AVURLAsset(url: url), gain: gain)
-    case .keptStream(let url, let listedType):
-      try await loadKeptStream(url, listedType: listedType, gain: gain)
+    case .keptStream(let url, let listedType, let waits):
+      try await loadKeptStream(url, listedType: listedType, waits: waits, gain: gain)
     }
   }
 
-  /// Loads a stream through the cache, again for as long as the cache has another way to.
-  private func loadKeptStream(_ url: URL, listedType: String?, gain: Double) async throws {
+  /// Loads a stream through the cache, again for as long as the cache has another way to, or
+  /// until it can be reached when it waits for that.
+  private func loadKeptStream(
+    _ url: URL, listedType: String?, waits: Bool, gain: Double
+  ) async throws {
+    var failures = 0
+    defer { awaitsConnection = false }
     while true {
       _ = await streamClosing?.value
       let opened = await streams.open(
@@ -136,9 +147,26 @@ final class PodcastAudioEngine {
         try Task.checkCancellation()
         streamFailed = true
         unload()
-        guard await streamClosing?.value == true else { throw error }
+        switch await streamClosing?.value {
+        case .reopen: continue
+        case .wait where waits:
+          failures += 1
+          try await waitForConnection(.seconds(min(failures, StreamCache.longestRetryDelay)))
+        default: throw error
+        }
       }
     }
+  }
+
+  /// Waits before a stream that can't be reached is opened again. The player is asked to play
+  /// meanwhile, with nothing to play: paused, the system would suspend the app in the background,
+  /// and it wouldn't notice the connection.
+  private func waitForConnection(_ delay: Duration) async throws {
+    try Task.checkCancellation()
+    awaitsConnection = true
+    player.play()
+    onEvent?(.transport)
+    try await Task.sleep(for: delay)
   }
 
   private func load(_ asset: AVURLAsset, gain: Double) async throws {
@@ -166,6 +194,8 @@ final class PodcastAudioEngine {
       gainTap = tap
     }
     observeStatus(of: item)
+    // The item plays only once it's asked to, after a wait for a connection too.
+    player.pause()
     player.replaceCurrentItem(with: item)
     try await waitUntilReady(item)
     try Task.checkCancellation()
@@ -259,11 +289,11 @@ final class PodcastAudioEngine {
     let failed = streamFailed
     self.stream = nil
     streamFailed = false
-    streamTrouble = nil
+    openTrouble = nil
     streamClosing = Task { [streams] in
       if failed { return await streams.closeFailed(stream) }
       await streams.close(stream)
-      return false
+      return .fail
     }
   }
 
@@ -478,7 +508,7 @@ final class PodcastAudioEngine {
 
   private func handleStreamTrouble(_ id: UUID, _ trouble: StreamCache.Trouble?) {
     guard stream?.id == id else { return }
-    streamTrouble = trouble
+    openTrouble = trouble
     onEvent?(.transport)
   }
 
