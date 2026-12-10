@@ -17,6 +17,8 @@ private final class MediaServer: URLProtocol {
     /// How requests fail while it isn't reachable.
     var error = URLError.Code.notConnectedToInternet
     var isBusy = false
+    /// Loses the connection once, this far into a part.
+    var dropsAfter: Int?
     /// The path and range of each request it answered.
     var requests: [String] = []
     /// Whether each request may be made in Low Data Mode.
@@ -106,6 +108,12 @@ private final class MediaServer: URLProtocol {
       url: url, statusCode: state.givesParts ? 206 : 200, httpVersion: "HTTP/1.1",
       headerFields: headers)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    if let drop = state.dropsAfter {
+      Self.states.withLock { $0[url.host()!]!.dropsAfter = nil }
+      client?.urlProtocol(self, didLoad: state.media.subdata(in: part).prefix(drop))
+      client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+      return
+    }
     client?.urlProtocol(self, didLoad: state.media.subdata(in: part))
     client?.urlProtocolDidFinishLoading(self)
   }
@@ -451,6 +459,17 @@ struct StreamCacheTests {
     await #expect(throws: (any Error).self) { try await stream.asset.load(.duration) }
     #expect(await !cache.closeFailed(stream))
     #expect(await cache.open(url, listedType: nil).media == .new)
+  }
+
+  /// A connection lost during the first response is waited out, as it is later on.
+  @Test func firstResponseOutlastsALostConnection() async throws {
+    var state = MediaServer.State()
+    state.dropsAfter = 1
+    let url = MediaServer.start(state)
+    let cache = cache()
+    let stream = await cache.open(url, listedType: nil)
+    #expect(try await stream.asset.load(.duration).seconds > 59)
+    await cache.close(stream)
   }
 
   /// A played episode's stream is removed, though its feed may sign the address anew.

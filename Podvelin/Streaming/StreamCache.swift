@@ -274,7 +274,8 @@ actor StreamCache {
         defer { allowance = allowance.map { $0 - (Int(data.currentOffset) - offset) } }
         try await load(offset..<end, for: request, of: id)
       } catch let error as URLError
-        where file != nil && error.networkUnavailableReason != .constrained
+        // The stream gets its file with the first response, after `file` was read.
+        where streams[id]?.file != nil && error.networkUnavailableReason != .constrained
       {
         try Task.checkCancellation()
         failures = Int(data.currentOffset) > offset ? 0 : failures + 1
