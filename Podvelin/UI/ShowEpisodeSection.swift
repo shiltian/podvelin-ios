@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 extension EpisodeFilter {
-  var title: LocalizedStringKey {
+  var title: LocalizedStringResource {
     switch self {
     case .all: "All Episodes"
     case .unplayed: "Unplayed"

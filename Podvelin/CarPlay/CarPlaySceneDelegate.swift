@@ -352,29 +352,46 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
     template.showsSpinnerWhileEmpty = true
     self.show(template)
+    let filter = model.library.episodeFilter(for: show)
     showLoad?.cancel()
     showLoad = Task { [weak template, model] in
       let loaded = (try? await model.refresh(show)) != nil
       guard !Task.isCancelled, let template else { return }
       template.showsSpinnerWhileEmpty = false
       template.emptyViewTitleVariants = [
-        loaded ? String(localized: "No Episodes") : String(localized: "Episodes Unavailable")
+        loaded ? Self.noEpisodesTitle(filter) : String(localized: "Episodes Unavailable")
       ]
     }
   }
 
-  /// The show's Resume or Play row, as on iPhone, then its episodes.
+  /// What a show's list says when it has no episodes its filter keeps. There's no filter to
+  /// change in the car, so it names the one it uses.
+  private static func noEpisodesTitle(_ filter: EpisodeFilter) -> String {
+    switch filter {
+    case .all: String(localized: "No Episodes")
+    case .unplayed: String(localized: "No Unplayed Episodes")
+    case .saved: String(localized: "No Saved Episodes")
+    case .downloaded: String(localized: "No Downloaded Episodes")
+    }
+  }
+
+  /// The show's Resume or Play row, as on iPhone, then the episodes its filter on iPhone keeps,
+  /// under the filter's name when it doesn't keep them all.
   private func groups(of show: Show) -> [RowGroup] {
     guard show.modelContext != nil, !show.isDeleted else { return [] }
     let context = PlaybackContextID.show(show.id)
     let orders = model.library.orders(for: show)
-    let episodes = show.episodes(in: orders.display, limit: listLimit - 1).map { episode in
-      playbackRow(
-        ListRow.Content(id: episode.id, title: episode.title, artwork: Artwork(episode)),
-        target: .occurrence(episode, PlaybackOccurrence(context: context, entryID: episode.id)))
-    }
+    let filter = model.library.episodeFilter(for: show)
+    let episodes = show.episodes(in: orders.display, filter: filter, limit: listLimit - 1)
+      .map { episode in
+        playbackRow(
+          ListRow.Content(id: episode.id, title: episode.title, artwork: Artwork(episode)),
+          target: .occurrence(episode, PlaybackOccurrence(context: context, entryID: episode.id)))
+      }
     return placeGroups(
-      context, playTitle: String(localized: "Play"), order: orders.playback, episodes: episodes)
+      context, playTitle: String(localized: "Play"), order: orders.playback,
+      episodes: episodes,
+      header: filter == .all ? String(localized: "Episodes") : String(localized: filter.title))
   }
 
   private func open(_ playlist: Playlist) {
@@ -401,13 +418,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
     return placeGroups(
       context, playTitle: String(localized: "Play Playlist"), order: playlist.playbackOrder,
-      episodes: episodes)
+      episodes: episodes, header: String(localized: "Episodes"))
   }
 
   /// A show's or playlist's Resume or Play row, then its episodes. With neither a place to
   /// resume nor episodes, the list is empty.
   private func placeGroups(
-    _ context: PlaybackContextID, playTitle: String, order: EpisodeOrder, episodes: [ListRow]
+    _ context: PlaybackContextID, playTitle: String, order: EpisodeOrder, episodes: [ListRow],
+    header: String
   ) -> [RowGroup] {
     let playback = model.playback
     let point = playback.queue.resumePoint(for: context)
@@ -427,7 +445,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       target: .place(context))
     return [
       RowGroup(rows: [place]),
-      RowGroup(header: String(localized: "Episodes"), rows: episodes),
+      RowGroup(header: header, rows: episodes),
     ]
   }
 
