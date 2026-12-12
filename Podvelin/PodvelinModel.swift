@@ -8,8 +8,8 @@ enum PodvelinRoute: Hashable {
   case newEpisodes
   case continuePlaying
   case show(PodcastShow)
-  /// All of a show's episodes that pass a filter.
-  case showEpisodes(Show, EpisodeFilter)
+  /// All of a show's episodes that pass its filter.
+  case showEpisodes(Show)
   /// An episode's page, whose play button plays what the row that opened it plays, such as
   /// the episode in its show, which then goes on, as on Apple Podcasts.
   case episode(Episode, target: PlaybackTarget? = nil)

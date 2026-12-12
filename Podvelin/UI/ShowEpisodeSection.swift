@@ -42,7 +42,7 @@ struct ShowEpisodePreview: View {
 
   var body: some View {
     let episodes = listing.arrange(dated: dated, undated: undated).prefix(Self.count)
-    let destination = PodvelinRoute.showEpisodes(show, filter)
+    let destination = PodvelinRoute.showEpisodes(show)
 
     Section {
       NavigationLink(value: destination) {

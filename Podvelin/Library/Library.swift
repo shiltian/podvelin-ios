@@ -51,6 +51,15 @@ final class Library {
     }
   }
 
+  /// Which of the show's episodes its page lists, remembered as Apple Podcasts does.
+  func episodeFilter(for show: Show) -> EpisodeFilter {
+    show.episodeFilter ?? .all
+  }
+
+  func setEpisodeFilter(_ filter: EpisodeFilter, for show: Show) throws {
+    try commit { show.episodeFilter = filter == .all ? nil : filter }
+  }
+
   func clearOrders(for show: Show) throws {
     try commit {
       show.displayOrder = nil

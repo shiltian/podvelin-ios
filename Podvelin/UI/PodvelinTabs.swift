@@ -123,7 +123,7 @@ extension View {
       case .newEpisodes: HomeEpisodeCollection(scope: .newEpisodes)
       case .continuePlaying: HomeEpisodeCollection(scope: .continuePlaying)
       case .show(let show): ShowScreen(source: show)
-      case .showEpisodes(let show, let filter): ShowEpisodesScreen(show: show, filter: filter)
+      case .showEpisodes(let show): ShowEpisodesScreen(show: show)
       case .episode(let episode, let target): EpisodeScreen(episode: episode, target: target)
       case .playlist(let playlist): PlaylistScreen(playlist: playlist)
       case .playlists: PlaylistsScreen()

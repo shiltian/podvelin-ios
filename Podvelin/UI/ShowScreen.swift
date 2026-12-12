@@ -42,12 +42,9 @@ struct ShowScreen: View {
 struct ShowEpisodesScreen: View {
   @Environment(PodvelinModel.self) private var model
   let show: Show
-  let filter: EpisodeFilter
 
   var body: some View {
-    ShowPage(
-      show: show, scope: .allEpisodes, order: model.library.orders(for: show).display,
-      filter: filter)
+    ShowPage(show: show, scope: .allEpisodes, order: model.library.orders(for: show).display)
   }
 }
 
@@ -115,20 +112,17 @@ private struct ShowPage: View {
   @State private var artworkTint: Color?
   @State private var scrolledPastHeader = false
   @State private var expandsSummary = false
-  @State private var filter: EpisodeFilter
   @State private var query = ""
   @State private var list: EpisodeList?
   @State private var bulkAction: BulkAction?
 
   init(
-    show: Show, scope: Scope, order: EpisodeOrder, filter: EpisodeFilter = .all,
-    moved: @escaping (Show) -> Void = { _ in }
+    show: Show, scope: Scope, order: EpisodeOrder, moved: @escaping (Show) -> Void = { _ in }
   ) {
     self.show = show
     self.scope = scope
     self.order = order
     self.moved = moved
-    _filter = State(initialValue: filter)
     var first = Episode.listed(in: show.id)
     first.fetchLimit = 1
     _firstEpisode = Query(first)
@@ -147,6 +141,8 @@ private struct ShowPage: View {
   }
 
   private var hasEpisodes: Bool { !firstEpisode.isEmpty }
+
+  private var filter: EpisodeFilter { model.library.episodeFilter(for: show) }
 
   private var search: ShowEpisodeSearch {
     ShowEpisodeSearch(
@@ -330,7 +326,13 @@ private struct ShowPage: View {
   }
 
   private var filterPicker: some View {
-    Picker(selection: $filter) {
+    Picker(
+      selection: Binding {
+        filter
+      } set: { filter in
+        model.perform { try model.library.setEpisodeFilter(filter, for: show) }
+      }
+    ) {
       ForEach(EpisodeFilter.allCases) { option in
         Text(option.title).tag(option)
       }

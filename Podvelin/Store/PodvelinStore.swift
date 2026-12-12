@@ -8,7 +8,7 @@ enum PodvelinStore {
   }
 
   /// The schema the app stores with.
-  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV6.self) }
+  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV7.self) }
 
   static func makeContainer(inMemory: Bool = false, at url: URL = url) throws -> ModelContainer {
     let schema = schema
@@ -55,7 +55,7 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
   static var schemas: [any VersionedSchema.Type] {
     [
       PodvelinSchemaV1.self, PodvelinSchemaV2.self, PodvelinSchemaV3.self, PodvelinSchemaV4.self,
-      PodvelinSchemaV5.self, PodvelinSchemaV6.self,
+      PodvelinSchemaV5.self, PodvelinSchemaV6.self, PodvelinSchemaV7.self,
     ]
   }
   static var stages: [MigrationStage] {
@@ -65,6 +65,7 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
       .lightweight(fromVersion: PodvelinSchemaV3.self, toVersion: PodvelinSchemaV4.self),
       languages,
       .lightweight(fromVersion: PodvelinSchemaV5.self, toVersion: PodvelinSchemaV6.self),
+      .lightweight(fromVersion: PodvelinSchemaV6.self, toVersion: PodvelinSchemaV7.self),
     ]
   }
 

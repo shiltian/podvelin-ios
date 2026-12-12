@@ -1,8 +1,9 @@
 import Foundation
 import SwiftData
 
-/// Which of a show's episodes a list includes.
-enum EpisodeFilter: CaseIterable, Identifiable, Sendable {
+/// Which of a show's episodes a list includes. Shows store the one their pages list, so a
+/// change to its cases belongs in a new schema version.
+enum EpisodeFilter: String, CaseIterable, Codable, Identifiable, Sendable {
   case all, unplayed, saved, downloaded
 
   var id: Self { self }
