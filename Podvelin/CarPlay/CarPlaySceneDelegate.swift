@@ -125,9 +125,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private var observations: Task<Void, Never>?
   private var storeChanges: Task<Void, Never>?
   private var showLoad: Task<Void, Never>?
+  /// Waits for what a row started to play, to say why it couldn't.
   private var pendingPlayback: Task<Void, Never>?
-  private var playbackRequest: UUID?
-  private var deferredSections: [ObjectIdentifier: (CPListTemplate, [CPListSection])] = [:]
   private var liveLists: [LiveList] = []
   private var listLimit = 0
   /// The car screen's scale, which list images are made for.
@@ -198,8 +197,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     storeChanges = nil
     showLoad = nil
     pendingPlayback = nil
-    playbackRequest = nil
-    deferredSections.removeAll()
     liveLists.removeAll()
     placeholders.removeAll()
     interfaceController = nil
@@ -292,7 +289,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     } else {
       let items = items(for: current)
       liveLists[index].items = items
-      update(list, sections: sections(current, items: items))
+      list.updateSections(sections(current, items: items))
     }
   }
 
@@ -482,76 +479,48 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
   }
 
-  /// Plays what a row selects, or continues it when it's loaded, then shows Now Playing once
-  /// it plays, or why it couldn't.
+  /// Plays what a row selects, or continues it when it's loaded, and shows Now Playing at once,
+  /// as Apple Podcasts does, where the episode shows while it loads. Why it couldn't play
+  /// shows over it.
   private func startPlayback(
-    matching: @escaping (PlaybackController) -> Bool, select: @escaping () -> Void,
-    complete: @escaping () -> Void
+    matching: (PlaybackController) -> Bool, select: () -> Void, complete: () -> Void
   ) {
-    guard let controller = interfaceController else {
-      complete()
-      return
-    }
-    let source = controller.topTemplate
+    defer { complete() }
     pendingPlayback?.cancel()
-    let request = UUID()
-    playbackRequest = request
-    pendingPlayback = Task { [weak self, model] in
-      guard let self, !Task.isCancelled else {
-        complete()
-        return
-      }
-      let playback = model.playback
-      if matching(playback) {
-        if !playback.isPlaybackRequested { playback.togglePlayback() }
-      } else {
-        select()
-      }
-      guard !Task.isCancelled, matching(playback) else {
-        complete()
-        self.finishPlaybackRequest(request)
-        return
-      }
-      let selection = Selection(playback)
+    pendingPlayback = nil
+    guard let controller = interfaceController else { return }
+    let playback = model.playback
+    if matching(playback) {
+      if !playback.isPlaybackRequested { playback.togglePlayback() }
+    } else {
+      select()
+    }
+    guard matching(playback) else { return }
+    showNowPlaying()
+    let selection = Selection(playback)
+    pendingPlayback = Task { [weak self] in
       let outcome = await Self.waitForPlayback(playback, selection: selection)
-      complete()
-      guard self.finishPlaybackRequest(request), !Task.isCancelled,
-        self.interfaceController === controller,
-        controller.topTemplate === source, Selection(playback) == selection
+      guard let self, !Task.isCancelled, self.interfaceController === controller,
+        Selection(playback) == selection
       else { return }
       switch outcome {
-      case .ready:
-        if playback.isPlaying { self.showNowPlaying() }
+      case .ready, .stopped:
+        break
       case .failed(let message):
         if !playback.isPlaybackRequested { self.showPlaybackError(message, for: selection) }
       case .timedOut:
         // Playback that waits for a connection goes on by itself once there's one.
-        if playback.isPlaying || playback.isWaitingForConnection {
-          self.showNowPlaying()
-        } else if playback.isPlaybackRequested {
+        if playback.isPlaybackRequested, !playback.isPlaying, !playback.isWaitingForConnection {
           playback.pause()
           self.showPlaybackError(
             String(localized: "The episode took too long to start."), for: selection)
         }
-      case .stopped:
-        break
       }
     }
   }
 
-  @discardableResult
-  private func finishPlaybackRequest(_ request: UUID) -> Bool {
-    guard playbackRequest == request else { return false }
-    playbackRequest = nil
-    pendingPlayback = nil
-    for (template, sections) in deferredSections.values { template.updateSections(sections) }
-    deferredSections.removeAll()
-    return true
-  }
-
   /// Waits until the selection plays, fails, or stops. The player times out each step of
-  /// loading, but not waiting for the network once loaded, so the wait has its own limit and
-  /// the selected row stops showing it's busy.
+  /// loading, but not waiting for the network once loaded, so the wait has its own limit.
   private static func waitForPlayback(_ playback: PlaybackController, selection: Selection) async
     -> PlaybackStart
   {
@@ -628,15 +597,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func items(for groups: [RowGroup]) -> [[CPListItem]] {
     groups.map { $0.rows.map(item(for:)) }
-  }
-
-  private func update(_ template: CPListTemplate, sections: [CPListSection]) {
-    if playbackRequest != nil {
-      // A list replacement can remove the selected row and its native activity indicator.
-      deferredSections[ObjectIdentifier(template)] = (template, sections)
-    } else {
-      template.updateSections(sections)
-    }
   }
 
   private func row(
