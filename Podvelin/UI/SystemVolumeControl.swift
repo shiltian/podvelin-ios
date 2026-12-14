@@ -20,6 +20,8 @@ struct SystemVolumeControl: View {
   private func icon(_ name: String) -> some View {
     Image(systemName: name)
       .font(.caption.weight(.medium))
+      // Decoration that keeps to its width, so larger text doesn't crowd the slider.
+      .dynamicTypeSize(...DynamicTypeSize.large)
       .foregroundStyle(.white.opacity(0.6))
       .frame(width: 20)
       .accessibilityHidden(true)

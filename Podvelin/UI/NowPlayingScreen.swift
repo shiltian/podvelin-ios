@@ -155,7 +155,7 @@ struct NowPlayingScreen: View {
           .frame(maxWidth: max(0, min(available.height - 16, available.width * 0.42)))
         VStack(spacing: 8) {
           episodeHeading(episode)
-          controls(compact: true)
+          controls(spacing: 4, compactTransport: true)
         }
         .frame(maxWidth: 460)
       }
@@ -163,18 +163,21 @@ struct NowPlayingScreen: View {
       .padding(.vertical, 8)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
-      let compact = available.height < 600 || dynamicTypeSize.isAccessibilitySize
-      VStack(spacing: compact ? 12 : 24) {
+      // A short screen draws the transport smaller. Larger text takes its room from the
+      // spacing and the artwork instead, so play, pause, and skip keep their size.
+      let short = available.height < 600
+      let tight = short || dynamicTypeSize.isAccessibilitySize
+      VStack(spacing: tight ? 12 : 24) {
         artworkStage(episode)
-        VStack(spacing: compact ? 8 : 18) {
+        VStack(spacing: tight ? 8 : 18) {
           episodeHeading(episode)
-          controls(compact: compact)
+          controls(spacing: tight ? 4 : 14, compactTransport: short)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .layoutPriority(1)
       }
       .frame(maxWidth: 520)
       .padding(.horizontal, 28)
-      .padding(.bottom, compact ? 8 : 20)
+      .padding(.bottom, tight ? 8 : 20)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
@@ -205,16 +208,19 @@ struct NowPlayingScreen: View {
     .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
   }
 
-  private func controls(compact: Bool) -> some View {
-    VStack(spacing: compact ? 4 : 14) {
+  /// The controls keep their height. The heading, and then the artwork, give way to them.
+  private func controls(spacing: CGFloat, compactTransport: Bool) -> some View {
+    VStack(spacing: spacing) {
       PlaybackScrubber()
-      PlaybackTransport(compact: compact)
+      PlaybackTransport(compact: compactTransport)
       SystemVolumeControl()
       PlayerToolbar(
         showTranscript: { panel = .transcript },
         showGain: { panel = .gain },
         showQueue: { panel = .queue })
     }
+    .fixedSize(horizontal: false, vertical: true)
+    .layoutPriority(1)
   }
 
   private func episodeHeading(_ episode: Episode) -> some View {
@@ -224,17 +230,23 @@ struct NowPlayingScreen: View {
       } else {
         nil
       }
+    // At accessibility sizes the titles take more lines, from the artwork's room, so the
+    // episode stays recognizable. The title has the room first. Past Accessibility 3 they
+    // stop growing: larger, a compact screen fits only a few words of them.
+    let large = dynamicTypeSize.isAccessibilitySize
     return HStack(alignment: .center, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         Text(episode.title)
           .font(.title3.weight(.semibold))
-          .lineLimit(2)
+          .lineLimit(large ? 6 : 2)
+          .layoutPriority(1)
           .accessibilityAddTraits(.isHeader)
         Text([episode.showTitle, playlist].compactMap { $0 }.joined(separator: " · "))
           .font(.body)
           .foregroundStyle(.white.opacity(0.65))
-          .lineLimit(1)
+          .lineLimit(large ? 2 : 1)
       }
+      .dynamicTypeSize(...DynamicTypeSize.accessibility3)
       .frame(maxWidth: .infinity, alignment: .leading)
 
       Menu {
@@ -242,6 +254,8 @@ struct NowPlayingScreen: View {
       } label: {
         Image(systemName: "ellipsis")
           .font(.body.weight(.bold))
+          // Stays inside its circle at any text size.
+          .dynamicTypeSize(...DynamicTypeSize.xxLarge)
           .frame(width: 30, height: 30)
           .background(.white.opacity(0.18), in: .circle)
           .frame(width: 44, height: 44)
@@ -250,7 +264,6 @@ struct NowPlayingScreen: View {
       .buttonStyle(.plain)
       .accessibilityLabel("Episode Options")
     }
-    .fixedSize(horizontal: false, vertical: true)
   }
 
   @ViewBuilder

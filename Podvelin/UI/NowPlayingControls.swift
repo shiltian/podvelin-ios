@@ -174,8 +174,11 @@ struct RateMenu: View {
         }
       }
     } label: {
+      // One line at any text size, in the toolbar's narrowest space.
       Text(PodvelinStyle.rate(playback.rate))
         .font(.subheadline.weight(.semibold).monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
         .padding(.horizontal, 8)
         .frame(minWidth: 44, minHeight: 28)
         .overlay(
