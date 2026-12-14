@@ -12,8 +12,10 @@ struct PlaybackScrubber: View {
     VStack(spacing: 0) {
       if duration.isFinite && duration > 0 {
         Slider(
+          // Reads the drag and the player as they are now, not as this view last drew them:
+          // with a value from then, a drag can end without the slider reporting it.
           value: Binding(
-            get: { min(max(elapsed, 0), duration) },
+            get: { min(max(draft ?? model.playback.position, 0), duration) },
             set: {
               if draft == nil {
                 model.playback.seek(to: $0)
