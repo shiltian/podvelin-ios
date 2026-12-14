@@ -146,8 +146,8 @@ struct EpisodeRowControls: View {
 }
 
 /// What a row's play control shows for its target: its state, and the time left, or how far
-/// it played when the length isn't known.
-private struct EpisodePlaybackStatus {
+/// it played when the length isn't known. The Episode page shows the same for its play button.
+struct EpisodePlaybackStatus {
   let state: PlaybackController.ControlState
   let position: Double
   let duration: Double?
@@ -157,7 +157,7 @@ private struct EpisodePlaybackStatus {
   @MainActor init(episode: Episode, target: PlaybackTarget, playback: PlaybackController) {
     let current = playback.isLoaded(target)
     let position = playback.position(of: target)
-    let duration = current && playback.duration > 0 ? playback.duration : episode.knownDuration
+    let duration = Self.duration(of: episode, target: target, playback: playback)
     state = playback.controlState(for: target)
     played = !current && position == 0 && episode.isPlayed
     time =
@@ -165,6 +165,15 @@ private struct EpisodePlaybackStatus {
       ?? (position > 0 ? PodvelinStyle.time(position) : nil)
     self.position = position
     self.duration = duration
+  }
+
+  /// The length the time left goes by: the player's while it has the target, otherwise the
+  /// measured length, or the publisher's estimate before the episode has played. It doesn't
+  /// read the playing time, so a view showing only it isn't redrawn as that moves.
+  @MainActor static func duration(
+    of episode: Episode, target: PlaybackTarget, playback: PlaybackController
+  ) -> Double? {
+    playback.isLoaded(target) && playback.duration > 0 ? playback.duration : episode.knownDuration
   }
 
   var title: Text {

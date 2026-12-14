@@ -139,15 +139,20 @@ struct WaveMark: Shape {
 }
 
 struct EpisodeMetadata: View {
+  @Environment(PodvelinModel.self) private var model
   var episode: Episode
+  /// What the page's play button plays, whose length its rows show.
+  var target: PlaybackTarget
   var showTitle = false
 
   var body: some View {
+    let duration = EpisodePlaybackStatus.duration(
+      of: episode, target: target, playback: model.playback)
     Text(
       [
         showTitle ? episode.showTitle : nil,
         episode.publishedAt?.formatted(.dateTime.month(.abbreviated).day().year()),
-        episode.duration.flatMap { $0 > 0 ? PodvelinStyle.duration($0) : nil },
+        duration.map { PodvelinStyle.duration($0) },
       ].compactMap { $0 }.joined(separator: " · ")
     )
     .font(.footnote)

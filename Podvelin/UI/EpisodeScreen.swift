@@ -19,7 +19,7 @@ struct EpisodeScreen: View {
           showLink
           Text(episode.title).font(.largeTitle.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
-          EpisodeMetadata(episode: episode)
+          EpisodeMetadata(episode: episode, target: playTarget)
         }
 
         ViewThatFits(in: .horizontal) {
@@ -110,7 +110,7 @@ struct EpisodeScreen: View {
 
   @ViewBuilder
   private func actions(saved: Bool) -> some View {
-    EpisodePlayButton(target: playTarget)
+    EpisodePlayButton(episode: episode, target: playTarget)
 
     Button {
       model.perform { try model.library.toggleSave(episode) }
@@ -123,23 +123,47 @@ struct EpisodeScreen: View {
 }
 
 /// The Episode page's play button. It follows the player on its own, so the page around it,
-/// with its notes, isn't redrawn as the playing time moves.
+/// with its notes, isn't redrawn as the playing time moves. Where it resumes, it shows how
+/// far you are and the time left, as the episode's rows do for the same target.
 private struct EpisodePlayButton: View {
   @Environment(PodvelinModel.self) private var model
+  let episode: Episode
   let target: PlaybackTarget
 
   var body: some View {
+    let status = EpisodePlaybackStatus(episode: episode, target: target, playback: model.playback)
+    let idleTitle: LocalizedStringKey = status.position > 0 ? "Resume" : "Play Episode"
+    let progress = status.state == .retry ? nil : status.duration.map { status.position / $0 }
+    let action = PlaybackActionLabel(
+      state: status.state, idleTitle: idleTitle, spinnerTint: PodvelinStyle.onAccent)
     Button {
       model.playOrPause(target)
     } label: {
-      PlaybackActionLabel(
-        state: model.playback.controlState(for: target),
-        idleTitle: model.playback.position(of: target) > 0 ? "Resume" : "Play Episode",
-        spinnerTint: PodvelinStyle.onAccent
-      )
-      .foregroundStyle(PodvelinStyle.onAccent)
+      if status.position > 0, let progress, let time = status.time {
+        let left = HStack(spacing: 10) {
+          ProgressView(value: min(progress, 1))
+            .progressViewStyle(.linear)
+            .tint(PodvelinStyle.onAccent)
+            .frame(width: 36)
+            .accessibilityHidden(true)
+          Text("\(time) left")
+            .monospacedDigit()
+        }
+        // On one line when it fits whole, so the page stacks its buttons rather than cut the
+        // title short; otherwise the time left goes under it.
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 10) { action; left }
+            .fixedSize()
+          VStack(alignment: .leading, spacing: 6) { action; left }
+        }
+        .foregroundStyle(PodvelinStyle.onAccent)
+      } else {
+        action.foregroundStyle(PodvelinStyle.onAccent)
+      }
     }
     .buttonStyle(.borderedProminent)
     .controlSize(.large)
+    .accessibilityLabel(Text(status.state.actionTitle(idle: idleTitle)))
+    .accessibilityValue(Text(verbatim: status.spokenStatus ?? ""))
   }
 }
