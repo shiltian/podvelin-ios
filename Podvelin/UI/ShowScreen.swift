@@ -144,10 +144,12 @@ private struct ShowPage: View {
 
   private var filter: EpisodeFilter { model.library.episodeFilter(for: show) }
 
+  /// As on Apple Podcasts, a search finds any of the show's episodes, whatever the filter.
   private var search: ShowEpisodeSearch {
-    ShowEpisodeSearch(
-      showID: show.id, order: order, filter: filter, inSequence: show.isSerial,
-      term: query.trimmingCharacters(in: .whitespacesAndNewlines))
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return ShowEpisodeSearch(
+      showID: show.id, order: order, filter: term.isEmpty ? filter : .all,
+      inSequence: show.isSerial, term: term)
   }
 
   private var content: some View {
