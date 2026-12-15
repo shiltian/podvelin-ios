@@ -229,11 +229,12 @@ extension Show {
     }
   }
 
-  /// Whether any of the show's settings differ from the app's, which the catalog keeps.
+  /// Whether any of the show's settings differ from the app's, or you chose which of its
+  /// episodes it lists, which the catalog keeps.
   var hasOwnSettings: Bool {
     displayOrder != nil || playbackOrder != nil || automaticDownloads != nil
       || removesPlayedDownloads != nil || notifiesAfter != nil || playbackRate != nil
-      || gain != nil || transcribesAutomatically != nil
+      || gain != nil || transcribesAutomatically != nil || chosenEpisodeFilter != nil
   }
 
   /// A record made for a show opened before its feed loaded, with nothing of its own yet.

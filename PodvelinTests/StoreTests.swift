@@ -184,6 +184,56 @@ struct StoreTests {
     #expect(remaining.count == 98)
   }
 
+  /// A filter you chose, All Episodes too, keeps an unfollowed show through cleanup, so following
+  /// it again after a relaunch lists what you chose. A show with no filter chosen still leaves,
+  /// and once followed again lists its unplayed episodes, as newly followed shows do.
+  @Test func pruningKeepsChosenEpisodeFilters() async throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    let preferences = AppPreferences(
+      defaults: UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!)
+    func metadata(_ id: String) -> PodcastShow {
+      PodcastShow(
+        id: id, title: id, author: "", summary: "",
+        feedURL: URL(string: "https://example.com/\(id).xml")!, artworkURL: nil)
+    }
+    let chosen = Dictionary(uniqueKeysWithValues: EpisodeFilter.allCases.map { ($0.rawValue, $0) })
+    let ids = Array(chosen.keys) + ["unfiltered"]
+    do {
+      let container = try PodvelinStore.makeContainer(at: url)
+      let context = container.mainContext
+      let library = Library(context: context, preferences: preferences)
+      let catalog = CatalogStore(context: context)
+      for id in ids {
+        let show = try #require(context.first(Show.withID(catalog.open(metadata(id)))))
+        _ = episode("\(id)-e1", in: show, context: context)
+        try library.toggleFollow(show)
+        if let filter = chosen[id] { try library.setEpisodeFilter(filter, for: show) }
+        try library.toggleFollow(show)
+        show.lastOpenedAt = Fixtures.date(daysAgo: 30)
+      }
+      for index in 0..<96 { _ = try catalog.open(metadata("recent\(index)")) }
+      try context.save()
+
+      try await catalog.prune()
+      let remaining = Set(try context.fetch(FetchDescriptor<Show>()).map(\.id))
+      #expect(remaining.isSuperset(of: chosen.keys))
+      #expect(!remaining.contains("unfiltered"))
+    }
+
+    let container = try PodvelinStore.makeContainer(at: url)
+    let context = container.mainContext
+    let library = Library(context: context, preferences: preferences)
+    let catalog = CatalogStore(context: context)
+    for id in ids {
+      let show = try #require(context.first(Show.withID(catalog.open(metadata(id)))))
+      try library.toggleFollow(show)
+      #expect(library.episodeFilter(for: show) == (chosen[id] ?? .unplayed), "\(id)")
+    }
+  }
+
   /// Steady listening writes the episode, which lists of episodes observe, only on its first
   /// periodic save. A relaunch applies the later checkpoints to the episode too.
   @Test func steadyListeningWritesTheEpisodeOnce() throws {
@@ -612,8 +662,8 @@ struct StoreTests {
     #expect(try filter("browsed") == .unplayed)
   }
 
-  /// A show's page lists the episodes you last filtered it to. The filter is how you look at the
-  /// show, not a setting of its own, so it doesn't keep an unfollowed show stored.
+  /// A show's page lists the episodes you last filtered it to, which, like its settings, keeps
+  /// an unfollowed show stored.
   @Test func showsRememberTheirEpisodeFilters() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
     let show = Show(Fixtures.show)
@@ -626,7 +676,7 @@ struct StoreTests {
 
     try library.setEpisodeFilter(.downloaded, for: show)
     let stored = try #require(ModelContext(container).first(Show.withID(show.id)))
-    #expect(library.episodeFilter(for: stored) == .downloaded && !show.hasOwnSettings)
+    #expect(library.episodeFilter(for: stored) == .downloaded && show.hasOwnSettings)
   }
 
   /// As on Apple Podcasts, a show you follow lists its unplayed episodes until you choose a
