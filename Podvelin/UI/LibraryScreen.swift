@@ -222,9 +222,8 @@ struct DownloadStatusLabel: View {
         }
       }
     case .available:
-      Label("Downloaded", systemImage: "checkmark.circle.fill")
-        .font(.footnote)
-        .foregroundStyle(PodvelinStyle.accent)
+      // The row shows it.
+      EmptyView()
     case .failed:
       VStack(alignment: .leading, spacing: 7) {
         DownloadFailureReason(download: download)

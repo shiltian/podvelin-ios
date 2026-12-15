@@ -272,7 +272,8 @@ private struct EpisodeRowAccessibility: ViewModifier {
       let status = EpisodePlaybackStatus(episode: episode, target: target, playback: model.playback)
       let details = [
         episode.numberLabel, episode.publishedAt.map { PodvelinStyle.releaseDate($0) }, source,
-        status.spokenStatus, episode.summary.isEmpty ? nil : episode.summary,
+        status.spokenStatus, episode.isDownloaded ? String(localized: "Downloaded") : nil,
+        episode.summary.isEmpty ? nil : episode.summary,
       ]
       content
         .accessibilityElement(children: .ignore)
@@ -295,7 +296,8 @@ private struct EpisodeRowAccessibility: ViewModifier {
 }
 
 /// Downloads the episode, as on Apple Podcasts: a download button until it's on the device,
-/// and while it downloads, its progress around a button that stops it.
+/// while it downloads, its progress around a button that stops it, and once it's here, the
+/// mark the Episode page shows for it, which offers Remove Download.
 private struct EpisodeDownloadButton: View {
   @Environment(PodvelinModel.self) private var model
   let episode: Episode
@@ -304,7 +306,15 @@ private struct EpisodeDownloadButton: View {
     let download = episode.download
     switch download?.status {
     case .available:
-      EmptyView()
+      Menu {
+        DownloadAction(episode: episode)
+      } label: {
+        Image(systemName: "checkmark.circle")
+          .frame(minWidth: 36, minHeight: 44)
+          .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Downloaded")
     case .transferring:
       if let download {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
@@ -313,7 +323,7 @@ private struct EpisodeDownloadButton: View {
             model.removeDownload(download)
           } label: {
             DownloadProgressRing(progress: progress)
-              .frame(width: 36, height: 44)
+              .frame(minWidth: 36, minHeight: 44)
               .contentShape(.rect)
           }
           .buttonStyle(.plain)
@@ -327,7 +337,7 @@ private struct EpisodeDownloadButton: View {
         model.download(episode)
       } label: {
         Image(systemName: "arrow.down.circle.fill")
-          .frame(width: 36, height: 44)
+          .frame(minWidth: 36, minHeight: 44)
           .contentShape(.rect)
       }
       .buttonStyle(.plain)
