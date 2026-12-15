@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
 
+/// What plays next, named as on Apple Podcasts: Queue holds the episodes you chose with Play
+/// Next and Add to Queue, which play first, and Continue Playing what the show or playlist
+/// plays after them.
 struct QueueScreen: View {
   @Environment(PodvelinModel.self) private var model
   @Environment(\.dismiss) private var dismiss
@@ -34,7 +37,7 @@ struct QueueScreen: View {
               }
           } header: {
             HStack {
-              Text("Added to Queue")
+              Text("Queue")
               Spacer()
               Button("Clear", action: model.playback.clearQueue)
                 .font(.subheadline)
@@ -43,7 +46,7 @@ struct QueueScreen: View {
           }
         }
         if !next.isEmpty {
-          Section("Up Next") {
+          Section("Continue Playing") {
             ForEach(next, id: \.id) { ContinuationRow(reference: $0) }
           }
         }
