@@ -63,6 +63,23 @@ struct PlaybackScrubber: View {
   }
 }
 
+/// Why the episode stopped or didn't start, where it reads with the control that tries
+/// again. It goes once the episode plays or another takes its place.
+struct PlaybackIssueStatus: View {
+  @Environment(PodvelinModel.self) private var model
+
+  var body: some View {
+    if let message = model.playback.errorMessage {
+      Label(message, systemImage: "exclamationmark.circle")
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(.white.opacity(0.85))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+    }
+  }
+}
+
 /// Skip back, play or pause, and skip forward as plain glyphs, like the system players.
 struct PlaybackTransport: View {
   @Environment(PodvelinModel.self) private var model

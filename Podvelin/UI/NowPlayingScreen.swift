@@ -71,7 +71,6 @@ struct NowPlayingScreen: View {
   @State private var panel: Panel?
   /// The color of the artwork the player showed last.
   @State private var artworkTint: Color?
-  @State private var showsPlaybackIssue = false
   let closePlayer: () -> Void
 
   private enum Panel: String, Identifiable {
@@ -99,12 +98,6 @@ struct NowPlayingScreen: View {
     .tint(.white)
     .preferredColorScheme(.dark)
     .accessibilityAction(.escape, closePlayer)
-    .alert("Playback Issue", isPresented: $showsPlaybackIssue) {
-      Button("Try Again") { model.playback.retry() }
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(model.playback.errorMessage ?? "")
-    }
     .podvelinIssueAlert(enabled: panel == nil && model.sheet == nil)
     .podvelinSheets(presenting: true)
     .sheet(item: $panel) { panel in
@@ -212,6 +205,7 @@ struct NowPlayingScreen: View {
   private func controls(spacing: CGFloat, compactTransport: Bool) -> some View {
     VStack(spacing: spacing) {
       PlaybackScrubber()
+      PlaybackIssueStatus()
       PlaybackTransport(compact: compactTransport)
       SystemVolumeControl()
       PlayerToolbar(
@@ -268,11 +262,6 @@ struct NowPlayingScreen: View {
 
   @ViewBuilder
   private func nowPlayingMenu(_ episode: Episode) -> some View {
-    if model.playback.errorMessage != nil {
-      Button("Playback Issue", systemImage: "exclamationmark.circle") {
-        showsPlaybackIssue = true
-      }
-    }
     if episode.isVideo {
       Button("Watch Video", systemImage: "play.rectangle") { panel = .video }
     }
