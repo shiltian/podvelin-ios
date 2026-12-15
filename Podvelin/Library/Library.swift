@@ -51,13 +51,16 @@ final class Library {
     }
   }
 
-  /// Which of the show's episodes its page lists, remembered as Apple Podcasts does.
+  /// Which of the show's episodes its page lists: the filter you chose, remembered as Apple
+  /// Podcasts does, or else, as there, a followed show's unplayed episodes. A show you don't
+  /// follow lists them all.
   func episodeFilter(for show: Show) -> EpisodeFilter {
-    show.episodeFilter ?? .all
+    show.chosenEpisodeFilter ?? (show.isFollowed ? .unplayed : .all)
   }
 
+  /// Remembers a filter you chose, All Episodes too, so it outlasts following and unfollowing.
   func setEpisodeFilter(_ filter: EpisodeFilter, for show: Show) throws {
-    try commit { show.episodeFilter = filter == .all ? nil : filter }
+    try commit { show.chosenEpisodeFilter = filter }
   }
 
   func clearOrders(for show: Show) throws {

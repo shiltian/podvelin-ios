@@ -8,7 +8,7 @@ enum PodvelinStore {
   }
 
   /// The schema the app stores with.
-  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV7.self) }
+  static var schema: Schema { Schema(versionedSchema: PodvelinSchemaV8.self) }
 
   static func makeContainer(inMemory: Bool = false, at url: URL = url) throws -> ModelContainer {
     let schema = schema
@@ -55,7 +55,7 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
   static var schemas: [any VersionedSchema.Type] {
     [
       PodvelinSchemaV1.self, PodvelinSchemaV2.self, PodvelinSchemaV3.self, PodvelinSchemaV4.self,
-      PodvelinSchemaV5.self, PodvelinSchemaV6.self, PodvelinSchemaV7.self,
+      PodvelinSchemaV5.self, PodvelinSchemaV6.self, PodvelinSchemaV7.self, PodvelinSchemaV8.self,
     ]
   }
   static var stages: [MigrationStage] {
@@ -66,6 +66,7 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
       languages,
       .lightweight(fromVersion: PodvelinSchemaV5.self, toVersion: PodvelinSchemaV6.self),
       .lightweight(fromVersion: PodvelinSchemaV6.self, toVersion: PodvelinSchemaV7.self),
+      chosenFilters,
     ]
   }
 
@@ -88,6 +89,22 @@ enum PodvelinMigrationPlan: SchemaMigrationPlan {
         context.insert(PodvelinSchemaV3.UpNextRecord(items: queued.withLock { $0 }))
         try context.save()
         queued.withLock { $0 = [] }
+      })
+  }
+
+  /// Followed shows keep listing what they listed: earlier versions stored All Episodes as no
+  /// filter, which now lists a followed show's unplayed episodes. Other shows list all of
+  /// theirs either way, and once followed, their unplayed ones, as newly followed shows do.
+  private static var chosenFilters: MigrationStage {
+    .custom(
+      fromVersion: PodvelinSchemaV7.self, toVersion: PodvelinSchemaV8.self, willMigrate: nil,
+      didMigrate: { context in
+        let followed = FetchDescriptor<PodvelinSchemaV8.Show>(
+          predicate: #Predicate { $0.followedAt != nil })
+        for show in try context.fetch(followed) where show.chosenEpisodeFilter == nil {
+          show.chosenEpisodeFilter = .all
+        }
+        try context.save()
       })
   }
 

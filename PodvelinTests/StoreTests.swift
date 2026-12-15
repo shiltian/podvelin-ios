@@ -20,7 +20,7 @@ struct StoreTests {
     let context = ModelContext(container)
     let show = Show(Fixtures.show)
     show.displayOrder = .oldest
-    show.episodeFilter = .unplayed
+    show.chosenEpisodeFilter = .unplayed
     show.automaticDownloads = AutomaticDownloadRule(policy: .latestTwo, enabledAt: .distantPast)
     context.insert(show)
     let metadata = Fixtures.episode("e1", published: .now)
@@ -51,7 +51,7 @@ struct StoreTests {
     let fresh = ModelContext(container)
     let storedShow = try #require(try fresh.fetch(FetchDescriptor<Show>()).first)
     #expect(storedShow.displayOrder == .oldest)
-    #expect(storedShow.episodeFilter == .unplayed)
+    #expect(storedShow.chosenEpisodeFilter == .unplayed)
     #expect(storedShow.automaticDownloads?.policy == .latestTwo)
     let storedEpisode = try #require(fresh.first(Episode.stored(of: storedShow.id)))
     #expect(storedEpisode.transcriptSources.first?.language == "en")
@@ -429,6 +429,7 @@ struct StoreTests {
     #expect(try checksum(PodvelinSchemaV5.self) == "Ky+W6ZGuQfsDHZG3EsTYd/bqmgYycKUKhIGMh40iUnU=")
     #expect(try checksum(PodvelinSchemaV6.self) == "d6WCKu+xHylLgftl+Y/A4t/IDcKlA7RXulYoK5evK5k=")
     #expect(try checksum(PodvelinSchemaV7.self) == "klhIubBl3hwUbb+mcbUM4bwpn9shbey0khUOljQgvtc=")
+    #expect(try checksum(PodvelinSchemaV8.self) == "pw92MJTh9sm4Bv/4UC73EMkzInIJsevK+5lznNGRhc4=")
   }
 
   /// A store saved before the show index takes it on, so a show's newest episodes are read
@@ -563,8 +564,52 @@ struct StoreTests {
     let container = try PodvelinStore.makeContainer(at: url)
     let context = ModelContext(container)
     let show = try #require(context.first(FetchDescriptor<Show>()))
-    #expect(show.isFollowed && show.displayOrder == .oldest && show.episodeFilter == nil)
+    #expect(show.isFollowed && show.displayOrder == .oldest && show.chosenEpisodeFilter == .all)
     #expect(show.listedEpisodes.map(\.progress) == [42])
+  }
+
+  /// A store saved while All Episodes was stored as no filter opens with its followed shows
+  /// listing what they did. Other shows list all their episodes until followed, then their
+  /// unplayed ones, as newly followed shows do.
+  @Test func storeFromThePreviousSchemaKeepsWhatFollowedShowsList() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "Podvelin.store")
+    func show(_ id: String) -> PodcastShow {
+      PodcastShow(
+        id: id, title: id, author: "", summary: "",
+        feedURL: URL(string: "https://example.com/\(id).xml")!, artworkURL: nil)
+    }
+    do {
+      let schema = Schema(versionedSchema: PodvelinSchemaV7.self)
+      let previous = try ModelContainer(
+        for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+      let context = ModelContext(previous)
+      for (id, followed, filter) in [
+        ("all", true, nil), ("downloaded", true, .downloaded), ("browsed", false, nil),
+      ] as [(String, Bool, EpisodeFilter?)] {
+        let stored = PodvelinSchemaV7.Show(show(id))
+        stored.followedAt = followed ? .now : nil
+        stored.episodeFilter = filter
+        context.insert(stored)
+      }
+      try context.save()
+    }
+
+    let container = try PodvelinStore.makeContainer(at: url)
+    let library = Library(
+      context: container.mainContext,
+      preferences: AppPreferences(
+        defaults: UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!))
+    func filter(_ id: String) throws -> EpisodeFilter {
+      try library.episodeFilter(for: #require(container.mainContext.first(Show.withID(id))))
+    }
+    #expect(try filter("all") == .all)
+    #expect(try filter("downloaded") == .downloaded)
+    #expect(try filter("browsed") == .all)
+    try library.toggleFollow(#require(container.mainContext.first(Show.withID("browsed"))))
+    #expect(try filter("browsed") == .unplayed)
   }
 
   /// A show's page lists the episodes you last filtered it to. The filter is how you look at the
@@ -582,8 +627,28 @@ struct StoreTests {
     try library.setEpisodeFilter(.downloaded, for: show)
     let stored = try #require(ModelContext(container).first(Show.withID(show.id)))
     #expect(library.episodeFilter(for: stored) == .downloaded && !show.hasOwnSettings)
+  }
+
+  /// As on Apple Podcasts, a show you follow lists its unplayed episodes until you choose a
+  /// filter. One you chose, All Episodes too, stays when you unfollow and follow again.
+  @Test func followedShowsListUnplayedEpisodesUntilYouChoose() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let show = Show(Fixtures.show)
+    container.mainContext.insert(show)
+    let library = Library(
+      context: container.mainContext,
+      preferences: AppPreferences(
+        defaults: UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!))
+    try library.toggleFollow(show)
+    #expect(library.episodeFilter(for: show) == .unplayed)
+    try library.toggleFollow(show)
+    #expect(library.episodeFilter(for: show) == .all)
+
+    try library.toggleFollow(show)
     try library.setEpisodeFilter(.all, for: show)
-    #expect(show.episodeFilter == nil)
+    try library.toggleFollow(show)
+    try library.toggleFollow(show)
+    #expect(library.episodeFilter(for: show) == .all && show.isFollowed)
   }
 
   /// A show's episodes are transcribed as they play only if the show, or else the app, says so.
