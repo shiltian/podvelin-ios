@@ -3,70 +3,57 @@ import UIKit
 
 /// What plays next, named as on Apple Podcasts: Queue holds the episodes you chose with Play
 /// Next and Add to Queue, which play first, and Continue Playing what the show or playlist
-/// plays after them.
-struct QueueScreen: View {
+/// plays after them. Now Playing shows it in place of the artwork, above its controls.
+struct QueueList: View {
   @Environment(PodvelinModel.self) private var model
-  @Environment(\.dismiss) private var dismiss
+  @State private var editMode = EditMode.inactive
 
   var body: some View {
     let manual = model.playback.queue.queuedItems
     let next = model.playback.queue.continuation
 
-    NavigationStack {
-      List {
-        if let episode = model.playback.currentEpisode {
-          Section {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(episode.title).font(.headline)
-              Text(model.contextName(model.playback.context) ?? episode.showTitle)
-                .font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 4)
-          } header: {
-            Text("Now Playing")
-          }
-        }
-        if !manual.isEmpty {
-          Section {
-            ForEach(manual) { QueueRow(item: $0) }
-              .onMove(perform: model.playback.moveQueueItems)
-              .onDelete { offsets in
-                for offset in offsets {
-                  model.playback.removeQueueItem(manual[offset].id)
-                }
+    List {
+      if !manual.isEmpty {
+        Section {
+          ForEach(manual) { QueueRow(item: $0) }
+            .onMove(perform: model.playback.moveQueueItems)
+            .onDelete { offsets in
+              for offset in offsets {
+                model.playback.removeQueueItem(manual[offset].id)
               }
-          } header: {
-            HStack {
-              Text("Queue")
-              Spacer()
-              Button("Clear", action: model.playback.clearQueue)
-                .font(.subheadline)
-                .accessibilityLabel("Clear Queue")
             }
+            .listRowBackground(Color.clear)
+        } header: {
+          HStack {
+            Text("Queue")
+            Spacer()
+            EditButton()
+            Button("Clear", action: model.playback.clearQueue)
+              .accessibilityLabel("Clear Queue")
           }
         }
-        if !next.isEmpty {
-          Section("Continue Playing") {
-            ForEach(next, id: \.id) { ContinuationRow(reference: $0) }
-          }
-        }
-        if manual.isEmpty && next.isEmpty {
-          ContentUnavailableView(
-            "Queue Is Empty", systemImage: "list.bullet",
-            description: Text("Add episodes using Play Next or Add to Queue.")
-          )
+      }
+      if !next.isEmpty {
+        Section("Continue Playing") {
+          ForEach(next, id: \.id) { ContinuationRow(reference: $0) }
+            .listRowBackground(Color.clear)
         }
       }
-      .navigationTitle("Queue")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if !manual.isEmpty {
-          ToolbarItem(placement: .topBarLeading) { EditButton() }
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }
-        }
+      if manual.isEmpty && next.isEmpty {
+        ContentUnavailableView(
+          "Queue Is Empty", systemImage: "list.bullet",
+          description: Text("Add episodes using Play Next or Add to Queue.")
+        )
+        .listRowBackground(Color.clear)
       }
+    }
+    .listStyle(.plain)
+    .scrollContentBackground(.hidden)
+    // Larger, a section heading alone fills the room the player's controls leave it.
+    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    .environment(\.editMode, $editMode)
+    .onChange(of: manual.isEmpty) { _, empty in
+      if empty { editMode = .inactive }
     }
   }
 }

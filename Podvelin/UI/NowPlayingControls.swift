@@ -128,11 +128,14 @@ struct PlaybackTransport: View {
 }
 
 /// Speed, transcript, output, sleep timer, gain, and queue in one row of borderless tools.
+/// Queue shows and hides the queue, and is highlighted while it shows.
 struct PlayerToolbar: View {
   @Environment(PodvelinModel.self) private var model
   let showTranscript: () -> Void
   let showGain: () -> Void
-  let showQueue: () -> Void
+  let showsQueue: Bool
+  let toggleQueue: () -> Void
+  private static let iconColor = Color.white.opacity(0.75)
 
   var body: some View {
     let gain = model.playback.gain
@@ -155,11 +158,21 @@ struct PlayerToolbar: View {
       .accessibilityLabel("Gain")
       .accessibilityValue(gainAvailable ? Text(PodvelinStyle.gain(gain)) : Text("Unavailable"))
       .frame(maxWidth: .infinity)
-      tool("Queue", systemImage: "list.bullet", action: showQueue)
+      Button(action: toggleQueue) {
+        Image(systemName: "list.bullet")
+          .foregroundStyle(showsQueue ? .black : Self.iconColor)
+          .frame(width: 36, height: 36)
+          .background(showsQueue ? .white : .clear, in: .rect(cornerRadius: 9))
+          .frame(width: 44, height: 44)
+          .contentShape(.rect)
+      }
+      .accessibilityLabel("Queue")
+      .accessibilityAddTraits(showsQueue ? .isSelected : [])
+      .frame(maxWidth: .infinity)
     }
     .font(.title3.weight(.medium))
     .buttonStyle(.plain)
-    .foregroundStyle(.white.opacity(0.75))
+    .foregroundStyle(Self.iconColor)
     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
 

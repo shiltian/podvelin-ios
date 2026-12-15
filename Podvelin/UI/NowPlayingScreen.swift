@@ -71,10 +71,12 @@ struct NowPlayingScreen: View {
   @State private var panel: Panel?
   /// The color of the artwork the player showed last.
   @State private var artworkTint: Color?
+  /// Whether the queue takes the artwork's place, as on Apple Podcasts.
+  @State private var showsQueue = false
   let closePlayer: () -> Void
 
   private enum Panel: String, Identifiable {
-    case queue, gain, transcript, video
+    case gain, transcript, video
 
     var id: Self { self }
   }
@@ -102,8 +104,6 @@ struct NowPlayingScreen: View {
     .podvelinSheets(presenting: true)
     .sheet(item: $panel) { panel in
       switch panel {
-      case .queue:
-        QueueScreen()
       case .gain:
         GainScreen()
       case .transcript:
@@ -142,10 +142,17 @@ struct NowPlayingScreen: View {
   private func playerLayout(_ episode: Episode, available: CGSize) -> some View {
     if available.width > available.height {
       HStack(spacing: 32) {
-        // As wide as the space is tall, less the vertical padding. A layout pass during
-        // presentation can report almost no height.
-        artworkStage(episode)
-          .frame(maxWidth: max(0, min(available.height - 16, available.width * 0.42)))
+        if showsQueue {
+          QueueList()
+            .frame(maxWidth: available.width * 0.45)
+            .transition(.opacity)
+        } else {
+          // As wide as the space is tall, less the vertical padding. A layout pass during
+          // presentation can report almost no height.
+          artworkStage(episode)
+            .frame(maxWidth: max(0, min(available.height - 16, available.width * 0.42)))
+            .transition(.opacity)
+        }
         VStack(spacing: 8) {
           episodeHeading(episode)
           controls(spacing: 4, compactTransport: true)
@@ -157,13 +164,24 @@ struct NowPlayingScreen: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       // A short screen draws the transport smaller. Larger text takes its room from the
-      // spacing and the artwork instead, so play, pause, and skip keep their size.
+      // spacing and the artwork instead, so play, pause, and skip keep their size. The queue
+      // takes the artwork's place, and gives way to the controls the same way, scrolling
+      // above them.
       let short = available.height < 600
       let tight = short || dynamicTypeSize.isAccessibilitySize
       VStack(spacing: tight ? 12 : 24) {
-        artworkStage(episode)
+        if showsQueue {
+          VStack(spacing: tight ? 8 : 12) {
+            queueHeading(episode)
+            QueueList()
+          }
+          .transition(.opacity)
+        } else {
+          artworkStage(episode)
+            .transition(.opacity)
+        }
         VStack(spacing: tight ? 8 : 18) {
-          episodeHeading(episode)
+          if !showsQueue { episodeHeading(episode) }
           controls(spacing: tight ? 4 : 14, compactTransport: short)
         }
         .layoutPriority(1)
@@ -201,6 +219,17 @@ struct NowPlayingScreen: View {
     .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
   }
 
+  /// While the queue shows, the episode stays in view above it, its artwork small.
+  private func queueHeading(_ episode: Episode) -> some View {
+    HStack(spacing: 12) {
+      if !dynamicTypeSize.isAccessibilitySize {
+        PodcastArtwork(
+          url: episode.effectiveArtworkURL, title: episode.showTitle, size: 56, corner: 6)
+      }
+      episodeHeading(episode)
+    }
+  }
+
   /// The controls keep their height. The heading, and then the artwork, give way to them.
   private func controls(spacing: CGFloat, compactTransport: Bool) -> some View {
     VStack(spacing: spacing) {
@@ -211,7 +240,10 @@ struct NowPlayingScreen: View {
       PlayerToolbar(
         showTranscript: { panel = .transcript },
         showGain: { panel = .gain },
-        showQueue: { panel = .queue })
+        showsQueue: showsQueue,
+        toggleQueue: {
+          withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { showsQueue.toggle() }
+        })
     }
     .fixedSize(horizontal: false, vertical: true)
     .layoutPriority(1)
