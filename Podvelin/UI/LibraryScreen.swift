@@ -227,12 +227,7 @@ struct DownloadStatusLabel: View {
         .foregroundStyle(PodvelinStyle.accent)
     case .failed:
       VStack(alignment: .leading, spacing: 7) {
-        Label(
-          download.failureReason ?? String(localized: "The download didn’t finish."),
-          systemImage: "exclamationmark.circle"
-        )
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        DownloadFailureReason(download: download)
         if let episode = download.episode {
           Button("Retry Download") { model.download(episode) }
             .buttonStyle(.borderless)
@@ -240,6 +235,20 @@ struct DownloadStatusLabel: View {
         }
       }
     }
+  }
+}
+
+/// Why a download failed.
+struct DownloadFailureReason: View {
+  let download: Download
+
+  var body: some View {
+    Label(
+      download.failureReason ?? String(localized: "The download didn’t finish."),
+      systemImage: "exclamationmark.circle"
+    )
+    .font(.footnote)
+    .foregroundStyle(.secondary)
   }
 }
 

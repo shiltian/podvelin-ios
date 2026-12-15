@@ -22,13 +22,17 @@ struct EpisodeScreen: View {
           EpisodeMetadata(episode: episode, target: playTarget)
         }
 
-        ViewThatFits(in: .horizontal) {
-          HStack { actions(saved: saved) }
-          VStack(alignment: .leading, spacing: 10) { actions(saved: saved) }
+        // Play on its own line, so it keeps its place as the download control's title changes.
+        VStack(alignment: .leading, spacing: 10) {
+          EpisodePlayButton(episode: episode, target: playTarget)
+          ViewThatFits(in: .horizontal) {
+            HStack { libraryActions(saved: saved) }
+            VStack(alignment: .leading, spacing: 10) { libraryActions(saved: saved) }
+          }
         }
 
-        if let download = episode.download {
-          DownloadStatusLabel(download: download)
+        if let download = episode.download, download.status == .failed {
+          DownloadFailureReason(download: download)
         }
         if model.offersTranscript(for: episode, hasDeviceCopy: hasDeviceTranscript) {
           Button {
@@ -109,13 +113,69 @@ struct EpisodeScreen: View {
   }
 
   @ViewBuilder
-  private func actions(saved: Bool) -> some View {
-    EpisodePlayButton(episode: episode, target: playTarget)
-
+  private func libraryActions(saved: Bool) -> some View {
     Button {
       model.perform { try model.library.toggleSave(episode) }
     } label: {
       Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
+    }
+    .buttonStyle(.bordered)
+    .controlSize(.large)
+
+    EpisodeDownloadControl(episode: episode)
+  }
+}
+
+/// The Episode page's download control, as on Apple Podcasts: it downloads the episode, shows
+/// the download's progress around a stop button, offers to remove the download once it's
+/// here, and to try again when it failed. Rows and menus offer the same.
+private struct EpisodeDownloadControl: View {
+  @Environment(PodvelinModel.self) private var model
+  let episode: Episode
+
+  var body: some View {
+    Group {
+      if let download = episode.download {
+        switch download.status {
+        case .transferring:
+          TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            let progress = model.downloads.progress(for: download)
+            Button {
+              model.removeDownload(download)
+            } label: {
+              Label {
+                Text("Downloading")
+              } icon: {
+                DownloadProgressRing(progress: progress)
+              }
+            }
+            .accessibilityLabel("Stop Downloading")
+            .accessibilityValue(
+              progress.map { Text($0, format: .percent.precision(.fractionLength(0))) } ?? Text(""))
+          }
+        case .available:
+          Menu {
+            Button("Remove Download", systemImage: "trash", role: .destructive) {
+              model.removeDownload(download)
+            }
+          } label: {
+            Label("Downloaded", systemImage: "checkmark.circle")
+          }
+          .menuStyle(.button)
+        case .failed:
+          Button {
+            model.download(episode)
+          } label: {
+            Label("Retry Download", systemImage: "arrow.clockwise")
+          }
+        }
+      } else {
+        Button {
+          model.download(episode)
+        } label: {
+          Label("Download", systemImage: "arrow.down.circle")
+        }
+      }
     }
     .buttonStyle(.bordered)
     .controlSize(.large)

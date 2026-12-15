@@ -338,7 +338,7 @@ private struct EpisodeDownloadButton: View {
 
 /// A download's progress as a ring around a stop square, as on Apple Podcasts. Until the
 /// download's size is known, a short arc turns instead.
-private struct DownloadProgressRing: View {
+struct DownloadProgressRing: View {
   @ScaledMetric(relativeTo: .body) private var diameter = 19.0
   let progress: Double?
 
