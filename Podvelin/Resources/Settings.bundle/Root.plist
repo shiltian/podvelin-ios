@@ -54,6 +54,16 @@
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 			<key>Title</key>
+			<string>Download When Saving</string>
+			<key>Key</key>
+			<string>downloadWhenSaving</string>
+			<key>DefaultValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>Title</key>
 			<string>Remove Played Downloads</string>
 			<key>Key</key>
 			<string>removePlayedDownloads</string>

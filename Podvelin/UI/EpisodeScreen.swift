@@ -115,7 +115,7 @@ struct EpisodeScreen: View {
   @ViewBuilder
   private func libraryActions(saved: Bool) -> some View {
     Button {
-      model.perform { try model.library.toggleSave(episode) }
+      model.toggleSave(episode)
     } label: {
       Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
     }

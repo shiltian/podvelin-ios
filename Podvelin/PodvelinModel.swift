@@ -432,6 +432,17 @@ final class PodvelinModel {
 
   // MARK: Downloads
 
+  /// Saves or unsaves an episode. Saving also downloads it, as on Apple Podcasts, unless
+  /// Download When Saving is off: as one you start, on any network. A download that's already
+  /// here or on its way is kept, and the episode stays saved when its download can't finish,
+  /// with the download to try again. An episode without a secure address is only saved.
+  func toggleSave(_ episode: Episode) {
+    guard perform({ try library.toggleSave(episode) }), episode.isSaved,
+      preferences.values.downloadsWhenSaving, episode.hasSecureAudio
+    else { return }
+    download(episode)
+  }
+
   func download(_ episode: Episode) {
     perform { try downloads.start(episode, pinned: playback.activeLocalURL) }
   }

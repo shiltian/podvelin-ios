@@ -28,10 +28,12 @@ final class AppPreferences {
     var showOrders = ShowOrders()
     var playlistOrders = EpisodeOrders.manual
     var transcribesAutomatically = false
+    /// Saving an episode also downloads it, as Apple Podcasts does by default.
+    var downloadsWhenSaving = true
   }
 
   private enum Key: String {
-    case automaticDownloads, removePlayedDownloads, allNewDownloadsSince
+    case automaticDownloads, removePlayedDownloads, allNewDownloadsSince, downloadWhenSaving
     case playbackSpeed, playbackGain
     case showDisplayOrder, showPlaybackOrder, playlistDisplayOrder, playlistPlaybackOrder
     case automaticTranscripts
@@ -82,7 +84,9 @@ final class AppPreferences {
         display: readOrder(.playlistDisplayOrder) ?? standard.playlistOrders.display,
         playback: readOrder(.playlistPlaybackOrder) ?? standard.playlistOrders.playback),
       transcribesAutomatically: defaults.object(forKey: Key.automaticTranscripts.rawValue) as? Bool
-        ?? standard.transcribesAutomatically)
+        ?? standard.transcribesAutomatically,
+      downloadsWhenSaving: defaults.object(forKey: Key.downloadWhenSaving.rawValue) as? Bool
+        ?? standard.downloadsWhenSaving)
     if updated != values { values = updated }
   }
 

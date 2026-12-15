@@ -29,11 +29,13 @@ struct AppPreferencesTests {
     defaults.set(1.5, forKey: "playbackSpeed")
     defaults.set("lastWeek", forKey: "automaticDownloads")
     defaults.set("oldest", forKey: "showPlaybackOrder")
+    defaults.set(false, forKey: "downloadWhenSaving")
     becomeActive()
 
     #expect(preferences.values.playbackRate == 1.5)
     #expect(preferences.values.downloads.automatic.policy == .lastWeek)
     #expect(preferences.values.showOrders.playback == .oldest)
+    #expect(!preferences.values.downloadsWhenSaving)
   }
 
   /// Settings → Apps → Podvelin shows the defaults the app uses.
@@ -60,6 +62,7 @@ struct AppPreferencesTests {
     #expect(shown["playlistDisplayOrder"] == standard.playlistOrders.display.rawValue)
     #expect(shown["playlistPlaybackOrder"] == standard.playlistOrders.playback.rawValue)
     #expect(shown["automaticTranscripts"] == "\(standard.transcribesAutomatically ? 1 : 0)")
+    #expect(shown["downloadWhenSaving"] == "\(standard.downloadsWhenSaving ? 1 : 0)")
   }
 
   @Test func boundsValuesOutsideTheSupportedRange() {

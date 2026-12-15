@@ -105,7 +105,7 @@ struct SaveEpisodeAction: View {
       episode.isSaved ? "Remove from Saved" : "Save Episode",
       systemImage: episode.isSaved ? "bookmark.slash" : "bookmark"
     ) {
-      model.perform { try model.library.toggleSave(episode) }
+      model.toggleSave(episode)
     }
   }
 }

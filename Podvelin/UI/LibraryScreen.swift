@@ -139,7 +139,7 @@ struct SavedEpisodesScreen: View {
           EpisodeCell(episode: episode)
             .swipeActions {
               Button("Unsave", systemImage: "bookmark.slash", role: .destructive) {
-                model.perform { try model.library.toggleSave(episode) }
+                model.toggleSave(episode)
               }
             }
         }
