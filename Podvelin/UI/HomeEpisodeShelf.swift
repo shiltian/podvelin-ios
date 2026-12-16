@@ -4,25 +4,29 @@ import SwiftUI
 enum HomeEpisodeScope: String {
   case newEpisodes = "home-new-episodes"
   case continuePlaying = "home-continue-playing"
+  case recentlyPlayed = "home-recently-played"
 
   var title: LocalizedStringKey {
     switch self {
     case .newEpisodes: "New Episodes"
     case .continuePlaying: "Continue Playing"
+    case .recentlyPlayed: "Recently Played"
     }
   }
 
+  /// Its page. Recently Played's is your listening history.
   var route: PodvelinRoute {
     switch self {
     case .newEpisodes: .newEpisodes
     case .continuePlaying: .continuePlaying
+    case .recentlyPlayed: .history
     }
   }
 
   func cardWidth(available: CGFloat, accessible: Bool) -> CGFloat {
     if accessible { return min(available, 420) }
     switch self {
-    case .newEpisodes: return min(272, available * 0.70)
+    case .newEpisodes, .recentlyPlayed: return min(272, available * 0.70)
     case .continuePlaying: return min(362, available * 0.90)
     }
   }
@@ -236,6 +240,8 @@ struct HomeEpisodeCollection: View {
             EpisodeCell(episode: continuation.episode, target: .continuation(continuation))
           }
         }
+      case .recentlyPlayed:
+        HistoryScreen()
       }
     }
     .listStyle(.plain)

@@ -6,9 +6,18 @@ struct HomeScreen: View {
   @Query(
     filter: #Predicate<Show> { $0.followedAt != nil }, sort: \Show.followedAt, order: .reverse)
   private var followed: [Show]
+  @Query(HomeScreen.recentlyPlayedQuery) private var recentlyPlayed: [Episode]
   /// The most episodes a shelf holds. Its page lists them all.
   private static let shelfLimit = 20
   let openSearch: () -> Void
+
+  /// Your listening history, the episodes you listened to most recently first, finished ones
+  /// too.
+  private static var recentlyPlayedQuery: FetchDescriptor<Episode> {
+    var history = LibraryQuery.history
+    history.fetchLimit = shelfLimit
+    return history
+  }
 
   var body: some View {
     let newEpisodes = model.newEpisodes.episodes(limit: Self.shelfLimit)
@@ -27,6 +36,11 @@ struct HomeScreen: View {
         if !continuations.isEmpty {
           HomeEpisodeShelf(scope: .continuePlaying, items: continuations) { continuation in
             HomeContinuationCard(continuation: continuation)
+          }
+        }
+        if !recentlyPlayed.isEmpty {
+          HomeEpisodeShelf(scope: .recentlyPlayed, items: recentlyPlayed) { episode in
+            HomeReleaseCard(episode: episode)
           }
         }
         if followed.isEmpty && continuations.isEmpty {
