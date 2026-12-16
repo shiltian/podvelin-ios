@@ -1,5 +1,6 @@
 import AVKit
 import SwiftUI
+import UIKit
 
 struct PlaybackScrubber: View {
   @Environment(PodvelinModel.self) private var model
@@ -219,14 +220,7 @@ struct RateMenu: View {
         .frame(minHeight: 44)
         .contentShape(.rect)
     }
-    // Ahead of the menu, so a swipe doesn't open it too.
-    .highPriorityGesture(
-      DragGesture(minimumDistance: 12).onEnded { drag in
-        let across = drag.translation.width
-        guard abs(across) > abs(drag.translation.height) else { return }
-        playback.adjustRate(faster: across > 0)
-      }
-    )
+    .gesture(SwipeAcross { playback.adjustRate(faster: $0) })
     .accessibilityLabel("Playback speed")
     .accessibilityValue(PodvelinStyle.rate(playback.rate))
     .accessibilityAdjustableAction { direction in
@@ -235,6 +229,55 @@ struct RateMenu: View {
       case .decrement: playback.adjustRate(faster: false)
       @unknown default: break
       }
+    }
+  }
+}
+
+/// A swipe across the speed button, which the menu waits on. A finger that rests a moment before
+/// it moves would otherwise open the menu, which no SwiftUI gesture can hold back.
+private struct SwipeAcross: UIGestureRecognizerRepresentable {
+  let swiped: (_ faster: Bool) -> Void
+
+  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+  func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+    let pan = UIPanGestureRecognizer()
+    pan.delegate = context.coordinator
+    return pan
+  }
+
+  func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+    // From where the finger landed: the pan's own translation starts only once it begins, by
+    // when a quick swipe has gone all the way.
+    let across = pan.location(in: nil).x - context.coordinator.landed.x
+    guard pan.state == .ended, across != 0 else { return }
+    swiped(across > 0)
+  }
+
+  final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    fileprivate var landed = CGPoint.zero
+
+    func gestureRecognizer(
+      _ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch
+    ) -> Bool {
+      if recognizer.numberOfTouches == 0 { landed = touch.location(in: nil) }
+      return true
+    }
+
+    // Only across: a drag up or down goes on to whatever else follows the finger.
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+      guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+      let moved = pan.translation(in: pan.view)
+      return abs(moved.x) > abs(moved.y)
+    }
+
+    // Everything else under the finger, the menu's press among it, waits until the touch is no
+    // swipe: a tap still opens the menu, and a held press does when it lifts.
+    func gestureRecognizer(
+      _ recognizer: UIGestureRecognizer,
+      shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+      true
     }
   }
 }
