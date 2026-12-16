@@ -436,6 +436,13 @@ final class PlaybackController {
     setRate(Self.rates.first { $0 > rate } ?? Self.rates[0])
   }
 
+  /// Moves to the next speed faster or slower, as a swipe across Now Playing's speed button
+  /// does, staying at the fastest and the slowest.
+  func adjustRate(faster: Bool) {
+    let next = faster ? Self.rates.first { $0 > rate } : Self.rates.last { $0 < rate }
+    if let next { setRate(next) }
+  }
+
   func setShowRate(_ value: Double?, for show: Show) {
     let bounded = value.map(Self.boundedRate)
     guard show.playbackRate != bounded else { return }

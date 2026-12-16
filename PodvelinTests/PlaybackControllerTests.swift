@@ -37,6 +37,37 @@ struct PlaybackControllerTests {
     #expect(playback.defaultRate == 1.25)
   }
 
+  /// Swiping across the speed moves it one speed either way, stops at the fastest and the
+  /// slowest, and changes the show's own speed when it has one.
+  @Test func swipingAdjustsTheSpeed() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let episode = Episode(Fixtures.episode("e1", published: .now), show: show)
+    context.insert(episode)
+    let playback = controller(
+      in: context, starting: [PlaybackEntry(episode: episode)], at: "e1",
+      as: .episode("e1"), position: 0)
+
+    playback.adjustRate(faster: true)
+    #expect(playback.rate == 1.25 && playback.defaultRate == 1.25)
+    playback.adjustRate(faster: false)
+    playback.adjustRate(faster: false)
+    #expect(playback.rate == 0.75 && playback.defaultRate == 0.75)
+    playback.adjustRate(faster: false)
+    playback.adjustRate(faster: false)
+    #expect(playback.rate == 0.5)
+
+    playback.setShowRate(2.5, for: show)
+    playback.adjustRate(faster: true)
+    playback.adjustRate(faster: true)
+    #expect(playback.rate == 3 && show.playbackRate == 3)
+    playback.adjustRate(faster: false)
+    #expect(playback.rate == 2.5 && show.playbackRate == 2.5)
+    #expect(playback.defaultRate == 0.5)
+  }
+
   /// Deleting the playing playlist but keeping listening keeps the episode as it was, on its
   /// own, with its sleep timer.
   @Test func keepListeningAfterDeletingThePlaylist() throws {

@@ -189,6 +189,8 @@ struct PlayerToolbar: View {
   }
 }
 
+/// Tapping the speed lists the speeds. Swiping across it, as on Apple Podcasts, moves it one
+/// speed: right faster, left slower.
 struct RateMenu: View {
   @Environment(PodvelinModel.self) private var model
 
@@ -217,8 +219,23 @@ struct RateMenu: View {
         .frame(minHeight: 44)
         .contentShape(.rect)
     }
+    // Ahead of the menu, so a swipe doesn't open it too.
+    .highPriorityGesture(
+      DragGesture(minimumDistance: 12).onEnded { drag in
+        let across = drag.translation.width
+        guard abs(across) > abs(drag.translation.height) else { return }
+        playback.adjustRate(faster: across > 0)
+      }
+    )
     .accessibilityLabel("Playback speed")
     .accessibilityValue(PodvelinStyle.rate(playback.rate))
+    .accessibilityAdjustableAction { direction in
+      switch direction {
+      case .increment: playback.adjustRate(faster: true)
+      case .decrement: playback.adjustRate(faster: false)
+      @unknown default: break
+      }
+    }
   }
 }
 
