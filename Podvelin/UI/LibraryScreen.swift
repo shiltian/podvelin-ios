@@ -14,6 +14,27 @@ enum LibraryQuery {
   static let downloads = FetchDescriptor<Download>(
     sortBy: [SortDescriptor(\.requestedAt, order: .reverse)])
   static let playlists = FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.createdAt)])
+
+  /// The shows Library → Shows → All lists, each once: those you follow, then those you
+  /// don't with an episode saved or downloaded, the most recently saved or downloaded first.
+  static func allShows(followed: [Show], saved: [Episode], downloads: [Download]) -> [Show] {
+    var others: [String: (show: Show, date: Date)] = [:]
+    func keep(_ show: Show?, at date: Date?) {
+      guard let show, !show.isFollowed, let date else { return }
+      if let kept = others[show.id], kept.date >= date { return }
+      others[show.id] = (show, date)
+    }
+    for episode in saved { keep(episode.show, at: episode.savedAt) }
+    for download in downloads where download.status == .available {
+      keep(download.episode?.show, at: download.requestedAt)
+    }
+    let rest = others.values.sorted {
+      $0.date != $1.date
+        ? $0.date > $1.date
+        : $0.show.title.localizedStandardCompare($1.show.title) == .orderedAscending
+    }
+    return followed + rest.map(\.show)
+  }
 }
 
 struct LibraryScreen: View {
@@ -98,17 +119,44 @@ private struct CollectionIcon: View {
   }
 }
 
-struct FollowedShowsScreen: View {
+/// As on Apple Podcasts, Followed lists the shows you follow, and All adds those you don't
+/// with an episode you saved or downloaded.
+struct ShowsScreen: View {
   @Environment(PodvelinModel.self) private var model
-  @Query(LibraryQuery.followedShows) private var shows: [Show]
+  @Query(LibraryQuery.followedShows) private var followed: [Show]
+  @Query(LibraryQuery.savedEpisodes) private var saved: [Episode]
+  @Query(LibraryQuery.downloads) private var downloads: [Download]
+  @SceneStorage("library-shows-scope") private var scope = Scope.followed
+
+  private enum Scope: String {
+    case followed, all
+  }
 
   var body: some View {
+    let shows =
+      scope == .followed
+      ? followed : LibraryQuery.allShows(followed: followed, saved: saved, downloads: downloads)
     LibraryCollection(title: "Shows") {
+      Picker("Shows", selection: $scope) {
+        Text("Followed").tag(Scope.followed)
+        Text("All").tag(Scope.all)
+      }
+      .pickerStyle(.segmented)
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+
       if shows.isEmpty {
-        ContentUnavailableView(
-          "No Followed Shows", systemImage: "waveform",
-          description: Text("Follow a podcast to find it here.")
-        )
+        if scope == .followed {
+          ContentUnavailableView(
+            "No Followed Shows", systemImage: "waveform",
+            description: Text("Follow a podcast to find it here.")
+          )
+        } else {
+          ContentUnavailableView(
+            "No Shows", systemImage: "waveform",
+            description: Text("Follow a podcast, or save or download an episode, to find it here.")
+          )
+        }
       } else {
         ForEach(shows) { show in
           ShowRow(show: show.metadata)

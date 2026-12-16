@@ -1328,6 +1328,68 @@ struct StoreTests {
     #expect(show.listedEpisodeCount == 4)
   }
 
+  /// Library → Shows → All lists the shows you follow, then each one you don't with an
+  /// episode saved or downloaded, once, most recently saved or downloaded first.
+  @Test func allShowsAddShowsWithSavedOrDownloadedEpisodes() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    func show(_ id: String, followed: Date? = nil) -> Show {
+      let show = Show(
+        PodcastShow(
+          id: id, title: id, author: "", summary: "",
+          feedURL: URL(string: "https://example.com/\(id).xml")!, artworkURL: nil))
+      show.followedAt = followed
+      context.insert(show)
+      return show
+    }
+    func episode(_ id: String, of show: Show) -> Episode {
+      let episode = Episode(Fixtures.episode(id), show: show)
+      context.insert(episode)
+      return episode
+    }
+    func download(_ episode: Episode, _ status: Download.Status, daysAgo: Double) {
+      let download = Download(episode: episode, isAutomatic: false)
+      download.status = status
+      download.requestedAt = Fixtures.date(daysAgo: daysAgo)
+      context.insert(download)
+    }
+    _ = show("followed", followed: .now)
+    let savedToo = show("followed-saved", followed: Fixtures.date(daysAgo: 1))
+    episode("f1", of: savedToo).savedAt = .now
+    let saved = show("saved")
+    let s1 = episode("s1", of: saved), s2 = episode("s2", of: saved)
+    s1.savedAt = Fixtures.date(daysAgo: 3)
+    s2.savedAt = Fixtures.date(daysAgo: 5)
+    download(episode("d1", of: show("downloaded")), .available, daysAgo: 2)
+    let both = show("both")
+    let b1 = episode("b1", of: both), b2 = episode("b2", of: both)
+    b1.savedAt = Fixtures.date(daysAgo: 6)
+    download(b2, .available, daysAgo: 4)
+    download(episode("t1", of: show("transferring")), .transferring, daysAgo: 0)
+    download(episode("x1", of: show("failed")), .failed, daysAgo: 0)
+    _ = episode("n1", of: show("nothing"))
+    try context.save()
+
+    func all() throws -> [String] {
+      LibraryQuery.allShows(
+        followed: try context.fetch(LibraryQuery.followedShows),
+        saved: try context.fetch(LibraryQuery.savedEpisodes),
+        downloads: try context.fetch(LibraryQuery.downloads)
+      ).map(\.id)
+    }
+    #expect(try all() == ["followed", "followed-saved", "downloaded", "saved", "both"])
+
+    // Unfollowing keeps a show with an episode saved; unsaving and removing downloads drop it.
+    savedToo.followedAt = nil
+    for episode in [s1, s2] { episode.savedAt = nil }
+    try context.save()
+    #expect(try all() == ["followed", "followed-saved", "downloaded", "both"])
+    b1.savedAt = nil
+    if let download = b2.download { context.delete(download) }
+    try context.save()
+    #expect(try all() == ["followed", "followed-saved", "downloaded"])
+  }
+
   /// Mark Filtered as Played and Unplayed reach every episode the filter lists, more than a
   /// show's page shows, and no other.
   @Test func markingFilteredEpisodesReachesEveryMatchAndNoOther() throws {

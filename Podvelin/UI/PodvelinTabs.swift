@@ -127,7 +127,7 @@ extension View {
       case .episode(let episode, let target): EpisodeScreen(episode: episode, target: target)
       case .playlist(let playlist): PlaylistScreen(playlist: playlist)
       case .playlists: PlaylistsScreen()
-      case .shows: FollowedShowsScreen()
+      case .shows: ShowsScreen()
       case .saved: SavedEpisodesScreen()
       case .downloads: DownloadsScreen()
       case .history: HistoryScreen()
