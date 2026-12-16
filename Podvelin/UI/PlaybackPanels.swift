@@ -24,13 +24,14 @@ struct QueueList: View {
             }
             .listRowBackground(Color.clear)
         } header: {
-          HStack {
+          HStack(spacing: 8) {
             Text("Queue")
             Spacer()
             EditButton()
             Button("Clear", action: model.playback.clearQueue)
               .accessibilityLabel("Clear Queue")
           }
+          .buttonStyle(HeaderButtonStyle())
         }
       }
       if !next.isEmpty {
@@ -55,6 +56,19 @@ struct QueueList: View {
     .onChange(of: manual.isEmpty) { _, empty in
       if empty { editMode = .inactive }
     }
+  }
+}
+
+/// A text button in a section heading, with the 44-point hit region Apple's guidelines give a
+/// button, and room between its neighbor's text and its own.
+private struct HeaderButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(.tint)
+      .opacity(configuration.isPressed ? 0.4 : 1)
+      .padding(.horizontal, 8)
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(.rect)
   }
 }
 
