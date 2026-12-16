@@ -6,56 +6,197 @@ import UIKit
 /// plays after them. Now Playing shows it in place of the artwork, above its controls.
 struct QueueList: View {
   @Environment(PodvelinModel.self) private var model
-  @State private var editMode = EditMode.inactive
 
   var body: some View {
     let manual = model.playback.queue.queuedItems
     let next = model.playback.queue.continuation
 
-    List {
-      if !manual.isEmpty {
-        Section {
-          ForEach(manual) { QueueRow(item: $0) }
-            .onMove(perform: model.playback.moveQueueItems)
-            .onDelete { offsets in
-              for offset in offsets {
-                model.playback.removeQueueItem(manual[offset].id)
-              }
-            }
-            .listRowBackground(Color.clear)
-        } header: {
-          HStack(spacing: 8) {
-            Text("Queue")
-            Spacer()
-            EditButton()
-            Button("Clear", action: model.playback.clearQueue)
-              .accessibilityLabel("Clear Queue")
-          }
-          .buttonStyle(HeaderButtonStyle())
-        }
-      }
-      if !next.isEmpty {
-        Section("Continue Playing") {
-          ForEach(next, id: \.id) { ContinuationRow(reference: $0) }
-            .listRowBackground(Color.clear)
-        }
-      }
-      if manual.isEmpty && next.isEmpty {
+    if manual.isEmpty && next.isEmpty {
+      List {
         ContentUnavailableView(
           "Queue Is Empty", systemImage: "list.bullet",
           description: Text("Add episodes using Play Next or Add to Queue.")
         )
         .listRowBackground(Color.clear)
       }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+      .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    } else {
+      QueueCollection(model: model, manual: manual, next: next)
     }
-    .listStyle(.plain)
-    .scrollContentBackground(.hidden)
-    // Larger, a section heading alone fills the room the player's controls leave it.
-    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-    .environment(\.editMode, $editMode)
-    .onChange(of: manual.isEmpty) { _, empty in
-      if empty { editMode = .inactive }
+  }
+}
+
+/// The queue as a UIKit list. As on Apple Podcasts, its reorder handles show as soon as it
+/// opens and a swipe still offers Remove, which a SwiftUI list can't do at once: it shows the
+/// handles only while editing, which turns its swipe actions off.
+private struct QueueCollection: UIViewRepresentable {
+  let model: PodvelinModel
+  let manual: [PlaybackQueueItem]
+  let next: [PlaybackReference]
+
+  func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+  func makeUIView(context: Context) -> UICollectionView { context.coordinator.makeView() }
+
+  func updateUIView(_ view: UICollectionView, context: Context) {
+    context.coordinator.show(manual: manual, next: next)
+  }
+
+  @MainActor final class Coordinator: NSObject, UICollectionViewDelegate {
+    private enum Section { case queue, continuing }
+    private enum Row: Hashable {
+      case queued(id: String)
+      case continuing(PlaybackReference)
     }
+
+    private let model: PodvelinModel
+    private var dataSource: UICollectionViewDiffableDataSource<Section, Row>?
+    /// The queued episodes the rows show, by their identifiers.
+    private var queued: [String: PlaybackQueueItem] = [:]
+
+    init(model: PodvelinModel) { self.model = model }
+
+    func makeView() -> UICollectionView {
+      var list = UICollectionLayoutListConfiguration(appearance: .plain)
+      list.backgroundColor = .clear
+      list.headerMode = .supplementary
+      list.trailingSwipeActionsConfigurationProvider = { [weak self] in self?.removeAction(at: $0) }
+      let layout = UICollectionViewCompositionalLayout { [list] _, environment in
+        let section = NSCollectionLayoutSection.list(using: list, layoutEnvironment: environment)
+        // The player shows through the list, so a heading pinned at the top would sit over the
+        // rows passing under it. It scrolls with them instead.
+        for heading in section.boundarySupplementaryItems { heading.pinToVisibleBounds = false }
+        return section
+      }
+      let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+      view.backgroundColor = .clear
+      view.allowsSelection = false
+      view.delegate = self
+      // Larger, a section heading alone fills the room the player's controls leave it.
+      view.maximumContentSizeCategory = .accessibilityMedium
+
+      let model = model
+      let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Row> {
+        [weak self] cell, _, row in
+        cell.backgroundConfiguration = .clear()
+        switch row {
+        case .queued(let id):
+          guard let item = self?.queued[id] else { return }
+          cell.contentConfiguration = UIHostingConfiguration {
+            QueueRow(item: item).environment(model)
+          }
+          cell.accessories = [.reorder(displayed: .always)]
+        case .continuing(let reference):
+          cell.contentConfiguration = UIHostingConfiguration {
+            ContinuationRow(reference: reference).environment(model)
+          }
+          cell.accessories = []
+        }
+      }
+      let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+        elementKind: UICollectionView.elementKindSectionHeader
+      ) { [weak self] header, _, indexPath in
+        let queue = self?.dataSource?.sectionIdentifier(for: indexPath.section) == .queue
+        header.backgroundConfiguration = .clear()
+        header.contentConfiguration = UIHostingConfiguration {
+          QueueHeading(title: queue ? "Queue" : "Continue Playing", clears: queue)
+            .environment(model)
+        }
+      }
+
+      let dataSource = UICollectionViewDiffableDataSource<Section, Row>(collectionView: view) {
+        view, indexPath, row in
+        view.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: row)
+      }
+      dataSource.supplementaryViewProvider = { view, _, indexPath in
+        view.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+      }
+      dataSource.reorderingHandlers.canReorderItem = { row in
+        if case .queued = row { true } else { false }
+      }
+      dataSource.reorderingHandlers.didReorder = { [weak self] transaction in
+        let order = transaction.finalSnapshot.itemIdentifiers(inSection: .queue).compactMap {
+          if case .queued(let id) = $0 { id } else { nil }
+        }
+        self?.reorderQueue(to: order)
+      }
+      self.dataSource = dataSource
+      return view
+    }
+
+    func show(manual: [PlaybackQueueItem], next: [PlaybackReference]) {
+      guard let dataSource else { return }
+      queued = Dictionary(manual.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      var snapshot = NSDiffableDataSourceSnapshot<Section, Row>()
+      if !manual.isEmpty {
+        snapshot.appendSections([.queue])
+        snapshot.appendItems(manual.map { .queued(id: $0.id) }, toSection: .queue)
+      }
+      if !next.isEmpty {
+        snapshot.appendSections([.continuing])
+        snapshot.appendItems(next.map(Row.continuing), toSection: .continuing)
+      }
+      let current = dataSource.snapshot()
+      guard snapshot.sectionIdentifiers != current.sectionIdentifiers
+        || snapshot.itemIdentifiers != current.itemIdentifiers
+      else { return }
+      dataSource.apply(snapshot, animatingDifferences: current.numberOfItems > 0)
+    }
+
+    /// Moves the queued episodes into the order a drag left them in.
+    private func reorderQueue(to order: [String]) {
+      var current = model.playback.queue.queuedItems.map(\.id)
+      for (offset, id) in order.enumerated() {
+        guard let index = current.firstIndex(of: id), index != offset else { continue }
+        model.playback.moveQueueItems(fromOffsets: [index], toOffset: offset)
+        current.move(fromOffsets: [index], toOffset: offset)
+      }
+    }
+
+    private func removeAction(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+      guard case .queued(let id) = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+      let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) {
+        [weak self] _, _, done in
+        self?.model.playback.removeQueueItem(id)
+        done(true)
+      }
+      return UISwipeActionsConfiguration(actions: [remove])
+    }
+
+    /// Queued episodes stay in the queue, above Continue Playing.
+    func collectionView(
+      _ view: UICollectionView,
+      targetIndexPathForMoveOfItemFromOriginalIndexPath original: IndexPath,
+      atCurrentIndexPath current: IndexPath, toProposedIndexPath proposed: IndexPath
+    ) -> IndexPath {
+      guard proposed.section != original.section else { return proposed }
+      let last = view.numberOfItems(inSection: original.section) - 1
+      return IndexPath(
+        item: proposed.section > original.section ? last : 0, section: original.section)
+    }
+  }
+}
+
+/// A section heading in the queue, with Clear beside Queue's.
+private struct QueueHeading: View {
+  @Environment(PodvelinModel.self) private var model
+  let title: LocalizedStringKey
+  let clears: Bool
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Text(title)
+        .accessibilityAddTraits(.isHeader)
+      Spacer()
+      if clears {
+        Button("Clear", action: model.playback.clearQueue)
+          .accessibilityLabel("Clear Queue")
+          .buttonStyle(HeaderButtonStyle())
+      }
+    }
+    .font(.headline)
   }
 }
 
