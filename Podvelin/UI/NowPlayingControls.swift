@@ -239,18 +239,39 @@ struct RateMenu: View {
   }
 }
 
+/// The time left reads the same to VoiceOver as on screen, when the timer is focused.
 private struct SleepTimerMenu: View {
   @Environment(PodvelinModel.self) private var model
   private let presets = [5, 10, 15, 30, 45, 60]
 
   var body: some View {
     let timer = model.playback.sleepTimer.mode
-    let status: Text =
-      switch timer {
-      case .countdown: Text("Countdown active")
-      case .endOfEpisode: Text("When this episode ends")
-      case nil: Text("Off")
+    switch timer {
+    case .countdown(let expires):
+      TimelineView(.periodic(from: .now, by: 1)) { _ in
+        let remaining = ContinuousClock.now.duration(to: expires).components
+        let seconds = max(0, remaining.seconds + (remaining.attoseconds > 0 ? 1 : 0))
+        let spoken = Duration.seconds(seconds).formatted(
+          .units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        menu(timer) {
+          Text(PodvelinStyle.time(Double(seconds)))
+            .font(.footnote.weight(.semibold).monospacedDigit())
+            .foregroundStyle(.white)
+        }
+        .accessibilityValue(Text("\(spoken) remaining"))
       }
+    case .endOfEpisode:
+      menu(timer) { Image(systemName: "moon.fill").foregroundStyle(.white) }
+        .accessibilityValue(Text("End of Episode"))
+    case nil:
+      menu(timer) { Image(systemName: "moon") }
+        .accessibilityValue(Text("Off"))
+    }
+  }
+
+  private func menu(
+    _ timer: SleepTimer.Mode?, @ViewBuilder label: () -> some View
+  ) -> some View {
     Menu {
       ForEach(presets, id: \.self) { minutes in
         let duration = Duration.seconds(minutes * 60)
@@ -267,27 +288,11 @@ private struct SleepTimerMenu: View {
         }
       }
     } label: {
-      Group {
-        switch timer {
-        case .countdown(let expires):
-          TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let remaining = ContinuousClock.now.duration(to: expires).components
-            let seconds = max(0, remaining.seconds + (remaining.attoseconds > 0 ? 1 : 0))
-            Text(PodvelinStyle.time(Double(seconds)))
-              .font(.footnote.weight(.semibold).monospacedDigit())
-              .foregroundStyle(.white)
-          }
-        case .endOfEpisode:
-          Image(systemName: "moon.fill").foregroundStyle(.white)
-        case nil:
-          Image(systemName: "moon")
-        }
-      }
-      .frame(minWidth: 44, minHeight: 44)
-      .contentShape(.rect)
+      label()
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(.rect)
     }
     .accessibilityLabel("Sleep timer")
-    .accessibilityValue(status)
   }
 }
 
