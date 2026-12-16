@@ -192,10 +192,14 @@ struct DownloadsScreen: View {
               DownloadStatusLabel(download: download)
             }
             .padding(.vertical, 4)
-            .swipeActions {
-              Button("Remove", systemImage: "trash", role: .destructive) {
+            // As on Apple Podcasts, a swipe of any length only shows Remove Download, so the
+            // episode stays on the device until you tap it. Not destructive, so the row stays
+            // if the download is playing and can't go.
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              Button("Remove Download", systemImage: "trash") {
                 model.removeDownload(download)
               }
+              .tint(.red)
             }
           }
         }
