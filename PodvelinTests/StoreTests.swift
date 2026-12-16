@@ -1328,6 +1328,37 @@ struct StoreTests {
     #expect(show.listedEpisodeCount == 4)
   }
 
+  /// Mark Filtered as Played and Unplayed reach every episode the filter lists, more than a
+  /// show's page shows, and no other.
+  @Test func markingFilteredEpisodesReachesEveryMatchAndNoOther() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let library = Library(
+      context: context,
+      preferences: AppPreferences(
+        defaults: UserDefaults(suiteName: "PodvelinTests.\(UUID().uuidString)")!))
+    let episodes = (0..<24).map { index in
+      let episode = Episode(
+        Fixtures.episode("e\(index)", published: Fixtures.date(daysAgo: Double(index))), show: show)
+      context.insert(episode)
+      if index.isMultiple(of: 2) { episode.savedAt = .now }
+      return episode
+    }
+    try context.save()
+    let saved = episodes.filter(\.isSaved).map(\.id)
+
+    try library.setPlayed(true, for: show.episodes(in: .newest, filter: .saved))
+    #expect(episodes.filter(\.isPlayed).map(\.id) == saved)
+
+    try library.setPlayed(true, for: show.episodes(in: .newest, filter: .unplayed))
+    #expect(episodes.filter { !$0.isPlayed }.isEmpty)
+
+    try library.setPlayed(false, for: show.episodes(in: .newest, filter: .saved))
+    #expect(episodes.filter { !$0.isPlayed }.map(\.id) == saved)
+  }
+
   /// Search finds stored episodes by title, the most recent first, whether few or many match.
   @Test func searchFindsTheLatestEpisodes() async throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)

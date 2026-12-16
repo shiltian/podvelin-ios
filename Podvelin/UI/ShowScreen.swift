@@ -68,29 +68,40 @@ private struct ShowPage: View {
     case overview, allEpisodes
   }
 
-  private enum BulkAction {
+  private enum BulkAction: Equatable {
     case markPlayed, markUnplayed, removeDownloads
+    /// Marks the episodes a filter lists, as on Apple Podcasts.
+    case markFiltered(played: Bool, EpisodeFilter)
 
     var title: LocalizedStringKey {
       switch self {
       case .markPlayed: "Mark All Played"
       case .markUnplayed: "Mark All Unplayed"
       case .removeDownloads: "Remove Downloads"
+      case .markFiltered(let played, _):
+        played ? "Mark Filtered as Played" : "Mark Filtered as Unplayed"
       }
     }
 
-    var confirmationTitle: LocalizedStringKey {
+    var confirmationTitle: Text {
       switch self {
-      case .markPlayed: "Mark all episodes as played?"
-      case .markUnplayed: "Mark all episodes as unplayed?"
-      case .removeDownloads: "Remove this show’s downloads?"
+      case .markPlayed: Text("Mark all episodes as played?")
+      case .markUnplayed: Text("Mark all episodes as unplayed?")
+      case .removeDownloads: Text("Remove this show’s downloads?")
+      case .markFiltered(let played, let filter):
+        played
+          ? Text("Mark \(Text(filter.title)) episodes as played?")
+          : Text("Mark \(Text(filter.title)) episodes as unplayed?")
       }
     }
 
-    var confirmationMessage: LocalizedStringKey {
+    var confirmationMessage: Text {
       switch self {
-      case .markPlayed, .markUnplayed: "This applies to every episode in the show’s feed."
-      case .removeDownloads: "This frees up space on this device. Any download in use is kept."
+      case .markPlayed, .markUnplayed: Text("This applies to every episode in the show’s feed.")
+      case .removeDownloads:
+        Text("This frees up space on this device. Any download in use is kept.")
+      case .markFiltered(_, let filter):
+        Text("This applies to every \(Text(filter.title)) episode, not only those on screen.")
       }
     }
   }
@@ -232,7 +243,7 @@ private struct ShowPage: View {
       }
     }
     .confirmationDialog(
-      bulkAction?.confirmationTitle ?? "",
+      bulkAction?.confirmationTitle ?? Text(verbatim: ""),
       isPresented: Binding(
         get: { bulkAction != nil }, set: { if !$0 { bulkAction = nil } }),
       titleVisibility: .visible, presenting: bulkAction
@@ -241,13 +252,16 @@ private struct ShowPage: View {
         switch action {
         case .markPlayed, .markUnplayed:
           model.setPlayed(action == .markPlayed, for: show.listedEpisodes)
+        case .markFiltered(let played, let filter):
+          // All the filter lists, as the episode list fetches them, not just the rows shown.
+          model.setPlayed(played, for: show.episodes(in: .newest, filter: filter))
         case .removeDownloads:
           model.removeDownloads(for: show)
         }
       }
       Button("Cancel", role: .cancel) {}
     } message: { action in
-      Text(action.confirmationMessage)
+      action.confirmationMessage
     }
     .task(id: show.id) { await load() }
     .task(id: search) {
@@ -411,10 +425,17 @@ private struct ShowPage: View {
         bulkAction = .markPlayed
       }
       .disabled(!hasEpisodes)
+      // Only where they'd differ from the whole show's, and Unplayed lists nothing to unmark.
+      if filter != .all {
+        filteredAction(played: true)
+      }
       Button(BulkAction.markUnplayed.title, systemImage: "minus.circle") {
         bulkAction = .markUnplayed
       }
       .disabled(!hasEpisodes)
+      if filter != .all && filter != .unplayed {
+        filteredAction(played: false)
+      }
 
       if let applePodcastsURL {
         Button {
@@ -436,6 +457,14 @@ private struct ShowPage: View {
       Label("Show Options", systemImage: "ellipsis")
     }
     .menuOrder(.fixed)
+  }
+
+  private func filteredAction(played: Bool) -> some View {
+    let action = BulkAction.markFiltered(played: played, filter)
+    return Button(action.title, systemImage: played ? "checkmark.circle" : "minus.circle") {
+      bulkAction = action
+    }
+    .disabled(show.listedEpisodeCount(matching: filter) == 0)
   }
 
   /// Loads the show's feed. A refresh you ask for while it loads waits for the same load.
