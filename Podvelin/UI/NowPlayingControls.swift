@@ -129,10 +129,11 @@ struct PlaybackTransport: View {
 }
 
 /// Speed, transcript, output, sleep timer, gain, and queue in one row of borderless tools.
-/// Queue shows and hides the queue, and is highlighted while it shows.
+/// Transcript and Queue show and hide theirs, and are highlighted while it shows.
 struct PlayerToolbar: View {
   @Environment(PodvelinModel.self) private var model
-  let showTranscript: () -> Void
+  let showsTranscript: Bool
+  let toggleTranscript: () -> Void
   let showGain: () -> Void
   let showsQueue: Bool
   let toggleQueue: () -> Void
@@ -144,7 +145,9 @@ struct PlayerToolbar: View {
     HStack(spacing: 0) {
       RateMenu()
         .frame(maxWidth: .infinity)
-      tool("Transcript", systemImage: "quote.bubble", action: showTranscript)
+      toggle(
+        "Transcript", systemImage: "quote.bubble", isOn: showsTranscript,
+        action: toggleTranscript)
       AudioOutputPicker()
         .frame(width: 44, height: 44)
         .frame(maxWidth: .infinity)
@@ -159,17 +162,7 @@ struct PlayerToolbar: View {
       .accessibilityLabel("Gain")
       .accessibilityValue(gainAvailable ? Text(PodvelinStyle.gain(gain)) : Text("Unavailable"))
       .frame(maxWidth: .infinity)
-      Button(action: toggleQueue) {
-        Image(systemName: "list.bullet")
-          .foregroundStyle(showsQueue ? .black : Self.iconColor)
-          .frame(width: 36, height: 36)
-          .background(showsQueue ? .white : .clear, in: .rect(cornerRadius: 9))
-          .frame(width: 44, height: 44)
-          .contentShape(.rect)
-      }
-      .accessibilityLabel("Queue")
-      .accessibilityAddTraits(showsQueue ? .isSelected : [])
-      .frame(maxWidth: .infinity)
+      toggle("Queue", systemImage: "list.bullet", isOn: showsQueue, action: toggleQueue)
     }
     .font(.title3.weight(.medium))
     .buttonStyle(.plain)
@@ -177,15 +170,19 @@ struct PlayerToolbar: View {
     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
 
-  private func tool(
-    _ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void
+  private func toggle(
+    _ title: LocalizedStringKey, systemImage: String, isOn: Bool, action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       Image(systemName: systemImage)
+        .foregroundStyle(isOn ? .black : Self.iconColor)
+        .frame(width: 36, height: 36)
+        .background(isOn ? .white : .clear, in: .rect(cornerRadius: 9))
         .frame(width: 44, height: 44)
         .contentShape(.rect)
     }
     .accessibilityLabel(title)
+    .accessibilityAddTraits(isOn ? .isSelected : [])
     .frame(maxWidth: .infinity)
   }
 }

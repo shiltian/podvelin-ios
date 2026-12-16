@@ -181,6 +181,8 @@ struct EpisodeTranscript: View {
   let episode: Episode
   /// What tapping a line plays when the episode isn't loaded.
   var target: PlaybackTarget? = nil
+  /// Whether it shows in Now Playing, above the controls, rather than in a sheet.
+  var inPlayer = false
 
   var body: some View {
     let playback = model.playback
@@ -203,7 +205,8 @@ struct EpisodeTranscript: View {
         playback.seek(episode, to: time, in: edition) {
           model.play((target ?? .episode(episode)).lasting)
         }
-      }
+      },
+      inPlayer: inPlayer
     )
     // Other media loading under the open transcript starts it over, as its times may no
     // longer apply.

@@ -13,6 +13,9 @@ struct TranscriptSheet: View {
   let transcriber: Transcriber
   let position: @MainActor () -> TimeInterval?
   let onSeek: @MainActor (TimeInterval) -> Void
+  /// Whether it shows in Now Playing, above the controls, which hide it again, rather than in
+  /// a sheet.
+  var inPlayer = false
   var store = TranscriptStore.shared
 
   @Environment(\.dismiss) private var dismiss
@@ -77,8 +80,10 @@ struct TranscriptSheet: View {
         .navigationTitle("Transcript")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Done", systemImage: "xmark") { dismiss() }
+          if !inPlayer {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Done", systemImage: "xmark") { dismiss() }
+            }
           }
           if TranscriptStore.offersTranscript(
             publisherSources: publisherEpisode.transcriptSources, audio: audio?.url,
@@ -100,6 +105,7 @@ struct TranscriptSheet: View {
             generate(in: locale.identifier)
           }
         }
+        .playerChrome(inPlayer)
     }
     .task(id: activeRequest) {
       await perform(activeRequest)
@@ -126,7 +132,7 @@ struct TranscriptSheet: View {
         TranscriptReader(
           episodeTitle: episode.title, document: document,
           timeline: TranscriptTimeline(document.cues), isComplete: making.isComplete,
-          canSeek: true, position: position, onSeek: onSeek)
+          canSeek: true, position: position, onSeek: onSeek, showsTitle: !inPlayer)
       } else {
         ProgressView("Generating transcript…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,8 +151,8 @@ struct TranscriptSheet: View {
     case .reading(let copy, let timeline):
       TranscriptReader(
         episodeTitle: episode.title, document: copy.document, timeline: timeline,
-        isComplete: copy.isComplete, canSeek: copy.canSeek, position: position, onSeek: onSeek
-      )
+        isComplete: copy.isComplete, canSeek: copy.canSeek, position: position, onSeek: onSeek,
+        showsTitle: !inPlayer)
     case .unavailable:
       ContentUnavailableView {
         Label("No Transcript", systemImage: "text.quote")
@@ -304,6 +310,21 @@ struct TranscriptSheet: View {
     let availability = await store.deviceCopyAvailability(for: episode, lasting: duration)
     if self.request == request, !Task.isCancelled {
       deviceCopy = availability
+    }
+  }
+}
+
+extension View {
+  /// In Now Playing, the player's backdrop shows through, its heading names the episode, and
+  /// search waits behind a button, leaving the text the little room the controls leave it.
+  @ViewBuilder
+  fileprivate func playerChrome(_ inPlayer: Bool) -> some View {
+    if inPlayer {
+      containerBackground(.clear, for: .navigation)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        .searchToolbarBehavior(.minimize)
+    } else {
+      self
     }
   }
 }

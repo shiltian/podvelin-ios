@@ -71,14 +71,18 @@ struct NowPlayingScreen: View {
   @State private var panel: Panel?
   /// The color of the artwork the player showed last.
   @State private var artworkTint: Color?
-  /// Whether the queue takes the artwork's place, as on Apple Podcasts.
-  @State private var showsQueue = false
+  /// What takes the artwork's place, as on Apple Podcasts, above the controls.
+  @State private var stage: Stage?
   let closePlayer: () -> Void
 
   private enum Panel: String, Identifiable {
-    case gain, transcript, video
+    case gain, video
 
     var id: Self { self }
+  }
+
+  private enum Stage {
+    case queue, transcript
   }
 
   var body: some View {
@@ -106,10 +110,6 @@ struct NowPlayingScreen: View {
       switch panel {
       case .gain:
         GainScreen()
-      case .transcript:
-        if let episode = model.playback.currentEpisode {
-          EpisodeTranscript(episode: episode).id(episode.id)
-        }
       case .video:
         VideoPlaybackSheet(player: model.playback.videoPlayer)
       }
@@ -142,8 +142,8 @@ struct NowPlayingScreen: View {
   private func playerLayout(_ episode: Episode, available: CGSize) -> some View {
     if available.width > available.height {
       HStack(spacing: 32) {
-        if showsQueue {
-          QueueList()
+        if let stage {
+          stageContent(stage, episode)
             .frame(maxWidth: available.width * 0.45)
             .transition(.opacity)
         } else {
@@ -165,15 +165,15 @@ struct NowPlayingScreen: View {
     } else {
       // A short screen draws the transport smaller. Larger text takes its room from the
       // spacing and the artwork instead, so play, pause, and skip keep their size. The queue
-      // takes the artwork's place, and gives way to the controls the same way, scrolling
-      // above them.
+      // or the transcript takes the artwork's place, and gives way to the controls the same
+      // way, scrolling above them.
       let short = available.height < 600
       let tight = short || dynamicTypeSize.isAccessibilitySize
       VStack(spacing: tight ? 12 : 24) {
-        if showsQueue {
+        if let stage {
           VStack(spacing: tight ? 8 : 12) {
-            queueHeading(episode)
-            QueueList()
+            stageHeading(episode)
+            stageContent(stage, episode)
           }
           .transition(.opacity)
         } else {
@@ -181,7 +181,7 @@ struct NowPlayingScreen: View {
             .transition(.opacity)
         }
         VStack(spacing: tight ? 8 : 18) {
-          if !showsQueue { episodeHeading(episode) }
+          if stage == nil { episodeHeading(episode) }
           controls(spacing: tight ? 4 : 14, compactTransport: short)
         }
         .layoutPriority(1)
@@ -219,8 +219,22 @@ struct NowPlayingScreen: View {
     .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
   }
 
-  /// While the queue shows, the episode stays in view above it, its artwork small.
-  private func queueHeading(_ episode: Episode) -> some View {
+  @ViewBuilder
+  private func stageContent(_ stage: Stage, _ episode: Episode) -> some View {
+    switch stage {
+    case .queue:
+      QueueList()
+    case .transcript:
+      EpisodeTranscript(episode: episode, inPlayer: true)
+        .id(episode.id)
+        // As the queue's: larger, a paragraph takes more than the room the controls leave it.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+  }
+
+  /// While the queue or transcript shows, the episode stays in view above it, its artwork
+  /// small.
+  private func stageHeading(_ episode: Episode) -> some View {
     HStack(spacing: 12) {
       if !dynamicTypeSize.isAccessibilitySize {
         PodcastArtwork(
@@ -238,15 +252,21 @@ struct NowPlayingScreen: View {
       PlaybackTransport(compact: compactTransport)
       SystemVolumeControl()
       PlayerToolbar(
-        showTranscript: { panel = .transcript },
+        showsTranscript: stage == .transcript,
+        toggleTranscript: { toggle(.transcript) },
         showGain: { panel = .gain },
-        showsQueue: showsQueue,
-        toggleQueue: {
-          withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { showsQueue.toggle() }
-        })
+        showsQueue: stage == .queue,
+        toggleQueue: { toggle(.queue) })
     }
     .fixedSize(horizontal: false, vertical: true)
     .layoutPriority(1)
+  }
+
+  /// Shows the queue or transcript in the artwork's place, or the artwork again.
+  private func toggle(_ shown: Stage) {
+    withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+      stage = stage == shown ? nil : shown
+    }
   }
 
   private func episodeHeading(_ episode: Episode) -> some View {

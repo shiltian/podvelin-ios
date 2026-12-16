@@ -9,6 +9,8 @@ struct TranscriptReader: View {
   let canSeek: Bool
   let position: @MainActor () -> TimeInterval?
   let onSeek: @MainActor (TimeInterval) -> Void
+  /// Whether it names the episode, which Now Playing does above it.
+  var showsTitle = true
 
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -65,11 +67,20 @@ struct TranscriptReader: View {
     }
   }
 
+  @ViewBuilder
   private var header: some View {
+    if showsTitle || document.origin == .onDevice || !canSeek {
+      headerContent
+    }
+  }
+
+  private var headerContent: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(episodeTitle)
-        .font(.title2.weight(.semibold))
-        .accessibilityAddTraits(.isHeader)
+      if showsTitle {
+        Text(episodeTitle)
+          .font(.title2.weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+      }
       if document.origin == .onDevice {
         Text(isComplete ? "Generated on this iPhone" : "Generated on this iPhone so far")
           .font(.subheadline)
