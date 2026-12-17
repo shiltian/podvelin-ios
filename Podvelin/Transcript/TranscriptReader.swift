@@ -55,7 +55,10 @@ struct TranscriptReader: View {
     }
     .onChange(of: query) {
       findMatches()
-      if isFiltering { following = false }
+      guard isFiltering else { return }
+      following = false
+      // From the first match: the paragraph it showed may not be one of them.
+      scrollTarget = matches.first?.id
     }
     .onChange(of: document.cues.count) { findMatches() }
     // Closing search in Now Playing goes back to where playback is.
