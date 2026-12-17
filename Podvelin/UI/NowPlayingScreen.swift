@@ -92,6 +92,9 @@ struct NowPlayingScreen: View {
         GeometryReader { geometry in
           playerLayout(episode, available: geometry.size)
         }
+        // The keyboard, for transcript search, covers the controls rather than squeezing the
+        // transcript out.
+        .ignoresSafeArea(.keyboard)
       } else {
         ContentUnavailableView("Nothing Playing", systemImage: "waveform")
       }

@@ -26,6 +26,8 @@ struct TranscriptSheet: View {
   @State private var spokenLanguage: String?
   @State private var showsGenerationOptions = false
   @State private var confirmsDeletion = false
+  /// Whether Now Playing's search field shows.
+  @State private var isSearching = false
 
   private enum Content {
     case loading
@@ -72,40 +74,54 @@ struct TranscriptSheet: View {
 
   private var readsPublisher: Bool { readCopy?.document.origin == .publisher }
 
+  /// Whether a transcript shows, to search.
+  private var isReading: Bool {
+    if let making, !readsPublisher { making.document != nil } else { readCopy != nil }
+  }
+
+  private var offersOptions: Bool {
+    TranscriptStore.offersTranscript(
+      publisherSources: publisherEpisode.transcriptSources, audio: audio?.url,
+      hasDeviceCopy: hasDeviceCopy)
+  }
+
   var body: some View {
     let activeRequest = request
     let isMaking = making != nil
-    NavigationStack {
-      mainContent
-        .navigationTitle("Transcript")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          if !inPlayer {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("Done", systemImage: "xmark") { dismiss() }
+    Group {
+      if inPlayer {
+        VStack(spacing: 0) {
+          if !isSearching || !isReading { playerHeading }
+          mainContent
+        }
+      } else {
+        NavigationStack {
+          mainContent
+            .navigationTitle("Transcript")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Done", systemImage: "xmark") { dismiss() }
+              }
+              if offersOptions {
+                ToolbarItem(placement: .primaryAction) {
+                  optionsMenu
+                }
+              }
             }
-          }
-          if TranscriptStore.offersTranscript(
-            publisherSources: publisherEpisode.transcriptSources, audio: audio?.url,
-            hasDeviceCopy: hasDeviceCopy)
-          {
-            ToolbarItem(placement: .primaryAction) {
-              optionsMenu
-            }
-          }
         }
-        .confirmationDialog(
-          "Delete On-Device Transcript?", isPresented: $confirmsDeletion,
-          titleVisibility: .visible
-        ) {
-          Button("Delete Transcript", role: .destructive) { request = Request(.delete) }
-        }
-        .sheet(isPresented: $showsGenerationOptions) {
-          DeviceTranscriptOptions(suggestedLanguage: spokenLanguage) { locale in
-            generate(in: locale.identifier)
-          }
-        }
-        .playerChrome(inPlayer)
+      }
+    }
+    .confirmationDialog(
+      "Delete On-Device Transcript?", isPresented: $confirmsDeletion,
+      titleVisibility: .visible
+    ) {
+      Button("Delete Transcript", role: .destructive) { request = Request(.delete) }
+    }
+    .sheet(isPresented: $showsGenerationOptions) {
+      DeviceTranscriptOptions(suggestedLanguage: spokenLanguage) { locale in
+        generate(in: locale.identifier)
+      }
     }
     .task(id: activeRequest) {
       await perform(activeRequest)
@@ -125,6 +141,26 @@ struct TranscriptSheet: View {
     }
   }
 
+  /// In Now Playing, a heading of its own in place of a navigation bar, whose Search, as the
+  /// system's search field, ignores taps there on a compact iPhone. Search sits in it, clear of
+  /// the paragraphs below.
+  private var playerHeading: some View {
+    HStack(spacing: 0) {
+      Text("Transcript")
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      if isReading {
+        Button("Search", systemImage: "magnifyingglass") { isSearching = true }
+      }
+      if offersOptions { optionsMenu }
+    }
+    .buttonStyle(PlayerRoundButtonStyle())
+    .menuStyle(.button)
+    .padding(.leading)
+    .padding(.trailing, 8)
+  }
+
   @ViewBuilder
   private var mainContent: some View {
     if let making, !readsPublisher {
@@ -132,7 +168,8 @@ struct TranscriptSheet: View {
         TranscriptReader(
           episodeTitle: episode.title, document: document,
           timeline: TranscriptTimeline(document.cues), isComplete: making.isComplete,
-          canSeek: true, position: position, onSeek: onSeek, showsTitle: !inPlayer)
+          canSeek: true, position: position, onSeek: onSeek, showsTitle: !inPlayer,
+          playerSearch: inPlayer ? $isSearching : nil)
       } else {
         ProgressView("Generating transcript…")
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -152,7 +189,7 @@ struct TranscriptSheet: View {
       TranscriptReader(
         episodeTitle: episode.title, document: copy.document, timeline: timeline,
         isComplete: copy.isComplete, canSeek: copy.canSeek, position: position, onSeek: onSeek,
-        showsTitle: !inPlayer)
+        showsTitle: !inPlayer, playerSearch: inPlayer ? $isSearching : nil)
     case .unavailable:
       ContentUnavailableView {
         Label("No Transcript", systemImage: "text.quote")
@@ -310,21 +347,6 @@ struct TranscriptSheet: View {
     let availability = await store.deviceCopyAvailability(for: episode, lasting: duration)
     if self.request == request, !Task.isCancelled {
       deviceCopy = availability
-    }
-  }
-}
-
-extension View {
-  /// In Now Playing, the player's backdrop shows through, its heading names the episode, and
-  /// search waits behind a button, leaving the text the little room the controls leave it.
-  @ViewBuilder
-  fileprivate func playerChrome(_ inPlayer: Bool) -> some View {
-    if inPlayer {
-      containerBackground(.clear, for: .navigation)
-        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-        .searchToolbarBehavior(.minimize)
-    } else {
-      self
     }
   }
 }

@@ -11,6 +11,9 @@ struct TranscriptReader: View {
   let onSeek: @MainActor (TimeInterval) -> Void
   /// Whether it names the episode, which Now Playing does above it.
   var showsTitle = true
+  /// In Now Playing, whether its own search field shows, which Search there opens: the
+  /// system's doesn't take focus there on a compact iPhone.
+  var playerSearch: Binding<Bool>?
 
   @Environment(\.accessibilityReduceMotion) private var reducesMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -18,6 +21,7 @@ struct TranscriptReader: View {
   @State private var matches: [TranscriptDocument.Cue] = []
   @State private var following = true
   @State private var scrollTarget: Int?
+  @FocusState private var searchFocused: Bool
 
   private var isFiltering: Bool {
     !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -54,7 +58,14 @@ struct TranscriptReader: View {
       if isFiltering { following = false }
     }
     .onChange(of: document.cues.count) { findMatches() }
-    .searchable(text: $query, prompt: "Find in Transcript")
+    // Closing search in Now Playing goes back to where playback is.
+    .onChange(of: playerSearch?.wrappedValue == true) { _, isSearching in
+      guard !isSearching, let cueID = timeline.cues(at: canSeek ? position() : nil).nearby
+      else { return }
+      following = true
+      scroll(to: cueID)
+    }
+    .transcriptSearch($query, inPlayer: playerSearch, focus: $searchFocused)
     .safeAreaInset(edge: .bottom) {
       if let currentCue = cueLocation.nearby, !isFiltering, !following || voiceOverEnabled {
         Button("Current Position", systemImage: "scope") {
@@ -102,6 +113,8 @@ struct TranscriptReader: View {
     if canSeek, let start = cue.start {
       Button {
         onSeek(start)
+        // In Now Playing, the keyboard gives the controls back.
+        searchFocused = false
       } label: {
         cueContent(cue, isActive: isActive)
           .contentShape(.rect)
@@ -167,5 +180,77 @@ struct TranscriptReader: View {
     } else {
       withAnimation(.easeInOut(duration: 0.28)) { scrollTarget = cueID }
     }
+  }
+}
+
+extension View {
+  /// The system's search, or in Now Playing a field of the reader's own while it's searching.
+  @ViewBuilder
+  fileprivate func transcriptSearch(
+    _ query: Binding<String>, inPlayer isSearching: Binding<Bool>?,
+    focus: FocusState<Bool>.Binding
+  ) -> some View {
+    if let isSearching {
+      VStack(spacing: 0) {
+        if isSearching.wrappedValue {
+          PlayerSearchField(query: query, isSearching: isSearching, focus: focus)
+        }
+        self
+      }
+    } else {
+      searchable(text: query, prompt: "Find in Transcript")
+    }
+  }
+}
+
+/// Search in Now Playing: a field that takes focus as it shows, and Close, which empties it.
+private struct PlayerSearchField: View {
+  @Binding var query: String
+  @Binding var isSearching: Bool
+  var focus: FocusState<Bool>.Binding
+
+  var body: some View {
+    HStack(spacing: 8) {
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass")
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+        TextField("Find in Transcript", text: $query)
+          .focused(focus)
+          .submitLabel(.search)
+          .accessibilityAddTraits(.isSearchField)
+      }
+      .padding(.horizontal, 12)
+      .frame(minHeight: 40)
+      .background(.white.opacity(0.14), in: .capsule)
+      Button("Close Search", systemImage: "xmark", action: close)
+        .buttonStyle(PlayerRoundButtonStyle())
+    }
+    .padding(.leading)
+    .padding(.trailing, 8)
+    .onAppear { focus.wrappedValue = true }
+    // Before the player's: escape closes search first.
+    .accessibilityAction(.escape, close)
+  }
+
+  private func close() {
+    query = ""
+    isSearching = false
+  }
+}
+
+/// Now Playing's round buttons, as its episode's options: a glyph in a small circle, in a touch
+/// area of 44 points.
+struct PlayerRoundButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .labelStyle(.iconOnly)
+      .font(.body.weight(.bold))
+      // Stays inside its circle at any text size.
+      .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+      .frame(width: 30, height: 30)
+      .background(.white.opacity(configuration.isPressed ? 0.3 : 0.18), in: .circle)
+      .frame(width: 44, height: 44)
+      .contentShape(.rect)
   }
 }
