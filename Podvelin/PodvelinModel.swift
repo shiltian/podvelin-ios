@@ -179,6 +179,15 @@ final class PodvelinModel {
     return current
   }
 
+  /// Follows a show from search as its page does: stores it, loads its feed, and follows the
+  /// show the feed belongs to, so each listing of a show follows the same one. Returns it.
+  @discardableResult
+  func follow(_ listing: PodcastShow) async throws -> Show {
+    let show = try await refresh(open(listing))
+    if !show.isFollowed { try library.toggleFollow(show) }
+    return show
+  }
+
   func openFeed(at url: URL) async throws -> Show {
     let id = try await catalog.refreshFeed(at: url)
     return try storedShow(id: id)

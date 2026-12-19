@@ -63,7 +63,7 @@ struct SearchScreen: View {
         }
         if !shows.isEmpty {
           Section("Shows") {
-            ForEach(shows) { ShowRow(show: $0) }
+            ForEach(shows) { ShowRow(show: $0, offersFollow: true) }
           }
         }
         if !episodes.isEmpty {

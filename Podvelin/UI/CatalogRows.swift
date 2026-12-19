@@ -6,41 +6,127 @@ import SwiftUI
 /// address the publisher moved shows the show stored at the new one.
 struct ShowRow: View {
   let listing: PodcastShow
+  /// Offers Follow, as Apple Podcasts' search results do.
+  var offersFollow = false
   @Query private var aliases: [FeedAlias]
 
-  init(show: PodcastShow) {
+  init(show: PodcastShow, offersFollow: Bool = false) {
     listing = show
+    self.offersFollow = offersFollow
     _aliases = Query(FeedAlias.of(show.feedURL))
   }
 
   var body: some View {
-    StoredShowRow(listing: listing, id: aliases.first?.showID ?? listing.id)
+    StoredShowRow(
+      listing: listing, id: aliases.first?.showID ?? listing.id, offersFollow: offersFollow)
   }
 }
 
 private struct StoredShowRow: View {
   let listing: PodcastShow
+  let offersFollow: Bool
   @Query private var stored: [Show]
+  @State private var followFailure: String?
 
-  init(listing: PodcastShow, id: String) {
+  init(listing: PodcastShow, id: String, offersFollow: Bool) {
     self.listing = listing
+    self.offersFollow = offersFollow
     _stored = Query(Show.withID(id))
   }
 
   var body: some View {
     let show = stored.first?.metadata ?? listing
-    NavigationLink(value: PodvelinRoute.show(listing)) {
-      HStack(spacing: 12) {
-        PodcastArtwork(
-          url: show.artworkURL ?? listing.artworkURL, title: show.title, size: 48, corner: 9)
-        VStack(alignment: .leading, spacing: 3) {
-          Text(show.title).font(.headline)
-          if !show.author.isEmpty {
-            Text(show.author).font(.subheadline).foregroundStyle(.secondary)
+    if offersFollow {
+      // The row opens the show, except for its Follow button, and says there if it failed.
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 12) {
+          NavigationLink(value: PodvelinRoute.show(listing)) {
+            label(for: show)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(.rect)
           }
+          .buttonStyle(.plain)
+          FollowShowButton(
+            listing: listing, isFollowed: stored.first?.isFollowed == true,
+            failure: $followFailure)
+        }
+        if let followFailure, stored.first?.isFollowed != true {
+          Label(
+            String(localized: "Couldn’t follow this show. \(followFailure)"),
+            systemImage: "exclamationmark.circle"
+          )
+          .font(.footnote)
+          .foregroundStyle(.secondary)
         }
       }
-      .padding(.vertical, 3)
+      .navigationLinkIndicatorVisibility(.hidden)
+    } else {
+      NavigationLink(value: PodvelinRoute.show(listing)) { label(for: show) }
+    }
+  }
+
+  private func label(for show: PodcastShow) -> some View {
+    HStack(spacing: 12) {
+      PodcastArtwork(
+        url: show.artworkURL ?? listing.artworkURL, title: show.title, size: 48, corner: 9)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(show.title).font(.headline)
+        if !show.author.isEmpty {
+          Text(show.author).font(.subheadline).foregroundStyle(.secondary)
+        }
+      }
+    }
+    .padding(.vertical, 3)
+  }
+}
+
+/// Follows a search result's show, as Apple Podcasts' Follow button there does, and leaves you
+/// on the results. It looks like the one on the show's page, and once you follow the show, its
+/// checkmark says so; you unfollow from the show's page.
+private struct FollowShowButton: View {
+  @Environment(PodvelinModel.self) private var model
+  let listing: PodcastShow
+  let isFollowed: Bool
+  @Binding var failure: String?
+  @State private var following = false
+
+  var body: some View {
+    Group {
+      if isFollowed {
+        Image(systemName: "checkmark")
+          .fontWeight(.semibold)
+          .foregroundStyle(PodvelinStyle.accent)
+          .accessibilityLabel("Following")
+      } else if following {
+        ProgressView()
+          .accessibilityLabel("Following \(listing.title)")
+      } else {
+        Button {
+          follow()
+        } label: {
+          Label("Follow", systemImage: "plus")
+            .labelStyle(.iconOnly)
+            .fontWeight(.semibold)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .accessibilityLabel("Follow \(listing.title)")
+      }
+    }
+    .frame(minWidth: 44, minHeight: 44)
+  }
+
+  private func follow() {
+    following = true
+    failure = nil
+    Task {
+      defer { following = false }
+      do {
+        try await model.follow(listing)
+      } catch {
+        failure = error.localizedDescription
+      }
     }
   }
 }
