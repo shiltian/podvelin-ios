@@ -184,7 +184,7 @@ struct SavedEpisodesScreen: View {
         )
       } else {
         ForEach(episodes) { episode in
-          EpisodeCell(episode: episode)
+          EpisodeCell(episode: episode, offersUnsave: true)
             .swipeActions {
               Button("Unsave", systemImage: "bookmark.slash", role: .destructive) {
                 model.toggleSave(episode)

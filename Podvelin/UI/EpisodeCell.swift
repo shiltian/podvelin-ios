@@ -13,6 +13,8 @@ struct EpisodeCell: View {
   /// What the row's play control plays, when it's more than the episode on its own: its
   /// occurrence in a show or playlist, or a Continue Playing item.
   var target: PlaybackTarget? = nil
+  /// Offers Unsave among the row's controls, as Library's Saved does on Apple Podcasts.
+  var offersUnsave = false
 
   var body: some View {
     let artwork = (showsArtwork ?? showsShow) && !dynamicTypeSize.isAccessibilitySize
@@ -42,7 +44,8 @@ struct EpisodeCell: View {
       }
 
       EpisodeRowControls(
-        episode: episode, target: target ?? .episode(episode), offersShow: showsShow)
+        episode: episode, target: target ?? .episode(episode), offersShow: showsShow,
+        offersUnsave: offersUnsave)
     }
     .navigationLinkIndicatorVisibility(.hidden)
     .contextMenu { EpisodeActions(episode: episode, offersShow: showsShow, target: target) }
@@ -99,6 +102,8 @@ struct EpisodeRowControls: View {
   let target: PlaybackTarget
   /// Offers Go to Show, except in the show's own lists.
   var offersShow = true
+  /// Offers Unsave, which names itself, unlike the Download and More buttons beside it.
+  var offersUnsave = false
   var style: Style = .standard
 
   var body: some View {
@@ -109,6 +114,7 @@ struct EpisodeRowControls: View {
         HStack(spacing: style.compact ? 4 : 8) {
           playback.fixedSize(horizontal: true, vertical: false)
           Spacer(minLength: 0)
+          unsave
           actions
         }
         stackedControls
@@ -116,10 +122,22 @@ struct EpisodeRowControls: View {
     }
   }
 
+  /// Under the play control, Unsave keeps to the leading edge, away from Download and More.
   private var stackedControls: some View {
     VStack(alignment: .leading, spacing: 2) {
       playback
-      actions.frame(maxWidth: .infinity, alignment: .trailing)
+      HStack(spacing: 8) {
+        unsave
+        Spacer(minLength: 0)
+        actions
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var unsave: some View {
+    if offersUnsave {
+      UnsaveEpisodeButton(episode: episode).foregroundStyle(style.iconColor)
     }
   }
 
@@ -292,6 +310,38 @@ private struct EpisodeRowAccessibility: ViewModifier {
     } else {
       content
     }
+  }
+}
+
+/// Unsaves the episode from its row, as Apple Podcasts' Unsave button in Saved does. The
+/// episode keeps its download and listening progress.
+private struct UnsaveEpisodeButton: View {
+  @Environment(PodvelinModel.self) private var model
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  let episode: Episode
+
+  var body: some View {
+    Button {
+      // A second tap as the row leaves the list doesn't save the episode again.
+      if episode.isSaved { model.toggleSave(episode) }
+    } label: {
+      Group {
+        // At accessibility sizes the word alone fits beside Download and More on a compact
+        // iPhone, where with its symbol it would be cut short.
+        if dynamicTypeSize.isAccessibilitySize {
+          Text("Unsave")
+        } else {
+          Label("Unsave", systemImage: "bookmark.slash")
+        }
+      }
+      .font(.subheadline.weight(.semibold))
+      .lineLimit(1)
+      .padding(.horizontal, 4)
+      .frame(minHeight: 44)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("Unsave \(episode.title)")
   }
 }
 

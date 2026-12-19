@@ -234,6 +234,33 @@ struct StoreTests {
     }
   }
 
+  /// Unsaving an episode, as Saved's Unsave button does, keeps its download and where you were.
+  @Test func unsavingKeepsTheDownloadAndProgress() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let library = Library(
+      context: context,
+      preferences: AppPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    let show = Show(Fixtures.show)
+    context.insert(show)
+    let saved = episode("saved", in: show, context: context)
+    let download = Download(episode: saved, isAutomatic: false)
+    download.status = .available
+    download.file = .media("saved.mp3")
+    context.insert(download)
+    saved.recordProgress(600, duration: 3_600, at: .now)
+    try library.toggleSave(saved)
+    #expect(saved.isSaved)
+
+    try library.toggleSave(saved)
+
+    #expect(!saved.isSaved)
+    #expect(saved.download?.status == .available)
+    #expect(saved.progress == 600)
+    #expect(!saved.skipsAutomaticDownload)
+    #expect(try context.fetch(LibraryQuery.savedEpisodes).isEmpty)
+  }
+
   /// Steady listening writes the episode, which lists of episodes observe, only on its first
   /// periodic save. A relaunch applies the later checkpoints to the episode too.
   @Test func steadyListeningWritesTheEpisodeOnce() throws {
