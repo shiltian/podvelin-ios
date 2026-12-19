@@ -69,7 +69,7 @@ private struct ShowPage: View {
   }
 
   private enum BulkAction: Equatable {
-    case markPlayed, markUnplayed, removeDownloads
+    case markPlayed, markUnplayed
     /// Marks the episodes a filter lists, as on Apple Podcasts.
     case markFiltered(played: Bool, EpisodeFilter)
 
@@ -77,7 +77,6 @@ private struct ShowPage: View {
       switch self {
       case .markPlayed: "Mark All Played"
       case .markUnplayed: "Mark All Unplayed"
-      case .removeDownloads: "Remove Downloads"
       case .markFiltered(let played, _):
         played ? "Mark Filtered as Played" : "Mark Filtered as Unplayed"
       }
@@ -87,7 +86,6 @@ private struct ShowPage: View {
       switch self {
       case .markPlayed: Text("Mark all episodes as played?")
       case .markUnplayed: Text("Mark all episodes as unplayed?")
-      case .removeDownloads: Text("Remove this show’s downloads?")
       case .markFiltered(let played, let filter):
         played
           ? Text("Mark \(Text(filter.title)) episodes as played?")
@@ -98,8 +96,6 @@ private struct ShowPage: View {
     var confirmationMessage: Text {
       switch self {
       case .markPlayed, .markUnplayed: Text("This applies to every episode in the show’s feed.")
-      case .removeDownloads:
-        Text("This frees up space on this device. Any download in use is kept.")
       case .markFiltered(_, let filter):
         Text("This applies to every \(Text(filter.title)) episode, not only those on screen.")
       }
@@ -126,6 +122,7 @@ private struct ShowPage: View {
   @State private var query = ""
   @State private var list: EpisodeList?
   @State private var bulkAction: BulkAction?
+  @State private var removesDownloads: Show?
 
   init(
     show: Show, scope: Scope, order: EpisodeOrder, moved: @escaping (Show) -> Void = { _ in }
@@ -248,21 +245,20 @@ private struct ShowPage: View {
         get: { bulkAction != nil }, set: { if !$0 { bulkAction = nil } }),
       titleVisibility: .visible, presenting: bulkAction
     ) { action in
-      Button(action.title, role: action == .removeDownloads ? .destructive : nil) {
+      Button(action.title) {
         switch action {
         case .markPlayed, .markUnplayed:
           model.setPlayed(action == .markPlayed, for: show.listedEpisodes)
         case .markFiltered(let played, let filter):
           // All the filter lists, as the episode list fetches them, not just the rows shown.
           model.setPlayed(played, for: show.episodes(in: .newest, filter: filter))
-        case .removeDownloads:
-          model.removeDownloads(for: show)
         }
       }
       Button("Cancel", role: .cancel) {}
     } message: { action in
       action.confirmationMessage
     }
+    .removeDownloadsConfirmation(for: $removesDownloads)
     .task(id: show.id) { await load() }
     .task(id: search) {
       guard scope == .allEpisodes else { return }
@@ -448,10 +444,7 @@ private struct ShowPage: View {
 
       if !downloads.isEmpty {
         Divider()
-        Button(BulkAction.removeDownloads.title, systemImage: "trash", role: .destructive) {
-          bulkAction = .removeDownloads
-        }
-        .tint(.red)
+        RemoveDownloadsButton(show: show, confirming: $removesDownloads)
       }
     } label: {
       Label("Show Options", systemImage: "ellipsis")
@@ -480,6 +473,43 @@ private struct ShowPage: View {
     } catch  where !Task.isCancelled {
       failure = error.localizedDescription
     } catch {}
+  }
+}
+
+/// Offers to remove a show's downloads, as Apple Podcasts does in the show's menu and when you
+/// touch and hold it in Library. It asks first, with `removeDownloadsConfirmation(for:)`.
+struct RemoveDownloadsButton: View {
+  let show: Show
+  @Binding var confirming: Show?
+
+  var body: some View {
+    Button("Remove Downloads", systemImage: "trash", role: .destructive) { confirming = show }
+      .tint(.red)
+  }
+}
+
+extension View {
+  /// Asks before removing the show's downloads, and removes them all but any in use.
+  func removeDownloadsConfirmation(for show: Binding<Show?>) -> some View {
+    modifier(RemoveDownloadsConfirmation(show: show))
+  }
+}
+
+private struct RemoveDownloadsConfirmation: ViewModifier {
+  @Environment(PodvelinModel.self) private var model
+  @Binding var show: Show?
+
+  func body(content: Content) -> some View {
+    content.confirmationDialog(
+      "Remove this show’s downloads?",
+      isPresented: Binding(get: { show != nil }, set: { if !$0 { show = nil } }),
+      titleVisibility: .visible, presenting: show
+    ) { show in
+      Button("Remove Downloads", role: .destructive) { model.removeDownloads(for: show) }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("This frees up space on this device. Any download in use is kept.")
+    }
   }
 }
 

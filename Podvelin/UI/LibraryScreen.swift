@@ -127,6 +127,7 @@ struct ShowsScreen: View {
   @Query(LibraryQuery.savedEpisodes) private var saved: [Episode]
   @Query(LibraryQuery.downloads) private var downloads: [Download]
   @SceneStorage("library-shows-scope") private var scope = Scope.followed
+  @State private var removesDownloads: Show?
 
   private enum Scope: String {
     case followed, all
@@ -136,6 +137,7 @@ struct ShowsScreen: View {
     let shows =
       scope == .followed
       ? followed : LibraryQuery.allShows(followed: followed, saved: saved, downloads: downloads)
+    let downloaded = Set(downloads.compactMap { $0.episode?.show?.id })
     LibraryCollection(title: "Shows") {
       Picker("Shows", selection: $scope) {
         Text("Followed").tag(Scope.followed)
@@ -164,10 +166,15 @@ struct ShowsScreen: View {
               Button("Show Settings", systemImage: "gearshape") {
                 model.sheet = .showSettings(show)
               }
+              // As on Apple Podcasts, touching and holding a show offers to remove its downloads.
+              if downloaded.contains(show.id) {
+                RemoveDownloadsButton(show: show, confirming: $removesDownloads)
+              }
             }
         }
       }
     }
+    .removeDownloadsConfirmation(for: $removesDownloads)
   }
 }
 

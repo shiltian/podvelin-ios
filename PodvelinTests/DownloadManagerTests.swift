@@ -167,6 +167,41 @@ extension DownloadManagerTests {
     #expect(!context.hasChanges)
   }
 
+  /// Removing a show's downloads, from its page or its row in Library, leaves other shows'
+  /// downloads and the one playing.
+  @Test func removingAShowsDownloadsLeavesOtherShows() throws {
+    let container = try PodvelinStore.makeContainer(inMemory: true)
+    let context = container.mainContext
+    let show = Show(Fixtures.show)
+    let other = Show(
+      PodcastShow(
+        id: "other", title: "Other Show", author: "", summary: "",
+        feedURL: URL(string: "https://example.com/other.xml")!, artworkURL: nil))
+    context.insert(show)
+    context.insert(other)
+    let playing = Episode(Fixtures.episode("playing", published: .now), show: show)
+    let removed = Episode(Fixtures.episode("removed", published: .now), show: show)
+    let kept = Episode(Fixtures.episode("kept", published: .now), show: other)
+    for episode in [playing, removed, kept] {
+      context.insert(episode)
+      let download = Download(episode: episode, isAutomatic: false)
+      download.status = .available
+      download.file = .media("\(episode.id).mp3")
+      context.insert(download)
+    }
+    try context.save()
+    let downloads = DownloadManager(
+      context: context, directory: URL.temporaryDirectory.appending(path: UUID().uuidString))
+
+    try downloads.removeDownloads(
+      for: show, planned: [], pinned: try #require(downloads.localURL(for: playing)))
+
+    #expect(removed.download == nil)
+    #expect(playing.download?.status == .available)
+    #expect(kept.download?.status == .available)
+    #expect(!kept.skipsAutomaticDownload)
+  }
+
   /// Only removing a download yourself keeps automation from downloading the episode again.
   @Test func ruleCleanupKeepsEpisodesEligibleAndRemovalDoesNot() throws {
     let container = try PodvelinStore.makeContainer(inMemory: true)
